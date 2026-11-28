@@ -7,15 +7,18 @@ from sqlalchemy import (
     Connection,
     CursorResult,
     Insert,
+    Update,
     and_,
     bindparam,
     case,
     exists,
+    false,
     func,
     literal_column,
     null,
     or_,
     select,
+    true,
     update,
 )
 from sqlalchemy.dialects.sqlite import insert
@@ -151,6 +154,12 @@ _UNWRITTEN = _URL_ROW.values(
     blocked_by_robots_txt=bindparam("robots_blocked"),
     **_WRITE_BACK,
 )
+# The first outcome sets its flag and contributes to the committed tally in the same unit.
+_NEVER_PROCESSED = urls.c.ever_processed == false()
+_FIRST_FETCHED = _FETCHED.where(_NEVER_PROCESSED).values(ever_processed=True)
+_FIRST_ERRORED = _ERRORED.where(_NEVER_PROCESSED).values(ever_processed=True)
+_FIRST_UNWRITTEN = _UNWRITTEN.where(_NEVER_PROCESSED).values(ever_processed=True)
+_HISTORY_PRESENT = "SELECT 1 FROM pragma_table_info('urls') WHERE name = 'ever_processed'"
 # What a URL queued again no longer has: the outcome of its failed request.
 _OUTCOME_CLEARED = {
     "fetch_state": "queued",
@@ -210,6 +219,9 @@ _COUNTS = select(
         for low in (200, 300, 400, 500)
     ),
     func.count().filter(~urls.c.status_code.between(200, 599)).label("status_other"),
+)
+_COUNTS_WITH_HISTORY = _COUNTS.add_columns(
+    func.count().filter(urls.c.ever_processed == true()).label("processed")
 )
 _NEXT_DEPTH = select(func.min(urls.c.crawl_depth)).where(
     _IS_QUEUED, urls.c.crawl_depth > bindparam("depth")
@@ -414,8 +426,9 @@ def record_fetched(fetched: FetchedUrl) -> UrlUnit:
     max_redirects = 0 if redirect is None else redirect.max_redirects
 
     def unit(connection: Connection) -> Recording:
-        connection.execute(_FETCHED, values)
-        tally = _FROM_QUEUED["fetched"]
+        tally = _FROM_QUEUED["fetched"] + _record_outcome(
+            connection, values, first=_FIRST_FETCHED, later=_FETCHED
+        )
         if not new_rows and redirect_row is None:
             write_rows(connection, fetched.rows)
             return Recording(True, tally)
@@ -512,9 +525,11 @@ def record_error(errored: ErroredUrl) -> UrlUnit:
     }
 
     def unit(connection: Connection) -> Recording:
-        connection.execute(_ERRORED, values)
+        tally = _FROM_QUEUED["error"] + _record_outcome(
+            connection, values, first=_FIRST_ERRORED, later=_ERRORED
+        )
         write_rows(connection, errored.rows)
-        return Recording(True, _FROM_QUEUED["error"])
+        return Recording(True, tally)
 
     return unit
 
@@ -538,10 +553,33 @@ def record_unwritten(
     }
 
     def unit(connection: Connection) -> Recording:
-        connection.execute(_UNWRITTEN, values)
-        return Recording(True, _FROM_QUEUED["error"])
+        tally = _FROM_QUEUED["error"] + _record_outcome(
+            connection, values, first=_FIRST_UNWRITTEN, later=_UNWRITTEN
+        )
+        return Recording(True, tally)
 
     return unit
+
+
+def _has_processed_history(connection: Connection) -> bool:
+    # Files created before the flag was declared retain their schema and no exact history.
+    key = "urls.ever_processed"
+    if key not in connection.info:
+        connection.info[key] = connection.exec_driver_sql(_HISTORY_PRESENT).scalar() is not None
+    return bool(connection.info[key])
+
+
+def _record_outcome(
+    connection: Connection, values: dict[str, Any], *, first: Update, later: Update
+) -> UrlTally:
+    if _has_processed_history(connection) and connection.execute(first, values).rowcount == 1:
+        return _NEWLY_PROCESSED
+    connection.execute(later, values)
+    return _ALREADY_PROCESSED
+
+
+_NEWLY_PROCESSED = UrlTally(processed=1)
+_ALREADY_PROCESSED = UrlTally()
 
 
 def _provenance_values(provenance: Provenance) -> dict[str, object]:
@@ -556,6 +594,7 @@ def url_counts() -> Callable[[Connection], UrlCounts]:
     """A unit that only reads: the counts of a Crawl's result, from the rows."""
 
     def unit(connection: Connection) -> UrlCounts:
-        return UrlCounts(**connection.execute(_COUNTS).one()._mapping)
+        counts = _COUNTS_WITH_HISTORY if _has_processed_history(connection) else _COUNTS
+        return UrlCounts(**connection.execute(counts).one()._mapping)
 
     return unit

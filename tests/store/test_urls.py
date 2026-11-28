@@ -39,6 +39,7 @@ from openlinx.store.urls import (
     record_skipped,
     record_unwritten,
     requeue,
+    requeue_for_a_continue,
     seed_answered,
     url_counts,
 )
@@ -223,6 +224,7 @@ def test_the_units_of_urls_run_again_the_same(temp_workspace: TempWorkspace) -> 
             status_4xx=0,
             status_5xx=0,
             status_other=0,
+            processed=3,
         ),
         [
             (
@@ -719,3 +721,58 @@ def test_the_units_of_an_outage_and_a_continue_run_again_the_same(
         [("queued",)],
         [("ok", "User-agent: *\nDisallow: /private/", '["http://site.test/sitemap.xml"]')],
     )
+
+
+@pytest.mark.parametrize("continuing", [False, True], ids=["network-recovery", "continue"])
+def test_requeue_preserves_committed_url_outcomes(
+    temp_workspace: TempWorkspace, continuing: bool
+) -> None:
+    crawl = create_any_crawl(temp_workspace)
+    at = datetime(2026, 9, 27, 14, 3, 13, tzinfo=UTC)
+    history = "SELECT fetch_state, ever_processed FROM urls ORDER BY id"
+
+    with CrawlWriter(crawl.path, FakeClock()) as writer:
+        retried = writer.run(
+            record_seed(_url("http://site.test/a"), is_internal=True, in_scope=True)
+        )
+        waiting = writer.run(
+            record_seed(_url("http://site.test/b"), is_internal=True, in_scope=True)
+        )
+        error = record_error(
+            ErroredUrl(
+                url_id=retried,
+                provenance=_as_dispatched(writer, retried),
+                fetch_error="connection_refused",
+                fetch_error_message="ConnectionRefusedError: refused",
+                fetched_at=at,
+                attempt_count=1,
+            )
+        )
+        rolled_back = record_fetched(_fetched(writer, waiting))
+        writer.flush()
+
+        def fail_after_recording(connection: Connection) -> None:
+            rolled_back(connection)
+            raise ValueError("reject this outcome")
+
+        with pytest.raises(ValueError, match="reject this outcome"):
+            writer.run(fail_after_recording)
+
+        assert query(crawl.path, history) == [("queued", 0), ("queued", 0)]
+        first = writer.run(error)
+        replay_now(writer)
+        assert (first.tally.processed, writer.run(url_counts()).processed) == (1, 1)
+        assert query(crawl.path, history) == [("error", 1), ("queued", 0)]
+
+        if continuing:
+            writer.run(requeue_for_a_continue)
+        else:
+            writer.run(requeue([retried]))
+        writer.flush()
+        assert query(crawl.path, history) == [("queued", 1), ("queued", 0)]
+        assert writer.run(url_counts()).processed == 1
+
+        retry = writer.run(record_fetched(_fetched(writer, retried)))
+        replay_now(writer)
+        assert (retry.tally.processed, writer.run(url_counts()).processed) == (0, 1)
+        assert query(crawl.path, history) == [("fetched", 1), ("queued", 0)]

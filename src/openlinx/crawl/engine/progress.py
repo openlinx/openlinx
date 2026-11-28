@@ -21,6 +21,7 @@ class UrlCounters:
             errors=counts.errors,
             skipped=counts.skipped,
             queued=counts.queued,
+            processed=counts.processed or 0,
         )
 
     def add(self, tally: UrlTally) -> None:

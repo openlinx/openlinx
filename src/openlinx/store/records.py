@@ -319,6 +319,7 @@ class UrlTally:
     errors: int = 0
     skipped: int = 0
     queued: int = 0
+    processed: int = 0
 
     def __add__(self, other: "UrlTally") -> "UrlTally":
         return UrlTally(
@@ -327,6 +328,7 @@ class UrlTally:
             errors=self.errors + other.errors,
             skipped=self.skipped + other.skipped,
             queued=self.queued + other.queued,
+            processed=self.processed + other.processed,
         )
 
     def __sub__(self, other: "UrlTally") -> "UrlTally":
@@ -336,6 +338,7 @@ class UrlTally:
             errors=self.errors - other.errors,
             skipped=self.skipped - other.skipped,
             queued=self.queued - other.queued,
+            processed=self.processed - other.processed,
         )
 
 
@@ -362,6 +365,7 @@ class UrlCounts:
     status_4xx: int
     status_5xx: int
     status_other: int
+    processed: int | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

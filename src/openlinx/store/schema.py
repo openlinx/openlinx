@@ -388,6 +388,13 @@ urls = public_table(
         info={"values": literal_values(FetchState)},
     ),
     Column(
+        "ever_processed",
+        Flag,
+        nullable=False,
+        server_default="0",
+        comment="1 once a fetched or error outcome has committed for this URL, otherwise 0.",
+    ),
+    Column(
         "skip_reason",
         Text,
         comment="Why a skipped URL was not requested.",
