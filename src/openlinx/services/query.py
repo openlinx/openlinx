@@ -18,6 +18,7 @@ from openlinx.output.paging import (
     project,
     select_fields,
 )
+from openlinx.query.sort import SortKey
 from openlinx.store.page_records import PAGE_COLUMNS
 from openlinx.store.records import LATEST, CrawlFile, IssueType, Priority, RuleCategory
 from openlinx.workspace.discovery import resolve_workspace
@@ -138,6 +139,7 @@ def pages(
     cursor: str | None = None,
     fields: str | None = None,
     where: str | None = None,
+    sort: tuple[SortKey, ...] = (),
 ) -> Page:
     """Return one window and the total of matching Pages from the selected Crawl."""
     from openlinx.query.where import parse
@@ -146,26 +148,38 @@ def pages(
 
     chosen = select_fields(fields, PAGE_FIELDS)
     expression = parse(where) if where is not None else None
+    order_by_column: dict[str, SortKey] = {}
+    for key in sort:
+        if key.column not in PAGE_FIELDS.available:
+            raise TypeError("Page sort keys must name columns from the Pages view.")
+        # Ties on a column cannot be broken by sorting on that column again.
+        order_by_column.setdefault(key.column, key)
+    order_by_column.setdefault("address", SortKey("address"))
+    order = tuple(order_by_column.values())
     crawl_file = _crawl_file(request)
-    selection = {"crawl": crawl_file.id}
+    selection: dict[str, Any] = {"crawl": crawl_file.id}
     if where is not None:
         selection["where"] = where
+    if sort:
+        selection["sort"] = [(key.column, key.descending) for key in sort]
     bound = fingerprint(PAGES, selection)
-    after: str | None = None
+    after: list[object] | None = None
     if cursor is not None:
         keyset = decode_cursor(cursor, bound)
-        if not isinstance(keyset, list) or len(keyset) != 1 or not isinstance(keyset[0], str):
+        if not isinstance(keyset, list) or len(keyset) != len(order):
             raise invalid_cursor()
-        after = keyset[0]
+        after = keyset
 
     window = limit + 1 if limit > 0 else 0
     with reading_selected(crawl_file) as connection:
         total, found = pages_in(
-            connection, after=after, limit=window, fields=chosen, where=expression
+            connection, after=after, limit=window, fields=chosen, where=expression, order=order
         )
     items = found[:limit]
     next_cursor = (
-        encode_cursor(bound, [items[-1]["address"]]) if limit > 0 and len(found) > limit else None
+        encode_cursor(bound, [items[-1][key.column] for key in order])
+        if limit > 0 and len(found) > limit
+        else None
     )
     return Page(project(items, chosen), total, next_cursor)
 

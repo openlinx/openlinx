@@ -1,0 +1,220 @@
+"""Verify Page sort order and keyset paging through the Query Service."""
+
+from dataclasses import replace
+
+import pytest
+
+from openlinx.crawl.urls import NormalizedUrl
+from openlinx.output.diagnostics import OpenLinxError
+from openlinx.query.sort import SortKey
+from openlinx.services import query
+from openlinx.store.pages import write_pages
+from openlinx.store.records import FetchedUrl, Provenance
+from openlinx.store.rows import HandlerRows
+from openlinx.store.urls import record_fetched, record_seed
+from openlinx.store.writer import CrawlWriter
+from tests.fixture_site.plugin import StartSite
+from tests.fixture_site.routes import Page, Site
+from tests.support.clock import FakeClock
+from tests.support.crawl_store import crawl_store
+from tests.support.crawling import crawl_result
+from tests.support.crawls import STARTED_AT, create_any_crawl
+from tests.support.page_data import page_row
+from tests.support.workspace import TempWorkspace
+
+
+def test_several_keys_one_descending(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(body='<a href="/b">B</a>'),
+                "/a": Page(body="<p>" + "word " * 100 + "</p>"),
+                "/b": Page(body='<a href="/a">A</a> <a href="/c">C</a><p>' + "word " * 48 + "</p>"),
+                "/c": Page(body="<p>" + "word " * 300 + "</p>"),
+            }
+        )
+    )
+    crawl = crawl_result(site.url("/"))
+    assert crawl.summary.state == "completed"
+    request = query.QueryRequest(
+        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.crawl_id
+    )
+    where = "crawl_depth > 0"
+    fields = "address,crawl_depth,word_count"
+    assert query.pages(request, fields=fields, where=where).items == [
+        {"address": site.url("/a"), "crawl_depth": 2, "word_count": 100},
+        {"address": site.url("/b"), "crawl_depth": 1, "word_count": 50},
+        {"address": site.url("/c"), "crawl_depth": 2, "word_count": 300},
+    ]
+
+    sort = (SortKey("crawl_depth"), SortKey("word_count", descending=True))
+    first = query.pages(request, fields="address", where=where, sort=sort, limit=2)
+    assert (first.total, first.items) == (
+        3,
+        [{"address": site.url("/b")}, {"address": site.url("/c")}],
+    )
+    assert first.next_cursor is not None
+
+    second = query.pages(
+        request, fields="address", where=where, sort=sort, cursor=first.next_cursor
+    )
+    assert (second.total, second.items, second.next_cursor) == (
+        3,
+        [{"address": site.url("/a")}],
+        None,
+    )
+
+
+@pytest.mark.parametrize(("descending", "expected"), [(False, ("b", "a")), (True, ("a", "b"))])
+def test_cursor_resumes_sorting_by_an_unprojected_real_column(
+    temp_workspace: TempWorkspace, descending: bool, expected: tuple[str, str]
+) -> None:
+    crawl = crawl_store(
+        temp_workspace,
+        pages={"https://example.com/a": "<p>Hello world</p>", "https://example.com/b": "<p>a</p>"},
+    )
+    request = query.QueryRequest(
+        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem
+    )
+    where = "crawl_depth = 1"
+    sort = (SortKey("text_ratio_pct", descending=descending),)
+
+    # The cursor needs the sort key even though the projection omits it.
+    first = query.pages(request, fields="address", where=where, sort=sort, limit=1)
+    assert (first.total, first.items) == (2, [{"address": f"https://example.com/{expected[0]}"}])
+    assert first.next_cursor is not None
+
+    second = query.pages(
+        request, fields="address", where=where, sort=sort, limit=1, cursor=first.next_cursor
+    )
+    assert (second.total, second.items, second.next_cursor) == (
+        2,
+        [{"address": f"https://example.com/{expected[1]}"}],
+        None,
+    )
+
+
+@pytest.fixture
+def wide_sort_crawl(temp_workspace: TempWorkspace) -> query.QueryRequest:
+    crawl = create_any_crawl(temp_workspace)
+    html = """<html lang="en"><head><title>Title</title><title>Other</title>
+    <meta name="description" content="Description"><meta name="description" content="Other">
+    <meta name="keywords" content="alpha"><meta name="robots" content="noindex">
+    <link rel="canonical" href="https://example.com/"><link rel="next" href="/next">
+    <link rel="prev" href="/prev"><link rel="amphtml" href="/amp">
+    <link rel="alternate" media="only screen and (max-width: 640px)" href="/mobile">
+    </head><body><h1>One</h1><h1>Two</h1><h2>Three</h2><h2>Four</h2><p>Page.</p></body></html>"""
+    headers = (
+        ("X-Robots-Tag", "noindex"),
+        ("Last-Modified", "Fri, 02 Jan 2026 00:00:00 GMT"),
+        ("Link", '</canonical>; rel="canonical", </next>; rel="next", </prev>; rel="prev"'),
+    )
+    with CrawlWriter(crawl.path, FakeClock()) as writer:
+        for path, ratio in (("d", None), ("b", 1.25), ("c", 3.5), ("a", 1.25)):
+            url = NormalizedUrl(f"https://example.com/{path}?x")
+            url_id = writer.run(record_seed(url, is_internal=True, in_scope=True))
+            # Populate measured columns so the seek must compare a long run of equal values.
+            row = replace(
+                page_row(html, headers=headers, url=url),
+                url_id=url_id,
+                crawl_timestamp=STARTED_AT,
+                js_cookie_count=0,
+                http_version="http_2",
+                title_1_width_px=40,
+                title_2_width_px=48,
+                meta_description_2_width_px=65,
+                meta_refresh="0; url=/next",
+                canonical_url="https://example.com/",
+                canonical_link_element_2="https://example.com/other",
+                transferred_bytes=256,
+                content_encoding="gzip",
+                syllable_count=8,
+                flesch_reading_ease=70.5,
+                readability="easy",
+                text_ratio_pct=ratio,
+                detected_language="en",
+                closest_similarity_pct=100.0,
+                near_duplicate_count=3,
+                link_score=20.0,
+                inlinks=8,
+                unique_inlinks=4,
+                unique_js_inlinks=0,
+                linking_pages_pct=100.0,
+                unique_js_outlinks=0,
+                structured_data_error_count=0,
+                structured_data_warning_count=0,
+            )
+            writer.run(
+                record_fetched(
+                    FetchedUrl(
+                        url_id=url_id,
+                        provenance=Provenance(
+                            crawl_depth=0, discovered_via="seed", found_on_url_id=None
+                        ),
+                        status_code=200,
+                        content_type="text/html; charset=utf-8",
+                        fetched_at=STARTED_AT,
+                        response_time_ms=1,
+                        parsed=True,
+                        attempt_count=1,
+                        redirect=None,
+                        rows=(HandlerRows(write_pages, (row,)),),
+                    )
+                )
+            )
+    return query.QueryRequest(
+        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.path.stem
+    )
+
+
+_WIDE_SORT_PREFIX = tuple(
+    SortKey(column)
+    for column in query.PAGE_FIELDS.available
+    if column
+    not in {
+        "url_id",
+        "address",
+        "url_encoded_address",
+        "url_path",
+        "redirect_url",
+        "redirect_type",
+        "text_ratio_pct",
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("sort", "expected"),
+    [
+        pytest.param(
+            (*_WIDE_SORT_PREFIX, SortKey("text_ratio_pct")),
+            ("a", "b", "c", "d"),
+            id="distinct-ascending",
+        ),
+        pytest.param(
+            (*_WIDE_SORT_PREFIX, SortKey("text_ratio_pct", descending=True)),
+            ("c", "a", "b", "d"),
+            id="distinct-descending",
+        ),
+        pytest.param((SortKey("crawl_depth"),) * 200, ("a", "b", "c", "d"), id="repeated"),
+    ],
+)
+def test_cursor_resumes_a_wide_sort(
+    wide_sort_crawl: query.QueryRequest, sort: tuple[SortKey, ...], expected: tuple[str, ...]
+) -> None:
+    first = query.pages(wide_sort_crawl, fields="address", sort=sort, limit=2)
+    assert first.next_cursor
+
+    second = query.pages(
+        wide_sort_crawl, fields="address", sort=sort, limit=2, cursor=first.next_cursor
+    )
+    assert (first.total, second.total, second.next_cursor) == (4, 4, None)
+    assert [item["address"] for item in (*first.items, *second.items)] == [
+        f"https://example.com/{path}?x" for path in expected
+    ]
+
+    with pytest.raises(OpenLinxError) as error:
+        query.pages(wide_sort_crawl, sort=(*sort, sort[0]), cursor=first.next_cursor)
+    assert error.value.code == "invalid_cursor"

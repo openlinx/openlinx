@@ -61,7 +61,7 @@ Every group ends with a docs task and a review task.
 - [ ] 3.11 Drive `Filter syntax errors › SQL cannot be smuggled in` (CLI). Verify: red → green; one commit.
 - [ ] 3.12 Drive `Filter syntax errors › A smuggling attempt leaves the store unchanged` (CLI, SQL dump before and after). Verify: red → green; one commit.
 - [ ] 3.13 Drive `Sorting › Default order` (Services). Verify: red → green; one commit.
-- [ ] 3.14 Drive `Sorting › Several keys, one descending` (Services). Verify: red → green; one commit.
+- [x] 3.14 Drive `Sorting › Several keys, one descending` (Services). Verify: red → green; one commit.
 - [ ] 3.15 Drive the pair `Sorting › Nulls sort last when descending` and `› Nulls sort last when ascending` (Services): `(col IS NULL), col`. Verify: red → green; one commit.
 - [ ] 3.16 Drive `Sorting › Repeated flag` (CLI). Verify: red → green; one commit.
 - [ ] 3.17 Drive `Sorting › Malformed sort` (CLI). Verify: red → green; one commit.
