@@ -8,8 +8,9 @@ from typing import Any
 import orjson
 from sqlalchemy import Connection, bindparam, select
 
-from openlinx.crawl.urls import InvalidUrl, normalize_url
+from openlinx.crawl.urls import InvalidUrl, normalize_url, strip_params_pattern
 from openlinx.extract.addresses import display_address
+from openlinx.json_numbers import decode_json_object
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import HEADERS_NOT_STORED, URL_NOT_FOUND
 from openlinx.output.diagnostics import OpenLinxError
@@ -34,7 +35,7 @@ _HOP = select(urls.c.url, urls.c.status_code, urls.c.redirect_url_id).where(
     urls.c.id == bindparam("id")
 )
 _HEADERS = select(response_headers.c.headers).where(response_headers.c.url_id == bindparam("id"))
-_SECTION = select(crawl.c.section_crawl)
+_CRAWL_SETTINGS = select(crawl.c.section_crawl, crawl.c.config)
 _LINK_COUNTS = ("inlinks", "unique_inlinks", "outlinks", "unique_outlinks", "external_outlinks")
 
 
@@ -47,7 +48,9 @@ def page_in(
     headers: bool,
 ) -> dict[str, Any]:
     """Return the single Page document, matching the URL in the same form as the Crawler."""
-    normalized = normalize_url(address)
+    section_crawl, config = connection.execute(_CRAWL_SETTINGS).one()
+    settings = decode_json_object(config).get("crawl", {})
+    normalized = normalize_url(address, strip_params_pattern(settings.get("strip_params", ())))
     if isinstance(normalized, InvalidUrl):
         raise _missing(connection, address, address)
     row = connection.execute(_PAGE, {"url": normalized}).mappings().one_or_none()
@@ -57,7 +60,7 @@ def page_in(
     url_id = row["url_id"]
     columns = {str(name): value for name, value in row.items()}
     link_counts = {name: columns[name] for name in _LINK_COUNTS}
-    link_counts["partial"] = bool(connection.scalar(_SECTION))
+    link_counts["partial"] = bool(section_crawl)
     result = {
         "url": columns["address"],
         "segment": None,

@@ -489,6 +489,11 @@ Cursors returned by `pages` and `issues <rule-id>` SHALL follow the cursor rule 
 
 The given URL SHALL be normalised with the URL normalisation of `020-add-crawl-core`, which removes the fragment and lowercases the scheme and host, and then matched against the recorded URLs. A URL without a `pages` row in the Crawl SHALL be rejected with the error code `url_not_found`. `details.suggestions` SHALL list up to five recorded addresses closest to it.
 
+#### Scenario: Page lookup uses the selected Crawl's strip_params
+- **GIVEN** Crawl A recorded `/p?id=7&utm_source=mail` with `--strip-params "utm_*"` and Crawl B recorded it with the default settings
+- **WHEN** the Workspace changes its `strip_params` to `["id"]` and the original URL is passed to `linx page` for each Crawl
+- **THEN** Crawl A returns the Page at `/p?id=7` and Crawl B returns the Page at `/p?id=7&utm_source=mail`
+
 #### Scenario: Redirect Chain
 - **WHEN** `https://example.com/old` answered 301 to `https://example.com/mid`, which answered 302 to `https://example.com/new`, which answered 200
 - **AND** `linx page https://example.com/old` runs

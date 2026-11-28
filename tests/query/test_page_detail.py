@@ -8,7 +8,7 @@ from tests.fixture_site.routes import Page, Redirect, Site
 from tests.fixture_site.server import ServerHandle
 from tests.support.cli import run_cli
 from tests.support.crawl_store import crawl_store
-from tests.support.crawling import crawl_result
+from tests.support.crawling import crawl_result, crawled
 from tests.support.crawls import sha256_of
 from tests.support.workspace import TempWorkspace
 
@@ -47,6 +47,44 @@ def test_page_columns_and_issues(temp_workspace: TempWorkspace) -> None:
     assert "html" not in result
     assert "encoding" not in result
     assert sha256_of(crawl) == before
+
+
+def test_page_uses_the_selected_crawls_strip_params(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/p": Page(body="<title>Kettle</title>")}))
+    original = site.url("/p?id=7&utm_source=mail")
+    recorded = site.url("/p?id=7")
+    assert run_cli("init").exit_code == 0
+    stripped = crawled(original, "--strip-params", "utm_*").stem
+    retained = crawled(original).stem
+    (temp_workspace.root / "openlinx.toml").write_text(
+        '[crawl]\nstrip_params = ["id"]\n', encoding="utf-8"
+    )
+
+    for address, crawl_id, expected in (
+        (original, stripped, recorded),
+        (recorded, stripped, recorded),
+        (original, retained, original),
+    ):
+        result = run_cli("page", address, "--crawl", crawl_id)
+        assert result.exit_code == 0, result.stderr
+        assert result.json()["url"] == expected
+        assert result.json()["columns"]["title_1"] == "Kettle"
+
+    missing = run_cli("page", site.url("/p?id=8&utm_source=mail"), "--crawl", stripped)
+    assert missing.exit_code == 4
+    assert missing.errors()[-1]["code"] == "url_not_found"
+
+
+def test_page_keeps_query_params_without_recorded_settings(temp_workspace: TempWorkspace) -> None:
+    address = "https://example.com/p?id=7&utm_source=mail"
+    crawl_store(temp_workspace, pages={address: "<title>Kettle</title>"})
+
+    result = run_cli("page", address)
+
+    assert result.exit_code == 0, result.stderr
+    assert result.json()["url"] == address
 
 
 @pytest.fixture
