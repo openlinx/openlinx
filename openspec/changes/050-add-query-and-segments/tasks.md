@@ -33,6 +33,7 @@ Every group ends with a docs task and a review task.
 ## 2. The basic `--where` language (seam 4: Pure-logic)
 
 - [x] 2.1 Drive `Where filter language › Comparison`: a tokenizer, a recursive-descent parser and a Core compiler for `column compare literal`, evaluated on an in-memory SQLite table defined by the test. Verify: red → green; one commit.
+- [x] 2.1a Drive `Where filter language › Comparisons use stored values` (CLI): compare JSON text, a numeric flag and a UTC timestamp with the same predicates in `linx sql` on a completed Crawl.
 - [x] 2.2 Drive `Where filter language › and requires both`. Verify: red → green; one commit.
 - [x] 2.3 Drive `Where filter language › Column names are case-insensitive`. Verify: red → green; one commit.
 - [x] 2.4 Drive `Where filter language › contains ignores case in any script` (Services): the `openlinx_contains` casefold function on the connection that runs the Pages filter. Verify: red → green; one commit.

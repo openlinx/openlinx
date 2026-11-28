@@ -46,6 +46,44 @@ def test_unknown_field_in_fields(temp_workspace: TempWorkspace, fixture_site: St
     assert sha256_of(crawl.crawl_file) == before
 
 
+@pytest.mark.parametrize(
+    ("statement", "matches"),
+    [
+        ("""SELECT address FROM pages WHERE structured_data_types = '["Article"]'""", True),
+        ("SELECT address FROM pages WHERE meta_robots_noindex = 0.5", False),
+        ("SELECT address FROM pages WHERE last_modified = '2015-10-21T07:28:00.000Z'", True),
+    ],
+)
+def test_where_compares_stored_values(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, statement: str, matches: bool
+) -> None:
+    article = Page(
+        body='<script type="application/ld+json">{"@type":"Article"}</script>',
+        headers=[("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")],
+    )
+    site = fixture_site(Site({"/article": article}))
+    address = site.url("/article")
+    crawl = crawl_result(address)
+    assert crawl.summary.state == "completed"
+    selected = ("--crawl", str(crawl.crawl_file))
+
+    stored = run_cli("sql", "SELECT meta_robots_noindex FROM pages", *selected)
+    assert stored.exit_code == 0, stored.stderr
+    assert stored.json()["rows"] == [[0]]
+    sql = run_cli("sql", statement, *selected)
+    assert sql.exit_code == 0, sql.stderr
+    assert sql.json()["rows"] == ([[address]] if matches else [])
+
+    predicate = statement.partition(" WHERE ")[2]
+    result = run_cli("pages", "--fields", "address", "--where", predicate, *selected)
+    assert result.exit_code == 0, result.stderr
+    assert result.json() == {
+        "total": int(matches),
+        "items": [{"address": address}] if matches else [],
+        "next_cursor": None,
+    }
+
+
 def test_filtered_listing(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
     site = fixture_site(
         Site(

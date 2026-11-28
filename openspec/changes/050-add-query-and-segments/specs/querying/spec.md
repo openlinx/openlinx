@@ -245,6 +245,11 @@ In v0.1 the language SHALL be the `and` of predicates of three forms: `column co
 - **WHEN** Pages A (status_code 200), B (404) and C (500) are filtered with `status_code >= 400`
 - **THEN** the matching Pages are B and C
 
+#### Scenario: Comparisons use stored values
+- **GIVEN** a Crawl with one Page whose `structured_data_types` is `["Article"]`, `meta_robots_noindex` is 0 and `last_modified` is `2015-10-21T07:28:00.000Z`
+- **WHEN** `linx pages --where` and `linx sql` compare those columns with the respective literals `'["Article"]'`, `0.5` and `'2015-10-21T07:28:00.000Z'` using `=`
+- **THEN** both Commands return the Page for the JSON and timestamp comparisons and zero Pages for the flag comparison
+
 #### Scenario: and requires both
 - **WHEN** Pages A (status_code 404, crawl_depth 1), B (404, 5) and C (200, 5) are filtered with `status_code = 404 and crawl_depth > 3`
 - **THEN** the only matching Page is B

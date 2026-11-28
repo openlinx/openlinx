@@ -223,6 +223,9 @@ or `--fields all` for every column in the order shown by `linx schema pages`.
 Use `--limit` and `--cursor` to page through the results.
 
 Use `--where 'status_code = 404'` to list only Pages with a 404 response.
+Compare JSON and timestamp columns with their stored text. For example,
+`last_modified = '2015-10-21T07:28:00.000Z'` matches that exact UTC timestamp.
+Numeric comparisons preserve fractions, so a flag stored as 0 does not match `0.5`.
 The total counts every matching Page, including when `--limit 0` returns only the count.
 Keep the same `--where` value when following a cursor.
 
