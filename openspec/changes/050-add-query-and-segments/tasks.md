@@ -67,7 +67,7 @@ Every group ends with a docs task and a review task.
 - [x] 3.17 Drive `Sorting › Malformed sort` (CLI). Verify: red → green; one commit.
 - [x] 3.18 Drive `Unknown names in --where, --sort and --fields › Unknown column in --sort` (CLI). Verify: red → green; one commit.
 - [x] 3.19 Drive `Page listing › Total counts every match` (Services): the keyset payload inside 010's cursor. Verify: red → green; one commit.
-- [ ] 3.20 Drive `Sorting › Paging is stable while the Crawl writes` (Services, with rows added through the store API between pages). Verify: red → green; one commit.
+- [x] 3.20 Drive `Sorting › Paging is stable while the Crawl writes` (Services, with rows added through the store API between pages). Verify: red → green; one commit.
 - [ ] 3.21 Drive `Cursors are bound to the query › A cursor is reused with another filter` (CLI): pass the Crawl, `--where` and `--sort` to 010's cursor binding. Verify: red → green; one commit.
 - [ ] 3.22 Drive `Page listing › Non-ASCII titles on the Windows console` (CLI, real subprocess, Windows-only). Verify: red → green on the Windows CI job; one commit.
 - [ ] 3.23 Drive `Where filter language › Non-ASCII literal passed on the Windows command line` (CLI, real subprocess, Windows-only). Verify: red → green on the Windows CI job; one commit.

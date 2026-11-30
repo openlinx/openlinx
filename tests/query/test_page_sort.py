@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 
+from openlinx.clock import SystemClock
 from openlinx.crawl.urls import NormalizedUrl
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.query.sort import SortKey
@@ -13,13 +14,13 @@ from openlinx.services import query
 from openlinx.store.pages import write_pages
 from openlinx.store.records import FetchedUrl, Provenance
 from openlinx.store.rows import HandlerRows
-from openlinx.store.urls import record_fetched, record_seed
+from openlinx.store.urls import queued_batch, record_fetched, record_seed
 from openlinx.store.writer import CrawlWriter
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
 from tests.fixture_site.server import ServerHandle
 from tests.support.clock import FakeClock
-from tests.support.crawl_store import crawl_store
+from tests.support.crawl_store import crawl_store, store_queued_response
 from tests.support.crawling import crawl_result
 from tests.support.crawls import STARTED_AT, create_any_crawl, create_crawl_at
 from tests.support.page_data import page_row
@@ -134,6 +135,48 @@ def _assert_nulls_sort_last(
     assert (third.total, third.items, third.next_cursor) == (
         4,
         [{"address": site.url("/d"), "word_count": None}],
+        None,
+    )
+
+
+def test_paging_is_stable_while_the_crawl_writes(temp_workspace: TempWorkspace) -> None:
+    root = "https://example.com"
+    html = "<p>Page</p>"
+    crawl = crawl_store(
+        temp_workspace,
+        pages={f"{root}/{path}": html for path in ("n", "c", "h", "f", "j", "i", "b", "l", "d")},
+        completed=False,
+        deferred=(f"{root}/c", f"{root}/i"),
+    )
+    request = query.QueryRequest(
+        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem
+    )
+    where = "crawl_depth = 1"
+    sort = (SortKey("crawl_depth"),)
+    first = query.pages(request, fields="address", where=where, sort=sort, limit=3)
+    assert (first.total, first.items) == (7, [{"address": f"{root}/{path}"} for path in "bdf"])
+    assert first.next_cursor is not None
+
+    # Record a new Page on either side of the address tie-breaker used by the cursor.
+    clock = SystemClock()
+    with CrawlWriter(crawl, clock) as writer:
+        queued = writer.run(queued_batch(1, 0, 3, 10))
+        assert [url.url for url in queued] == [f"{root}/c", f"{root}/i"]
+        for url in queued:
+            store_queued_response(writer, url, html, clock.now())
+
+    second = query.pages(
+        request, fields="address", where=where, sort=sort, limit=3, cursor=first.next_cursor
+    )
+    assert (second.total, second.items) == (9, [{"address": f"{root}/{path}"} for path in "hij"])
+    assert second.next_cursor is not None
+
+    third = query.pages(
+        request, fields="address", where=where, sort=sort, limit=3, cursor=second.next_cursor
+    )
+    assert (third.total, third.items, third.next_cursor) == (
+        9,
+        [{"address": f"{root}/l"}, {"address": f"{root}/n"}],
         None,
     )
 

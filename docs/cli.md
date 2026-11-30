@@ -76,7 +76,8 @@ A list Command prints one page of its items. The examples use a list whose items
   - `items`: at most `--limit` items
   - `next_cursor`: an opaque string for the next page, or `null` on the last page
 - **`--limit`** is 50 by default, and takes 0 to 1000. `--limit 0` prints only the count, with `"items":[]` and `"next_cursor":null`. Any other value is `invalid_value`.
-- **Order:** items always come in the same order, so the same request on unchanged data prints the same bytes.
+- **Order:** items always come in the same order, so the same request on unchanged data prints
+  the same bytes. See [Sorting Pages](#sorting-pages) for `linx pages` sort keys and tie-breaking.
 
 ```
 linx <list Command> --limit 2
@@ -229,10 +230,13 @@ Numeric comparisons preserve fractions, so a flag stored as 0 does not match `0.
 The total counts every matching Page, including when `--limit 0` returns only the count.
 Keep the same `--where` value and ordered sort keys when following a cursor.
 
+### Sorting Pages
+
 Use `--sort crawl_depth,-word_count` to sort by Crawl Depth and then by decreasing word count.
 You can also repeat the flag as `--sort crawl_depth --sort=-word_count`. Each occurrence adds
 its comma-separated keys in order. A leading `-` makes a key descending. NULL values sort last
-in both directions, and the `address` breaks ties unless you already include it as a key.
+in both directions. Text sorts by Unicode code point. The `address` breaks ties unless you
+already include it as a key.
 An empty or malformed key, such as the empty key in `--sort address,`, reports `invalid_sort`.
 A well-formed name that is absent from `linx schema pages` reports `unknown_column` with
 suggestions for the closest available column names.
