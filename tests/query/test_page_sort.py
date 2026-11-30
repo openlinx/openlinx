@@ -14,7 +14,8 @@ from openlinx.store.rows import HandlerRows
 from openlinx.store.urls import record_fetched, record_seed
 from openlinx.store.writer import CrawlWriter
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Site
+from tests.fixture_site.routes import Page, Site, Status
+from tests.fixture_site.server import ServerHandle
 from tests.support.clock import FakeClock
 from tests.support.crawl_store import crawl_store
 from tests.support.crawling import crawl_result
@@ -63,6 +64,74 @@ def test_several_keys_one_descending(
     assert (second.total, second.items, second.next_cursor) == (
         3,
         [{"address": site.url("/a")}],
+        None,
+    )
+
+
+@pytest.fixture
+def word_count_crawl(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> tuple[query.QueryRequest, ServerHandle]:
+    site = fixture_site(
+        Site(
+            {
+                "/a": Status(404, body="<p>Missing A</p>"),
+                "/b": Page(
+                    body='<a href="/a"></a><a href="/c"></a><a href="/d"></a><p>'
+                    + "word " * 10
+                    + "</p>"
+                ),
+                "/c": Page(body="<p>" + "word " * 20 + "</p>"),
+                "/d": Status(404, body="<p>Missing D</p>"),
+            }
+        )
+    )
+    crawl = crawl_result(site.url("/b"))
+    assert crawl.summary.state == "completed"
+    return query.QueryRequest(
+        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.crawl_id
+    ), site
+
+
+def test_nulls_sort_last_when_descending(
+    word_count_crawl: tuple[query.QueryRequest, ServerHandle],
+) -> None:
+    request, site = word_count_crawl
+    _assert_nulls_sort_last(
+        request, site, SortKey("word_count", descending=True), (("/c", 20), ("/b", 10))
+    )
+
+
+def test_nulls_sort_last_when_ascending(
+    word_count_crawl: tuple[query.QueryRequest, ServerHandle],
+) -> None:
+    request, site = word_count_crawl
+    _assert_nulls_sort_last(request, site, SortKey("word_count"), (("/b", 10), ("/c", 20)))
+
+
+def _assert_nulls_sort_last(
+    request: query.QueryRequest,
+    site: ServerHandle,
+    key: SortKey,
+    first_items: tuple[tuple[str, int], ...],
+) -> None:
+    sort = (key,)
+    fields = "address,word_count"
+    first = query.pages(request, fields=fields, sort=sort, limit=2)
+    assert (first.total, first.items) == (
+        4,
+        [{"address": site.url(path), "word_count": count} for path, count in first_items],
+    )
+    assert first.next_cursor is not None
+
+    second = query.pages(request, fields=fields, sort=sort, limit=1, cursor=first.next_cursor)
+    assert (second.total, second.items) == (4, [{"address": site.url("/a"), "word_count": None}])
+    assert second.next_cursor is not None
+
+    third = query.pages(request, fields=fields, sort=sort, limit=1, cursor=second.next_cursor)
+    assert (third.total, third.items, third.next_cursor) == (
+        4,
+        [{"address": site.url("/d"), "word_count": None}],
         None,
     )
 
