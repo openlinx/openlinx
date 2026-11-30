@@ -4,8 +4,11 @@
 
 `linx page <url> [--headers]` reads a Page from the latest Crawl. Use `--crawl`
 to select another Crawl and `--workspace` to select a Workspace. The URL is
-normalised as it is during a Crawl. Fragments and differences in host case do
-not affect the lookup. The default output is JSON. Use `--format table` for a table.
+normalised using the selected Crawl's recorded settings. For example, if that
+Crawl used `--strip-params "utm_*"`, both `/p?id=7&utm_source=mail` and
+`/p?id=7` open the Page recorded as `/p?id=7`. Other query parameters keep
+their values and order. Fragments and differences in host case do not affect
+the lookup. The default output is JSON. Use `--format table` for a table.
 
 | JSON member | Value |
 |---|---|

@@ -245,6 +245,11 @@ In v0.1 the language SHALL be the `and` of predicates of three forms: `column co
 - **WHEN** Pages A (status_code 200), B (404) and C (500) are filtered with `status_code >= 400`
 - **THEN** the matching Pages are B and C
 
+#### Scenario: Comparisons use stored values
+- **GIVEN** a Crawl with one Page whose `structured_data_types` is `["Article"]`, `meta_robots_noindex` is 0 and `last_modified` is `2015-10-21T07:28:00.000Z`
+- **WHEN** `linx pages --where` and `linx sql` compare those columns with the respective literals `'["Article"]'`, `0.5` and `'2015-10-21T07:28:00.000Z'` using `=`
+- **THEN** both Commands return the Page for the JSON and timestamp comparisons and zero Pages for the flag comparison
+
 #### Scenario: and requires both
 - **WHEN** Pages A (status_code 404, crawl_depth 1), B (404, 5) and C (200, 5) are filtered with `status_code = 404 and crawl_depth > 3`
 - **THEN** the only matching Page is B
@@ -488,6 +493,11 @@ Cursors returned by `pages` and `issues <rule-id>` SHALL follow the cursor rule 
 - `html_stored`: whether raw HTML is stored for the URL; always `false` until HTML storage arrives in v0.2.
 
 The given URL SHALL be normalised with the URL normalisation of `020-add-crawl-core`, which removes the fragment and lowercases the scheme and host, and then matched against the recorded URLs. A URL without a `pages` row in the Crawl SHALL be rejected with the error code `url_not_found`. `details.suggestions` SHALL list up to five recorded addresses closest to it.
+
+#### Scenario: Page lookup uses the selected Crawl's strip_params
+- **GIVEN** Crawl A recorded `/p?id=7&utm_source=mail` with `--strip-params "utm_*"` and Crawl B recorded it with the default settings
+- **WHEN** the Workspace changes its `strip_params` to `["id"]` and the original URL is passed to `linx page` for each Crawl
+- **THEN** Crawl A returns the Page at `/p?id=7` and Crawl B returns the Page at `/p?id=7&utm_source=mail`
 
 #### Scenario: Redirect Chain
 - **WHEN** `https://example.com/old` answered 301 to `https://example.com/mid`, which answered 302 to `https://example.com/new`, which answered 200

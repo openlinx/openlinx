@@ -216,15 +216,26 @@ JSON is the default. `--top` accepts 0 to 100 and defaults to 10. See
 
 ## Listing Pages
 
-`linx pages` reads the selected Crawl and lists its Pages in address order.
+`linx pages` reads the selected Crawl and lists its Pages in ascending `address` order by default.
 The default fields are `address`, `status_code`, `indexability`, `indexability_status`,
 `title_1` and `crawl_depth`. Use `--fields address,title_1` for a smaller result,
 or `--fields all` for every column in the order shown by `linx schema pages`.
 Use `--limit` and `--cursor` to page through the results.
 
 Use `--where 'status_code = 404'` to list only Pages with a 404 response.
+Compare JSON and timestamp columns with their stored text. For example,
+`last_modified = '2015-10-21T07:28:00.000Z'` matches that exact UTC timestamp.
+Numeric comparisons preserve fractions, so a flag stored as 0 does not match `0.5`.
 The total counts every matching Page, including when `--limit 0` returns only the count.
-Keep the same `--where` value when following a cursor.
+Keep the same `--where` value and ordered sort keys when following a cursor.
+
+Use `--sort crawl_depth,-word_count` to sort by Crawl Depth and then by decreasing word count.
+You can also repeat the flag as `--sort crawl_depth --sort=-word_count`. Each occurrence adds
+its comma-separated keys in order. A leading `-` makes a key descending. NULL values sort last
+in both directions, and the `address` breaks ties unless you already include it as a key.
+An empty or malformed key, such as the empty key in `--sort address,`, reports `invalid_sort`.
+A well-formed name that is absent from `linx schema pages` reports `unknown_column` with
+suggestions for the closest available column names.
 
 ## Listing Issues
 
@@ -287,7 +298,8 @@ Every code is declared once, with its level, its exit code and a description, an
 | `invalid_value` | error | 2 | a flag or argument value that is not allowed, or a value given with the settings that its setting refuses; `details.key` names the setting |
 | `secrets_required` | error | 2 | continuing a Crawl requires fresh secret input; the hint names the required flag or Workspace setting |
 | `invalid_where` | error | 2 | an invalid filter expression. For syntax errors the message gives the character position. For an integer outside the SQLite range it names the column. |
-| `unknown_column` | error | 2 | a column the queried view does not have. `details.suggestions` lists up to five closest names. Use `linx schema` to see available columns. |
+| `invalid_sort` | error | 2 | a `--sort` value with invalid key syntax |
+| `unknown_column` | error | 2 | a `--where` or `--sort` column the queried view does not have. `details.suggestions` lists up to five closest names. Use `linx schema` to see available columns. |
 | `unknown_field` | error | 2 | a `--fields` name the Command does not have |
 | `invalid_cursor` | error | 2 | a `--cursor` made by a different request, or altered |
 | `settings_invalid` | error | 3 | `openlinx.toml` cannot be read or breaks the settings rules |

@@ -89,13 +89,21 @@ def project(items: Sequence[Mapping[str, Any]], fields: Sequence[str]) -> list[d
     return [{name: item[name] for name in fields} for item in items]
 
 
-def encode_cursor(fingerprint: str, keyset: Any) -> str:
-    payload = orjson.dumps({"v": CURSOR_VERSION, "q": fingerprint, "k": keyset})
+def encode_cursor(fingerprint: str, keyset: Any, *, version: int = CURSOR_VERSION) -> str:
+    payload = orjson.dumps({"v": version, "q": fingerprint, "k": keyset})
     # Unpadded URL-safe base64 passes through a shell without quoting.
     return base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
 
 
 def decode_cursor(cursor: str, fingerprint: str) -> Any:
+    payload = cursor_payload(cursor, fingerprint)
+    if payload.get("v") != CURSOR_VERSION:
+        raise invalid_cursor()
+    return payload["k"]
+
+
+def cursor_payload(cursor: str, fingerprint: str) -> dict[str, Any]:
+    """Read a cursor envelope bound to this request, leaving its version to the caller."""
     # urlsafe_b64decode would silently drop characters outside the alphabet.
     if not CURSOR_CHARACTERS.fullmatch(cursor):
         raise invalid_cursor()
@@ -103,14 +111,9 @@ def decode_cursor(cursor: str, fingerprint: str) -> Any:
         payload = orjson.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
     except ValueError as error:
         raise invalid_cursor() from error
-    if (
-        not isinstance(payload, dict)
-        or payload.get("v") != CURSOR_VERSION
-        or payload.get("q") != fingerprint
-        or "k" not in payload
-    ):
+    if not isinstance(payload, dict) or payload.get("q") != fingerprint or "k" not in payload:
         raise invalid_cursor()
-    return payload["k"]
+    return payload
 
 
 def invalid_cursor() -> OpenLinxError:

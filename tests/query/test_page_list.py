@@ -15,6 +15,7 @@ from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Robots, Site
 from tests.support.cli import run_cli
 from tests.support.clock import FakeClock
+from tests.support.crawl_store import crawl_store
 from tests.support.crawling import crawl_result
 from tests.support.crawls import STARTED_AT, create_any_crawl, sha256_of
 from tests.support.page_data import page_row
@@ -192,6 +193,32 @@ def test_all_page_fields(temp_workspace: TempWorkspace, fixture_site: StartSite)
         0,
     )
     assert item["meta_description_1"] is None
+
+
+def test_total_counts_every_match(temp_workspace: TempWorkspace) -> None:
+    crawl = crawl_store(
+        temp_workspace,
+        pages={f"https://example.com/{number:03}": "<p>Page</p>" for number in range(1, 120)},
+    )
+    request = query.QueryRequest(
+        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem
+    )
+
+    first = query.pages(request, fields="address", limit=50)
+
+    assert (first.total, len(first.items)) == (120, 50)
+    assert first.items[-1] == {"address": "https://example.com/049"}
+    assert first.next_cursor is not None
+
+    last = query.pages(request, fields="address", limit=100, cursor=first.next_cursor)
+    assert (last.total, len(last.items), last.next_cursor) == (120, 70, None)
+    assert (last.items[0], last.items[-1]) == (
+        {"address": "https://example.com/050"},
+        {"address": "https://example.com/119"},
+    )
+
+    filtered = query.pages(request, where="crawl_depth = 1", limit=0)
+    assert (filtered.total, filtered.items, filtered.next_cursor) == (119, [], None)
 
 
 def test_default_order(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
