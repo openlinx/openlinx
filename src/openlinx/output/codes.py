@@ -116,7 +116,8 @@ UNKNOWN_COLUMN = _declare(
     "unknown_column",
     "error",
     ExitCode.USAGE,
-    "A column the queried view does not have. Details list the closest column names.",
+    "A --where or --sort column the queried view does not have. "
+    "Details list the closest column names.",
 )
 UNKNOWN_FIELD = _declare(
     "unknown_field", "error", ExitCode.USAGE, "A --fields name the Command does not have."

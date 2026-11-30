@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 
-from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import INVALID_VALUE
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.paging import (
@@ -19,6 +18,7 @@ from openlinx.output.paging import (
     project,
     select_fields,
 )
+from openlinx.query.columns import unknown_column
 from openlinx.query.sort import SortKey
 from openlinx.store.page_records import PAGE_COLUMNS
 from openlinx.store.records import LATEST, CrawlFile, IssueType, Priority, RuleCategory
@@ -152,11 +152,7 @@ def pages(
     order_by_column: dict[str, SortKey] = {}
     for key in sort:
         if key.column not in PAGE_FIELDS.available:
-            raise OpenLinxError(
-                INVALID_VALUE,
-                f"Cannot sort Pages by {key.column!r}.",
-                hint=f"Use {COMMAND_NAME} schema pages to list sort columns.",
-            )
+            raise unknown_column(key.column, PAGE_FIELDS.available)
         # Ties on a column cannot be broken by sorting on that column again.
         order_by_column.setdefault(key.column, key)
     order_by_column.setdefault("address", SortKey("address"))

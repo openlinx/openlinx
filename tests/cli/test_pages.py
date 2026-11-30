@@ -286,6 +286,30 @@ def test_unknown_column_in_where(home_page_crawl: tuple[Path, str]) -> None:
     assert "linx schema" in error["hint"]
 
 
+def test_unknown_column_in_sort(home_page_crawl: tuple[Path, str]) -> None:
+    crawl_file, address = home_page_crawl
+    selected = ("pages", "--crawl", str(crawl_file), "--fields", "address")
+    corrected = run_cli_process(*selected, "--sort", "-word_count")
+    assert corrected.exit_code == 0, corrected.stderr
+    assert corrected.json() == {
+        "total": 1,
+        "items": [{"address": address}],
+        "next_cursor": None,
+    }
+
+    result = run_cli_process(*selected, "--sort", "-wordcount")
+
+    assert result.exit_code == 2, result.stderr
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (error["level"], error["code"]) == ("error", "unknown_column")
+    assert "wordcount" in error["message"]
+    suggestions = error["details"]["suggestions"]
+    assert 1 <= len(suggestions) <= 5
+    assert suggestions[0] == "word_count"
+    assert "linx schema" in error["hint"]
+
+
 def _assert_comparison_type_error(
     home_page_crawl: tuple[Path, str],
     *,

@@ -197,11 +197,13 @@ def test_error_codes_of_this_change() -> None:
     assert {code: diagnostics[code]["exit_code"] for code in expected} == expected
 
 
-def test_invalid_sort_is_listed_in_diagnostics() -> None:
+@pytest.mark.parametrize("code", ["invalid_sort", "unknown_column"])
+def test_page_sort_diagnostics_are_listed(code: str) -> None:
     diagnostics = {d["code"]: d for d in run_cli("commands").json()["diagnostics"]}
-    entry = diagnostics["invalid_sort"]
+    entry = diagnostics[code]
 
     assert (entry["level"], entry["exit_code"]) == ("error", 2)
+    assert "--sort" in entry["description"]
 
 
 def test_store_codes_are_self_described() -> None:
