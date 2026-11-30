@@ -89,6 +89,29 @@ class ProbeResult:
     elapsed_seconds: float
 
 
+class RequestRate:
+    """Count first URL attempts in the same rolling window for events and heartbeats."""
+
+    def __init__(self, clock: Clock) -> None:
+        self._clock = clock
+        self._starts: deque[float] = deque()
+
+    def started(self) -> None:
+        self._starts.append(self._clock.monotonic())
+
+    def give_back(self) -> None:
+        if self._starts:
+            self._starts.pop()
+
+    def rate(self, elapsed: float) -> float:
+        """Use the run's age as the denominator until the window is full."""
+        oldest = self._clock.monotonic() - RATE_WINDOW_SECONDS
+        while self._starts and self._starts[0] <= oldest:
+            self._starts.popleft()
+        seconds = min(RATE_WINDOW_SECONDS, elapsed)
+        return round(len(self._starts) / seconds, 3) if seconds > 0 else 0.0
+
+
 class Requester:
     """The host's slot, its turn under --rate, the global cap, the URL limit and the watchdog
     for every request, a URL's retries, and the network pause's gate and probes; the engine
@@ -108,6 +131,7 @@ class Requester:
         stop: Stops,
         secrets: SecretValues,
         on_request_start: Callable[[NormalizedUrl], Awaitable[None]],
+        request_rate: RequestRate,
     ) -> None:
         self._fetcher = fetcher
         self._limits = limits
@@ -117,7 +141,7 @@ class Requester:
         self._watchdog_seconds = watchdog_seconds
         self._new_requests = stop.new_requests
         self._under_way = stop.under_way
-        self._starts: deque[float] = deque()
+        self._rate = request_rate
         self._hosts: dict[str, asyncio.Semaphore] = {}
         self._requests = asyncio.Semaphore(cap)
         self._retries = retries
@@ -148,7 +172,7 @@ class Requester:
             # stop or at the limit, no request starts again.
             if not passed or not self._limits.start_request():
                 return NotStarted()
-            self._starts.append(self._clock.monotonic())
+            self._rate.started()
             outcome = await self._send(request)
             on_attempt(outcome)
         retried = await self._retried(request, outcome, on_attempt, ends_at_gate=True)
@@ -160,17 +184,7 @@ class Requester:
     def give_back(self) -> None:
         """A URL request that is made again, as if it had not started."""
         self._limits.give_back()
-        if self._starts:
-            self._starts.pop()
-
-    def rate(self, elapsed: float) -> float:
-        """URL requests started per second, over the window or the `elapsed` seconds the run
-        has lasted when that is shorter."""
-        oldest = self._clock.monotonic() - RATE_WINDOW_SECONDS
-        while self._starts and self._starts[0] <= oldest:
-            self._starts.popleft()
-        seconds = min(RATE_WINDOW_SECONDS, elapsed)
-        return round(len(self._starts) / seconds, 3) if seconds > 0 else 0.0
+        self._rate.give_back()
 
     async def request_robots_txt(
         self, url: NormalizedUrl, *, is_internal: bool

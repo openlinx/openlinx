@@ -1,0 +1,155 @@
+"""Read committed run snapshots through a second connection during a Crawl."""
+
+from contextlib import closing
+from dataclasses import replace
+
+from openlinx.crawl.engine.hooks import Pass, PassContext
+from openlinx.services.hooks import default_hooks
+from openlinx.store.connections import connect
+from tests.support.clock import FakeClock
+from tests.support.crawling import continued, crawl_result
+from tests.support.crawls import query
+from tests.support.fetcher import FakeFetcher, FakePage
+from tests.support.workspace import TempWorkspace
+
+
+def test_the_heartbeat_records_the_progress_counters(temp_workspace: TempWorkspace) -> None:
+    clock = FakeClock()
+    seed = "http://127.0.0.1:8080/"
+    pending_url = "http://127.0.0.1:8081/pending"
+    pending_robots = "http://127.0.0.1:8081/robots.txt"
+    paths = [f"/p{number}" for number in range(1, 30)]
+    pages = {
+        "/": FakePage("".join(f'<a href="{path}">Page</a>' for path in paths)),
+        **{path: FakePage("<p>Page</p>") for path in paths[:-1]},
+        paths[-1]: FakePage(f'<a href="{pending_url}">Blocked</a>'),
+        pending_robots: FakePage("User-agent: *\nDisallow: /\n", "text/plain", delay=16),
+    }
+    heartbeat: list[tuple[int, int, int, int, float]] = []
+
+    def read_running_crawl() -> None:
+        (file,) = temp_workspace.home.rglob("*.sqlite")
+        assert 15 < clock.monotonic() < 20
+        assert query(file, "SELECT state FROM crawl") == [("running",)]
+        assert query(file, "SELECT count(*) FROM urls WHERE fetch_state = 'fetched'") == [(30,)]
+        requested = [url for url, _ in fetcher.starts if not url.endswith("/robots.txt")]
+        assert len(requested) == 30
+        assert set(requested) == {seed, *(f"{seed[:-1]}{path}" for path in paths)}
+        heartbeat.extend(
+            query(
+                file,
+                "SELECT unixepoch(heartbeat_at) - unixepoch(started_at), fetched_count, "
+                "processed_count, status_2xx_count, urls_per_second FROM crawl_runs WHERE id = 1",
+            )
+        )
+
+    fetcher = FakeFetcher(clock, pages, on_answer={pending_robots: read_running_crawl})
+
+    result = crawl_result(seed, clock=clock, fetcher=fetcher)
+
+    assert result.summary.state == "completed", result.failure
+    assert heartbeat == [(15, 30, 30, 30, 2.0)]
+
+
+def test_continue_seeds_the_snapshot_and_keeps_the_retried_url_distinct(
+    temp_workspace: TempWorkspace,
+) -> None:
+    seed = "http://127.0.0.1:8080/"
+    pending = f"{seed}pending"
+    clock = FakeClock()
+    offline = FakePage("", fails="connection_refused")
+    first = crawl_result(
+        seed,
+        clock=clock,
+        fetcher=FakeFetcher(clock, {"/": offline, "/robots.txt": offline}),
+        network_wait=0,
+        retries=0,
+    )
+    file = first.crawl_file
+    # The saved frontier has one more URL waiting when Continue takes ownership.
+    with closing(connect(file)) as db, db:
+        db.execute(
+            "INSERT INTO urls "
+            "(url, host, origin_id, is_internal, in_scope, crawl_depth, discovered_via, "
+            " found_on_url_id, fetch_state, parsed) "
+            "SELECT ?, host, origin_id, 1, 1, 1, 'hyperlink', id, 'queued', 0 "
+            "FROM urls WHERE url = ?",
+            (pending, seed),
+        )
+    assert first.summary.state == "failed"
+    assert query(file, "SELECT fetch_state, ever_processed FROM urls ORDER BY id") == [
+        ("error", 1),
+        ("queued", 0),
+    ]
+
+    admitted, heartbeat = [], []
+    snapshot = (
+        "SELECT unixepoch(heartbeat_at) - unixepoch(started_at), discovered_count, "
+        "fetched_count, error_count, skipped_count, queued_count, processed_count, "
+        "status_2xx_count FROM crawl_runs WHERE id = 2"
+    )
+
+    def read_admission() -> None:
+        assert query(file, "SELECT state FROM crawl") == [("running",)]
+        assert query(file, "SELECT fetch_state, ever_processed FROM urls ORDER BY id") == [
+            ("queued", 1),
+            ("queued", 0),
+        ]
+        assert query(file, "SELECT urls_per_second FROM crawl_runs WHERE id = 2") == [(None,)]
+        admitted.extend(query(file, snapshot))
+
+    def read_heartbeat() -> None:
+        assert query(file, "SELECT state FROM crawl") == [("running",)]
+        assert query(file, "SELECT fetch_state, ever_processed FROM urls ORDER BY id") == [
+            ("fetched", 1),
+            ("queued", 0),
+        ]
+        heartbeat.extend(query(file, snapshot))
+
+    fetcher = FakeFetcher(
+        clock,
+        {"/": FakePage("<p>Recovered</p>"), pending: FakePage("<p>Next</p>", delay=6)},
+        on_start={seed: read_admission},
+        on_answer={pending: read_heartbeat},
+    )
+
+    result = continued(first, clock=clock, fetcher=fetcher)
+
+    assert result.summary.state == "completed", result.failure
+    assert admitted == [(None, 2, 0, 0, 0, 2, 1, 0)]
+    assert heartbeat == [(5, 2, 1, 0, 0, 1, 1, 1)]
+
+
+def test_the_heartbeat_counts_all_response_classes_during_passes(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock = FakeClock()
+    pages = {
+        "/": FakePage(
+            "".join(f'<a href="/{status}">Response</a>' for status in (103, 302, 404, 500))
+        ),
+        "/103": FakePage("", status=103),
+        "/302": FakePage("", status=302),
+        "/404": FakePage("", status=404),
+        "/500": FakePage("", status=500),
+    }
+
+    async def read_during_pass(_: PassContext) -> None:
+        await clock.sleep(6)
+        (file,) = temp_workspace.home.rglob("*.sqlite")
+        assert query(file, "SELECT state FROM crawl") == [("running",)]
+        assert query(
+            file,
+            "SELECT unixepoch(heartbeat_at) - unixepoch(started_at), processed_count, "
+            "status_2xx_count, status_3xx_count, status_4xx_count, status_5xx_count, "
+            "status_other_count FROM crawl_runs WHERE id = 1",
+        ) == [(5, 5, 1, 1, 1, 1, 1)]
+
+    hooks = default_hooks()
+    hooks = replace(hooks, passes=(*hooks.passes, Pass("read-heartbeat", read_during_pass)))
+
+    result = crawl_result(
+        "http://127.0.0.1:8080/", hooks, clock=clock, fetcher=FakeFetcher(clock, pages), retries=0
+    )
+
+    assert result.summary.state == "completed", result.failure

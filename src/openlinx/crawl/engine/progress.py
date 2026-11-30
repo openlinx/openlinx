@@ -15,17 +15,15 @@ class UrlCounters:
     no event counts over urls, which a GROUP BY would scan (020-add-crawl-core D10)."""
 
     def __init__(self, counts: UrlCounts) -> None:
-        self._tally = UrlTally(
-            discovered=counts.discovered,
-            fetched=counts.fetched,
-            errors=counts.errors,
-            skipped=counts.skipped,
-            queued=counts.queued,
-            processed=counts.processed or 0,
-        )
+        self._tally = UrlTally.from_counts(counts)
 
     def add(self, tally: UrlTally) -> None:
         self._tally += tally
+
+    @property
+    def tally(self) -> UrlTally:
+        """The immutable counts at the last observed commit."""
+        return self._tally
 
     def to_json(self) -> dict[str, int]:
         tally = self._tally
@@ -44,13 +42,13 @@ async def report_progress(
     warnings: WarningLog,
     crawl_id: str,
     counters: UrlCounters,
+    started: float,
     rate: Callable[[float], float],
     paused: Callable[[], bool],
 ) -> None:
     """Writes a progress event every 10 seconds of clock time from the run's start, during a
     network pause too, until it is cancelled. `rate` gives the requests per second for the
     seconds the run has lasted."""
-    started = clock.monotonic()
     for tick in count(1):
         await clock.sleep(started + tick * PROGRESS_SECONDS - clock.monotonic())
         elapsed = clock.monotonic() - started

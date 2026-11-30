@@ -412,6 +412,19 @@ One row per run of the Crawl.
 | `command_argv` | TEXT | no | | `json` | | The run's command line as a JSON array, with secrets redacted; [] without a command line. |
 | `detached` | INTEGER | no | | `boolean` | | 1 for a detached run, otherwise 0. |
 | `pid` | INTEGER | no | | | | Process id of the run. |
+| `heartbeat_at` | TEXT | yes | | `timestamp` | | When the run last reported it was alive. |
+| `discovered_count` | INTEGER | no | |  | | URLs discovered by the Crawl. |
+| `fetched_count` | INTEGER | no | |  | | URLs with a recorded response. |
+| `error_count` | INTEGER | no | |  | | URLs whose request ended in an error. |
+| `skipped_count` | INTEGER | no | |  | | URLs skipped by the Crawl. |
+| `queued_count` | INTEGER | no | |  | | URLs waiting to be requested. |
+| `processed_count` | INTEGER | no | |  | | Distinct URLs with a committed fetched or error outcome in any run. |
+| `status_2xx_count` | INTEGER | no | |  | | Responses with a 2xx status. |
+| `status_3xx_count` | INTEGER | no | |  | | Responses with a 3xx status. |
+| `status_4xx_count` | INTEGER | no | |  | | Responses with a 4xx status. |
+| `status_5xx_count` | INTEGER | no | |  | | Responses with a 5xx status. |
+| `status_other_count` | INTEGER | no | |  | | Responses outside the 2xx to 5xx status classes. |
+| `urls_per_second` | REAL | yes | |  | | URL requests per second in the run's most recent 60 seconds. |
 
 ## Table `control_requests`
 

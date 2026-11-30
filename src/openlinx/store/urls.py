@@ -397,6 +397,15 @@ def _states(connection: Connection, urls_: list[str]) -> dict[str, FetchState]:
     return states
 
 
+_RESPONSE_CLASSES = {
+    2: UrlTally(status_2xx=1),
+    3: UrlTally(status_3xx=1),
+    4: UrlTally(status_4xx=1),
+    5: UrlTally(status_5xx=1),
+}
+_OTHER_RESPONSE = UrlTally(status_other=1)
+
+
 def record_fetched(fetched: FetchedUrl) -> UrlUnit:
     """A unit that records the URL's response, the URLs discovered from it and its rows."""
     url_id, redirect = fetched.url_id, fetched.redirect
@@ -424,9 +433,11 @@ def record_fetched(fetched: FetchedUrl) -> UrlUnit:
     target = None if redirect is None else redirect.target
     redirect_row = None if target is None else _new_row(target, url_id)
     max_redirects = 0 if redirect is None else redirect.max_redirects
+    response = _RESPONSE_CLASSES.get(fetched.status_code // 100, _OTHER_RESPONSE)
+    fetched_tally = _FROM_QUEUED["fetched"] + response
 
     def unit(connection: Connection) -> Recording:
-        tally = _FROM_QUEUED["fetched"] + _record_outcome(
+        tally = fetched_tally + _record_outcome(
             connection, values, first=_FIRST_FETCHED, later=_FETCHED
         )
         if not new_rows and redirect_row is None:

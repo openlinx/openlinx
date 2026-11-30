@@ -1,16 +1,22 @@
-"""Observe committed control requests on the Crawl's Clock."""
+"""Observe control requests and persist live progress on the Crawl's Clock."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import datetime
 
+from openlinx.aio import first_of
 from openlinx.clock import Clock
+from openlinx.crawl.engine.progress import UrlCounters
 from openlinx.crawl.engine.stop import StopSignal
 from openlinx.output.codes import CRAWL_BUSY
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.store.control import pending_stop_request
+from openlinx.store.crawls import record_heartbeat
 from openlinx.store.records import CrawlFile
+from openlinx.store.writer import CrawlWriter
 
 _STOP_CHECK_SECONDS = 1.0
+_HEARTBEAT_SECONDS = 5.0
 
 
 async def watch_stop_requests(
@@ -31,3 +37,31 @@ async def watch_stop_requests(
             if request is not None:
                 at = clock.now()
                 return (request, at) if stop.request_from_store() else None
+
+
+async def write_heartbeats(
+    *,
+    writer: CrawlWriter,
+    clock: Clock,
+    run_id: int,
+    started: float,
+    counters: UrlCounters,
+    rate: Callable[[float], float],
+    finished: asyncio.Event,
+) -> None:
+    """Publish a fresh snapshot for independent readers every five seconds."""
+    tick = started + _HEARTBEAT_SECONDS
+    while not finished.is_set():
+        await first_of(clock.sleep(max(0.0, tick - clock.monotonic())), finished.wait())
+        if finished.is_set():
+            return
+        # Settle already submitted outcomes before taking the snapshot.
+        await writer.flush_async()
+        now = clock.monotonic()
+        tick += _HEARTBEAT_SECONDS
+        if tick <= now:
+            tick = now + _HEARTBEAT_SECONDS
+        await writer.run_async(
+            record_heartbeat(run_id, clock.now(), counters.tally, rate(now - started))
+        )
+        await writer.flush_async()
