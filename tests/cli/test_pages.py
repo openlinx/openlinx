@@ -1,5 +1,6 @@
 """Read Pages from a real Crawl through the public CLI."""
 
+import hashlib
 import re
 from collections.abc import Iterator
 from contextlib import closing
@@ -14,6 +15,52 @@ from tests.support.cli import run_cli, run_cli_process
 from tests.support.crawling import crawl_result
 from tests.support.crawls import sha256_of
 from tests.support.workspace import TempWorkspace
+
+
+def test_subprocess_resumes_after_a_long_title(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    title = hashlib.shake_256(b"long Page title").hexdigest(128 * 1024)
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(body=f'<title>{title}</title><a href="/next">Next</a>'),
+                "/next": Page(body="<title>z</title>"),
+            }
+        )
+    )
+    crawl = crawl_result(site.url("/"))
+    assert crawl.summary.state == "completed"
+    before = sha256_of(crawl.crawl_file)
+    selected = (
+        "pages",
+        "--crawl",
+        str(crawl.crawl_file),
+        "--sort",
+        "title_1",
+        "--fields",
+        "address",
+        "--limit",
+        "1",
+    )
+
+    first = run_cli_process(*selected)
+    assert first.exit_code == 0, first.stderr
+    first_page = first.json()
+    assert (first_page["total"], first_page["items"]) == (2, [{"address": site.url("/")}])
+    cursor = first_page["next_cursor"]
+    assert isinstance(cursor, str)
+    assert cursor
+
+    second = run_cli_process(*selected, "--cursor", cursor)
+    assert second.exit_code == 0, second.stderr
+    assert len(cursor) <= 4096
+    assert second.json() == {
+        "total": 2,
+        "items": [{"address": site.url("/next")}],
+        "next_cursor": None,
+    }
+    assert sha256_of(crawl.crawl_file) == before
 
 
 def test_repeated_flag(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:

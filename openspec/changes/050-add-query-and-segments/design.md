@@ -57,7 +57,9 @@ Values are passed as `CAST(col AS TEXT)`, so `status_code ~ '^4'` works. Pattern
 - *Alternatives:* SQLite `LIKE` folds case only for ASCII, which is wrong for Cyrillic titles. The ICU extension is not available in every Python build. Filtering in Python after fetching would break paging and streaming.
 
 ### D4. Keyset paging inside 010's opaque cursor
-The sort keys, followed by `address` as the tie-breaker, form the keyset. The cursor payload is the last row's key values. 010's cursor rule binds the cursor to the Command, its arguments and its filters, and this change passes the Crawl, `--where`, `--sort` and `--segment` to that binding. "Nulls last" is compiled as `(col IS NULL), col` for each key, which avoids relying on the SQLite version for `NULLS LAST`.
+The sort keys, followed by `address` as the tie-breaker, form the keyset. 010's cursor rule binds the cursor to the Command, its arguments and its filters, and this change passes the Crawl, `--where`, `--sort` and `--segment` to that binding. "Nulls last" is compiled as `(col IS NULL), col` for each key, which avoids relying on the SQLite version for `NULLS LAST`.
+
+Page cursors record the last Page's primary key and its numeric sort keys, with distinct representations for each infinity and SQL NULL. TEXT keys are fixed when the Page is inserted. The Query reads those keys by primary key in the same read-only snapshot as the next window and total. Cursor size is bounded by the number of numeric columns, so even a long title can be paged through a subprocess. An unkeyed checksum detects damage to the encoded boundary. Readers also accept the older inline keysets.
 - *Alternative:* OFFSET paging. Walking 500k rows costs O(n²), and rows shift or repeat while the Crawl is still writing.
 
 ### D5. Segments are a `[segments]` table, checked at load time and compiled to one CASE expression
