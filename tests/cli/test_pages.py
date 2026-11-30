@@ -10,9 +10,9 @@ import pytest
 from openlinx.store.connections import connect
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
-from tests.support.cli import run_cli, run_cli_process
+from tests.support.cli import run_cli
 from tests.support.crawling import crawl_result
-from tests.support.crawls import sha256_of
+from tests.support.crawls import query, sha256_of
 from tests.support.workspace import TempWorkspace
 
 
@@ -41,7 +41,7 @@ def test_repeated_flag(temp_workspace: TempWorkspace, fixture_site: StartSite) -
         "1",
     )
 
-    first = run_cli_process(*selected, "--sort", "crawl_depth", "--sort", "-word_count")
+    first = run_cli(*selected, "--sort", "crawl_depth", "--sort", "-word_count")
     assert first.exit_code == 0, first.stderr
     first_page = first.json()
     assert (first_page["total"], first_page["items"]) == (3, [{"address": site.url("/b")}])
@@ -49,7 +49,7 @@ def test_repeated_flag(temp_workspace: TempWorkspace, fixture_site: StartSite) -
     assert isinstance(cursor, str)
     assert cursor
 
-    second = run_cli_process(*selected, "--sort", "crawl_depth,-word_count", "--cursor", cursor)
+    second = run_cli(*selected, "--sort", "crawl_depth,-word_count", "--cursor", cursor)
     assert second.exit_code == 0, second.stderr
     second_page = second.json()
     assert (second_page["total"], second_page["items"]) == (3, [{"address": site.url("/c")}])
@@ -57,9 +57,7 @@ def test_repeated_flag(temp_workspace: TempWorkspace, fixture_site: StartSite) -
     assert isinstance(cursor, str)
     assert cursor
 
-    third = run_cli_process(
-        *selected, "--sort", "crawl_depth", "--sort=-word_count", "--cursor", cursor
-    )
+    third = run_cli(*selected, "--sort", "crawl_depth", "--sort=-word_count", "--cursor", cursor)
     assert third.exit_code == 0, third.stderr
     assert third.json() == {
         "total": 3,
@@ -80,7 +78,7 @@ def test_repeated_flag(temp_workspace: TempWorkspace, fixture_site: StartSite) -
     ],
 )
 def test_malformed_sort(temp_workspace: TempWorkspace, options: tuple[str, ...]) -> None:
-    result = run_cli_process("pages", *options)
+    result = run_cli("pages", *options)
 
     assert result.exit_code == 2, result.stderr
     assert result.stdout == b""
@@ -127,7 +125,7 @@ def test_unknown_field_in_fields(temp_workspace: TempWorkspace, fixture_site: St
         ("SELECT address FROM pages WHERE last_modified = '2015-10-21T07:28:00.000Z'", True),
     ],
 )
-def test_where_compares_stored_values(
+def test_comparisons_use_stored_values(
     temp_workspace: TempWorkspace, fixture_site: StartSite, statement: str, matches: bool
 ) -> None:
     article = Page(
@@ -140,9 +138,7 @@ def test_where_compares_stored_values(
     assert crawl.summary.state == "completed"
     selected = ("--crawl", str(crawl.crawl_file))
 
-    stored = run_cli("sql", "SELECT meta_robots_noindex FROM pages", *selected)
-    assert stored.exit_code == 0, stored.stderr
-    assert stored.json()["rows"] == [[0]]
+    assert query(crawl.crawl_file, "SELECT meta_robots_noindex FROM pages") == [(0,)]
     sql = run_cli("sql", statement, *selected)
     assert sql.exit_code == 0, sql.stderr
     assert sql.json()["rows"] == ([[address]] if matches else [])
@@ -289,7 +285,7 @@ def test_unknown_column_in_where(home_page_crawl: tuple[Path, str]) -> None:
 def test_unknown_column_in_sort(home_page_crawl: tuple[Path, str]) -> None:
     crawl_file, address = home_page_crawl
     selected = ("pages", "--crawl", str(crawl_file), "--fields", "address")
-    corrected = run_cli_process(*selected, "--sort", "-word_count")
+    corrected = run_cli(*selected, "--sort", "-word_count")
     assert corrected.exit_code == 0, corrected.stderr
     assert corrected.json() == {
         "total": 1,
@@ -297,13 +293,19 @@ def test_unknown_column_in_sort(home_page_crawl: tuple[Path, str]) -> None:
         "next_cursor": None,
     }
 
-    result = run_cli_process(*selected, "--sort", "-wordcount")
+    result = run_cli(*selected, "--sort", "-wordcount")
 
     assert result.exit_code == 2, result.stderr
     assert result.stdout == b""
     (error,) = result.stderr_json_lines()
     assert (error["level"], error["code"]) == ("error", "unknown_column")
     assert "wordcount" in error["message"]
+    assert re.search(
+        r"\b(?:unknown column|no (?:such )?column|"
+        r"column\b[^.]*\b(?:does not exist|(?:was )?not found|is (?:absent|unknown)))\b",
+        error["message"],
+        re.IGNORECASE,
+    ), error["message"]
     suggestions = error["details"]["suggestions"]
     assert 1 <= len(suggestions) <= 5
     assert suggestions[0] == "word_count"

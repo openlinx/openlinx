@@ -1,4 +1,4 @@
-"""Check the recovery information for refused Page and Summary arguments."""
+"""Check the recovery information for refused Page query and Summary arguments."""
 
 import re
 
@@ -23,6 +23,7 @@ _TOP_RANGE = re.compile(
 @pytest.mark.parametrize(
     ("args", "message_part", "command"),
     [
+        (("pages", "--sort"), "--sort", "pages"),
         (("page",), "url", "page"),
         (("summary", "--top"), "--top", "summary"),
         (("summary", "--typo"), "--typo", "summary"),
