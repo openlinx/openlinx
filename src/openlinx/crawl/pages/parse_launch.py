@@ -94,6 +94,8 @@ else:
     import msvcrt
     from multiprocessing.popen_spawn_win32 import Popen as WindowsPopen
 
+    from openlinx.crawl.pages.parse_windows import create_parse_child
+
     def _inheritable(handle: int, handles: ExitStack) -> int:
         current = _winapi.GetCurrentProcess()
         duplicate = _winapi.DuplicateHandle(
@@ -165,28 +167,14 @@ raise SystemExit(spawn._main(descriptor, {owner}))
                 stdin = _redirected_stream(subprocess.STD_INPUT_HANDLE, os.O_RDONLY, handles)
                 stdout = _redirected_stream(subprocess.STD_OUTPUT_HANDLE, os.O_WRONLY, handles)
                 stderr = _redirected_stream(subprocess.STD_ERROR_HANDLE, os.O_WRONLY, handles)
-                startup = subprocess.STARTUPINFO(
-                    dwFlags=subprocess.STARTF_USESTDHANDLES
-                    | getattr(subprocess, "STARTF_FORCEOFFFEEDBACK", 0),
-                    hStdInput=stdin,
-                    hStdOutput=stdout,
-                    hStdError=stderr,
-                    lpAttributeList={"handle_list": [ready, data, owner, stdin, stdout, stderr]},
-                )
-                # Ctrl+Break broadcasts reach every group on the sender's console.
-                process_handle, thread_handle, pid, _ = _winapi.CreateProcess(
+                process_handle, pid = create_parse_child(
                     executable,
                     subprocess.list2cmdline(command),
-                    None,
-                    None,
-                    True,
-                    subprocess.CREATE_NO_WINDOW,
                     env,
-                    None,
-                    startup,
+                    streams=(stdin, stdout, stderr),
+                    bootstrap_handles=(ready, data, owner),
+                    lifetime=process,
                 )
-                process.callback(_winapi.CloseHandle, process_handle)
-                _winapi.CloseHandle(thread_handle)
                 self.pid = pid
                 self.returncode = None
                 self._handle = self.sentinel = process_handle
