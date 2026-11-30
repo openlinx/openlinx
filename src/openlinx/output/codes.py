@@ -109,6 +109,9 @@ INVALID_WHERE = _declare(
     ExitCode.USAGE,
     "A --where expression with invalid syntax or an invalid comparison value.",
 )
+INVALID_SORT = _declare(
+    "invalid_sort", "error", ExitCode.USAGE, "A --sort value with invalid key syntax."
+)
 UNKNOWN_COLUMN = _declare(
     "unknown_column",
     "error",

@@ -68,6 +68,27 @@ def test_repeated_flag(temp_workspace: TempWorkspace, fixture_site: StartSite) -
     }
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        ("--sort", ","),
+        ("--sort=",),
+        ("--sort", "-"),
+        ("--sort", "address,,word_count"),
+        ("--sort", "word count"),
+        ("--sort", "address", "--sort=--word_count"),
+    ],
+)
+def test_malformed_sort(temp_workspace: TempWorkspace, options: tuple[str, ...]) -> None:
+    result = run_cli_process("pages", *options)
+
+    assert result.exit_code == 2, result.stderr
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (error["level"], error["code"]) == ("error", "invalid_sort")
+    assert error["hint"].strip()
+
+
 def test_unknown_field_in_fields(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
     site = fixture_site(Site({"/": Page(body="<title>Home</title>")}))
     crawl = crawl_result(site.url("/"))

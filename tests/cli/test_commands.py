@@ -197,6 +197,13 @@ def test_error_codes_of_this_change() -> None:
     assert {code: diagnostics[code]["exit_code"] for code in expected} == expected
 
 
+def test_invalid_sort_is_listed_in_diagnostics() -> None:
+    diagnostics = {d["code"]: d for d in run_cli("commands").json()["diagnostics"]}
+    entry = diagnostics["invalid_sort"]
+
+    assert (entry["level"], entry["exit_code"]) == ("error", 2)
+
+
 def test_store_codes_are_self_described() -> None:
     diagnostics = {d["code"]: d for d in run_cli("commands").json()["diagnostics"]}
     expected = {
