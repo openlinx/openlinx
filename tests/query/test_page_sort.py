@@ -1,5 +1,7 @@
 """Verify Page sort order and keyset paging through the Query Service."""
 
+import base64
+import json
 from dataclasses import replace
 
 import pytest
@@ -19,7 +21,7 @@ from tests.fixture_site.server import ServerHandle
 from tests.support.clock import FakeClock
 from tests.support.crawl_store import crawl_store
 from tests.support.crawling import crawl_result
-from tests.support.crawls import STARTED_AT, create_any_crawl
+from tests.support.crawls import STARTED_AT, create_any_crawl, create_crawl_at
 from tests.support.page_data import page_row
 from tests.support.workspace import TempWorkspace
 
@@ -163,6 +165,143 @@ def test_cursor_resumes_sorting_by_an_unprojected_real_column(
         [{"address": f"https://example.com/{expected[1]}"}],
         None,
     )
+
+
+def _record_page(writer: CrawlWriter, name: str, ratio: float | None) -> None:
+    url = NormalizedUrl(f"https://example.com/{name}")
+    url_id = writer.run(record_seed(url, is_internal=True, in_scope=True))
+    row = replace(
+        page_row(f"<title>{name}</title>", url=url),
+        url_id=url_id,
+        crawl_timestamp=STARTED_AT,
+        text_ratio_pct=ratio,
+    )
+    writer.run(
+        record_fetched(
+            FetchedUrl(
+                url_id=url_id,
+                provenance=Provenance(crawl_depth=0, discovered_via="seed", found_on_url_id=None),
+                status_code=200,
+                content_type="text/html",
+                fetched_at=STARTED_AT,
+                response_time_ms=1,
+                parsed=True,
+                attempt_count=1,
+                redirect=None,
+                rows=(HandlerRows(write_pages, (row,)),),
+            )
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("descending", "expected"),
+    [
+        (False, ("a", "b", "c", "d", "e", "f", "g", "h", "i", "j")),
+        (True, ("g", "h", "f", "e", "d", "c", "a", "b", "i", "j")),
+    ],
+)
+def test_cursor_resumes_at_real_boundaries(
+    temp_workspace: TempWorkspace, descending: bool, expected: tuple[str, ...]
+) -> None:
+    crawl = create_any_crawl(temp_workspace)
+    with CrawlWriter(crawl.path, FakeClock()) as writer:
+        for name, ratio in (
+            ("a", float("-inf")),
+            ("b", float("-inf")),
+            ("c", -1.7976931348623157e308),
+            ("d", -5e-324),
+            ("e", 5e-324),
+            ("f", 1.7976931348623157e308),
+            ("g", float("inf")),
+            ("h", float("inf")),
+            ("i", None),
+            ("j", None),
+        ):
+            _record_page(writer, name, ratio)
+
+    request = query.QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.id)
+    sort = (SortKey("text_ratio_pct", descending=descending),)
+    cursor = None
+    for name in expected:
+        current = query.pages(request, fields="address", sort=sort, limit=1, cursor=cursor)
+        assert (current.total, current.items) == (10, [{"address": f"https://example.com/{name}"}])
+        cursor = current.next_cursor
+        if name != "j":
+            assert cursor
+    assert cursor is None
+
+
+def test_text_cursor_resumes_after_new_pages_are_committed(temp_workspace: TempWorkspace) -> None:
+    crawl = create_any_crawl(temp_workspace, journal_setting="wal")
+    request = query.QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.id)
+    sort = (SortKey("title_1"),)
+    with CrawlWriter(crawl.path, FakeClock()) as writer:
+        for name in ("b", "d", "f"):
+            _record_page(writer, name, None)
+        writer.flush()
+        first = query.pages(request, fields="address", sort=sort, limit=2)
+        assert (first.total, first.items) == (
+            3,
+            [{"address": "https://example.com/b"}, {"address": "https://example.com/d"}],
+        )
+        assert first.next_cursor
+
+        for name in ("a", "e"):
+            _record_page(writer, name, None)
+        writer.flush()
+        second = query.pages(
+            request, fields="address", sort=sort, limit=2, cursor=first.next_cursor
+        )
+
+    assert (second.total, second.items, second.next_cursor) == (
+        5,
+        [{"address": "https://example.com/e"}, {"address": "https://example.com/f"}],
+        None,
+    )
+
+
+def test_legacy_cursors_continue_the_same_query(temp_workspace: TempWorkspace) -> None:
+    crawl = create_crawl_at(temp_workspace, "2026-09-27T14:03:12+00:00", "k3f9")
+    with CrawlWriter(crawl.path, FakeClock()) as writer:
+        for name, ratio in (("a", 1.25), ("b", 2.5), ("c", None), ("d", None)):
+            _record_page(writer, name, ratio)
+    request = query.QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.id)
+    sort = (SortKey("text_ratio_pct"),)
+    # Tokens from draft #93's v1 producer for the first finite and first NULL keys.
+    finite = (
+        "eyJ2IjoxLCJxIjoiZmIzMzFmNWI1MjE2ODhmMSIsImsiOlsxLjI1LCJodHRwczovL2V4YW1wbGUuY29tL2EiXX0"
+    )
+    null = "eyJ2IjoxLCJxIjoiZmIzMzFmNWI1MjE2ODhmMSIsImsiOltudWxsLCJodHRwczovL2V4YW1wbGUuY29tL2MiXX0"
+
+    second = query.pages(request, fields="address", sort=sort, limit=1, cursor=finite)
+    assert (second.total, second.items) == (4, [{"address": "https://example.com/b"}])
+    assert second.next_cursor
+    third = query.pages(request, fields="address", sort=sort, limit=1, cursor=second.next_cursor)
+    assert (third.total, third.items) == (4, [{"address": "https://example.com/c"}])
+    last = query.pages(request, fields="address", sort=sort, limit=1, cursor=null)
+    assert (last.total, last.items, last.next_cursor) == (
+        4,
+        [{"address": "https://example.com/d"}],
+        None,
+    )
+
+
+def test_altered_cursor_boundary_is_rejected(temp_workspace: TempWorkspace) -> None:
+    crawl = create_any_crawl(temp_workspace)
+    with CrawlWriter(crawl.path, FakeClock()) as writer:
+        for name in ("a", "b", "c"):
+            _record_page(writer, name, None)
+    request = query.QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.id)
+    sort = (SortKey("url_id"),)
+    first = query.pages(request, sort=sort, limit=1)
+    assert first.next_cursor
+    payload = json.loads(base64.urlsafe_b64decode(first.next_cursor + "==="))
+    payload["k"][0] = 2
+    altered = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode())
+    with pytest.raises(OpenLinxError) as error:
+        query.pages(request, sort=sort, cursor=altered.rstrip(b"=").decode("ascii"))
+    assert error.value.code == "invalid_cursor"
 
 
 @pytest.fixture

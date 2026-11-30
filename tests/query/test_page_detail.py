@@ -49,7 +49,7 @@ def test_page_columns_and_issues(temp_workspace: TempWorkspace) -> None:
     assert sha256_of(crawl) == before
 
 
-def test_page_uses_the_selected_crawls_strip_params(
+def test_page_lookup_uses_the_selected_crawl_s_strip_params(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
     site = fixture_site(Site({"/p": Page(body="<title>Kettle</title>")}))

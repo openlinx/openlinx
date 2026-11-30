@@ -143,6 +143,7 @@ def pages(
     sort: tuple[SortKey, ...] = (),
 ) -> Page:
     """Return one window and the total of matching Pages from the selected Crawl."""
+    from openlinx.query.page_cursor import decode_page_cursor, encode_page_cursor
     from openlinx.query.where import parse
     from openlinx.store.query_pages import pages_in
     from openlinx.store.reading import reading_selected
@@ -164,24 +165,13 @@ def pages(
     if sort:
         selection["sort"] = [(key.column, key.descending) for key in sort]
     bound = fingerprint(PAGES, selection)
-    after: list[object] | None = None
-    if cursor is not None:
-        keyset = decode_cursor(cursor, bound)
-        if not isinstance(keyset, list) or len(keyset) != len(order):
-            raise invalid_cursor()
-        after = keyset
+    after = None if cursor is None else decode_page_cursor(cursor, bound, len(order))
 
-    window = limit + 1 if limit > 0 else 0
     with reading_selected(crawl_file) as connection:
-        total, found = pages_in(
-            connection, after=after, limit=window, fields=chosen, where=expression, order=order
+        total, items, anchor = pages_in(
+            connection, after=after, limit=limit, fields=chosen, where=expression, order=order
         )
-    items = found[:limit]
-    next_cursor = (
-        encode_cursor(bound, [items[-1][key.column] for key in order])
-        if limit > 0 and len(found) > limit
-        else None
-    )
+    next_cursor = None if anchor is None else encode_page_cursor(bound, anchor)
     return Page(project(items, chosen), total, next_cursor)
 
 
