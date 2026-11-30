@@ -3,6 +3,6 @@
 fetcher: Fetcher, FetcherFactory, FetchPolicy, ProbesHttpVersion, Request, FetchResult,
 FetchFailure, aiohttp_fetcher, header_values, joined_header, DEFAULT_USER_AGENT.
 politeness: RequestLimits, RateGate, global_cap.
-requester: Requester, NotStarted, Attempted, ProbeResult, watchdog_seconds.
+requester: Requester, RequestRate, NotStarted, Attempted, ProbeResult, watchdog_seconds.
 body: BODY_LIMIT, is_decodable. proxy: SECRET_KEYS, ProxyVariables.
 """

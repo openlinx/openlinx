@@ -79,7 +79,7 @@ Every crawl file has a one-row table `crawl` with the Crawl's metadata and a tab
 | how it was started | `command_argv`, `cwd`, `settings_file`, `config` |
 | what made the file | `tool_version`, `schema_version` (also SQLite's `user_version`), `journal_mode`, `python_version`, `platform` |
 
-- **Counts are not recorded while a Crawl runs.** No column that the Crawl writes holds the number of URLs, Pages or Issues: they are counted from the tables that hold them, so they can never disagree. A value derived from the stored rows, such as a score, is stored only by a pass that runs after the Crawl, in a derived column.
+- **Exact counts** of URLs, Pages and Issues come from the tables that hold them. For live Status, the current `crawl_runs` row holds a progress snapshot from admission or the latest heartbeat. Derived values such as scores are stored by passes that run after the Crawl.
 - **`started_at`** is the same instant as the time in the crawl id, read once when the Crawl is created.
 - **`settings_file`** is the `openlinx.toml` the settings were read from, or NULL when there was none. `config` holds the settings the Crawl ran with, with every table and key and service-owned request policy metadata, so the file says how it was made even when `openlinx.toml` changes later.
 - **Request policy metadata:** every Crawl planned by the Crawl Service records

@@ -14,11 +14,17 @@ continuing them with `linx resume` are planned separately.
 Run `linx status` for the latest Crawl, or use `linx status --crawl <ref>` with a Crawl ID
 or a crawl file path. This reads the selected Store without writing to it.
 
-For a completed Crawl, `completed_at` gives the recorded completion time and `eta_s` is null.
-`urls` gives the exact discovered, fetched, error, skipped and queued counts.
+`urls` gives the discovered, fetched, error, skipped and queued counts.
 `status_classes` groups recorded HTTP responses by class, so a fetched 404 contributes
-to `fetched` and `4xx`. While a Crawl is running, `urls`, `status_classes` and `eta_s`
-are null.
+to `fetched` and `4xx`. During a Crawl these counts come from the current run's
+latest five-second heartbeat, or its admission snapshot before the first heartbeat.
+`rate` is the request rate recorded at that heartbeat, based on up to 60 seconds
+of recent activity. For a running Crawl without a URL limit and with a positive rate,
+`eta_s` is the queued count divided by the rate, rounded to seconds. Older Crawl files
+without heartbeat snapshots report null for these fields while running.
+
+For a Crawl that has ended, the counts are exact and `rate` and `eta_s` are null.
+For a completed Crawl, `completed_at` gives the recorded completion time.
 
 ## Stop a foreground Crawl
 

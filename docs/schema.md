@@ -122,6 +122,7 @@ One row for each distinct normalised URL of the Crawl; the frontier is its queue
 | `discovered_via` | TEXT | no | | | `seed`, `hyperlink`, `canonical`, `pagination`, `hreflang`, `iframe`, `meta_refresh`, `http_refresh`, `image`, `css`, `javascript`, `video`, `audio`, `media`, `amphtml`, `mobile_alternate`, `misc`, `xml_sitemap`, `sitemap_hreflang`, `javascript_redirect`, `redirect`, `list`, `sitemap_input`, `sitemap_index` | How the URL was found: seed, or the type of the Link the Provenance rule takes, a followed one once one has reached it, a Resource Link over another type. |
 | `found_on_url_id` | INTEGER | yes | → `urls.id` | | | The URL whose response gave that Link; NULL for Seeds. |
 | `fetch_state` | TEXT | no | | | `queued`, `fetched`, `error`, `skipped` | Frontier state: waiting, a response was recorded, no response, or not requested. |
+| `ever_processed` | INTEGER | no | | `boolean` | | 1 once a fetched or error outcome has committed for this URL, otherwise 0. |
 | `skip_reason` | TEXT | yes | | | `excluded`, `blocked_by_robots_txt`, `robots_unreachable`, `nofollow`, `link_type_not_followed`, `external_not_checked`, `max_depth`, `max_redirects`, `url_too_long` | Why a skipped URL was not requested. |
 | `blocked_by_robots_txt` | INTEGER | yes | | `boolean` | | 1 when robots.txt disallows the URL for the robots user-agent token (also with --ignore-robots), 0 when it allows it; NULL when not checked. |
 | `status_code` | INTEGER | yes | | | | HTTP status code of the URL's own response; NULL without a response. |
@@ -411,6 +412,19 @@ One row per run of the Crawl.
 | `command_argv` | TEXT | no | | `json` | | The run's command line as a JSON array, with secrets redacted; [] without a command line. |
 | `detached` | INTEGER | no | | `boolean` | | 1 for a detached run, otherwise 0. |
 | `pid` | INTEGER | no | | | | Process id of the run. |
+| `heartbeat_at` | TEXT | yes | | `timestamp` | | When the run last reported it was alive. |
+| `discovered_count` | INTEGER | no | |  | | URLs discovered by the Crawl. |
+| `fetched_count` | INTEGER | no | |  | | URLs with a recorded response. |
+| `error_count` | INTEGER | no | |  | | URLs whose request ended in an error. |
+| `skipped_count` | INTEGER | no | |  | | URLs skipped by the Crawl. |
+| `queued_count` | INTEGER | no | |  | | URLs waiting to be requested. |
+| `processed_count` | INTEGER | no | |  | | Distinct URLs with a committed fetched or error outcome in any run. |
+| `status_2xx_count` | INTEGER | no | |  | | Responses with a 2xx status. |
+| `status_3xx_count` | INTEGER | no | |  | | Responses with a 3xx status. |
+| `status_4xx_count` | INTEGER | no | |  | | Responses with a 4xx status. |
+| `status_5xx_count` | INTEGER | no | |  | | Responses with a 5xx status. |
+| `status_other_count` | INTEGER | no | |  | | Responses outside the 2xx to 5xx status classes. |
+| `urls_per_second` | REAL | yes | |  | | URL requests per second in the run's most recent 60 seconds. |
 
 ## Table `control_requests`
 

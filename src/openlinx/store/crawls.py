@@ -5,13 +5,13 @@ import platform
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import orjson
-from sqlalchemy import Connection, func, insert, select, update
+from sqlalchemy import Connection, Integer, bindparam, func, insert, select, update
 from sqlalchemy.exc import DBAPIError
 
 from openlinx import __version__
@@ -34,6 +34,8 @@ from openlinx.store.records import (
     RecordedCrawl,
     RecordedScope,
     StopReason,
+    UrlCounts,
+    UrlTally,
 )
 from openlinx.store.schema import (
     SCHEMA_VERSION,
@@ -46,14 +48,41 @@ from openlinx.store.schema import (
     seeds,
 )
 from openlinx.store.transitions import check_transition
-from openlinx.store.urls import requeue_for_a_continue
+from openlinx.store.urls import requeue_for_a_continue, url_counts
 from openlinx.workspace.creation import as_workspace_not_writable, create_data_folder
 
 FIRST_RUN_ID = 1
-_FIRST_RUN = insert(crawl_runs).values(id=FIRST_RUN_ID, detached=False)
+
+
+def _progress_values(tally: UrlTally) -> dict[str, int]:
+    return {
+        "discovered_count": tally.discovered,
+        "fetched_count": tally.fetched,
+        "error_count": tally.errors,
+        "skipped_count": tally.skipped,
+        "queued_count": tally.queued,
+        "processed_count": tally.processed,
+        "status_2xx_count": tally.status_2xx,
+        "status_3xx_count": tally.status_3xx,
+        "status_4xx_count": tally.status_4xx,
+        "status_5xx_count": tally.status_5xx,
+        "status_other_count": tally.status_other,
+    }
+
+
+_EMPTY_PROGRESS = _progress_values(UrlTally())
+_FIRST_RUN = insert(crawl_runs).values(id=FIRST_RUN_ID, detached=False, **_EMPTY_PROGRESS)
 _CONTINUED_RUN = (
     insert(crawl_runs).values(command_argv=[], detached=False).returning(crawl_runs.c.id)
 )
+_PROGRESS_PARAMS = {name: bindparam(name, type_=Integer) for name in _EMPTY_PROGRESS}
+_CONTINUED_RUN_WITH_PROGRESS = _CONTINUED_RUN.values(**_PROGRESS_PARAMS)
+_HEARTBEAT = (
+    update(crawl_runs)
+    .where(crawl_runs.c.id == bindparam("run_id"))
+    .values(**_PROGRESS_PARAMS, heartbeat_at=bindparam("at"), urls_per_second=bindparam("rate"))
+)
+_HEARTBEAT_PRESENT = "SELECT 1 FROM pragma_table_info('crawl_runs') WHERE name = 'heartbeat_at'"
 
 _SUMMARY = select(
     crawl.c.state,
@@ -192,26 +221,78 @@ def _check_health_columns(connection: Connection, path: Path) -> None:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class RunAdmission:
+    """The new run and the progress already committed across the Crawl."""
+
+    run_id: int | None
+    counts: UrlCounts
+    heartbeat: bool
+
+
 def record_continue(
     config: Mapping[str, Any], at: datetime, *, run_pid: int | None = None
 ) -> Callable[[Connection], int | None]:
-    """Restore the Crawl to running, persist its settings and requeue transient outcomes.
+    """Restore the Crawl to running and requeue; with an owning PID, record the run too."""
+    if run_pid is not None:
+        admission = admit_continue(config, at, run_pid=run_pid)
+        return lambda connection: admission(connection).run_id
 
-    With an owning PID, record a run in the same transaction and return its id. The
-    internal Continue Service has no command line to record.
-    """
-
-    def unit(connection: Connection) -> int | None:
+    def unit(connection: Connection) -> None:
         set_state(connection, "running", at)
         connection.execute(update(crawl).values(config=dict(config)))
         requeue_for_a_continue(connection)
+
+    return unit
+
+
+def admit_continue(
+    config: Mapping[str, Any],
+    at: datetime,
+    *,
+    run_pid: int | None,
+    seed: Callable[[Connection], int] | None = None,
+) -> Callable[[Connection], RunAdmission]:
+    """Publish the new run and its seeded counters with the requeue in one transaction."""
+    restore = record_continue(config, at)
+    count_urls = url_counts()
+
+    def unit(connection: Connection) -> RunAdmission:
+        restore(connection)
+        if seed is not None:
+            seed(connection)
+        counts = count_urls(connection)
         if run_pid is None:
-            return None
+            return RunAdmission(None, counts, False)
+        params: dict[str, object] = {"started_at": at, "pid": run_pid}
+        # Pre-heartbeat files keep their layout, including unknown history before ever_processed.
+        heartbeat = has_run_progress(connection)
+        if heartbeat and counts.processed is None:
+            raise RuntimeError("A Crawl with heartbeat snapshots needs recorded URL history.")
+        statement = _CONTINUED_RUN
+        if heartbeat:
+            statement = _CONTINUED_RUN_WITH_PROGRESS
+            params.update(_progress_values(UrlTally.from_counts(counts)))
         # The owner holds the claim, so replay will allocate the same id.
-        run_id: int = connection.execute(
-            _CONTINUED_RUN, {"started_at": at, "pid": run_pid}
-        ).scalar_one()
-        return run_id
+        run_id: int = connection.execute(statement, params).scalar_one()
+        return RunAdmission(run_id, counts, heartbeat)
+
+    return unit
+
+
+def has_run_progress(connection: Connection) -> bool:
+    """Whether this Crawl's layout can store a run snapshot."""
+    return connection.exec_driver_sql(_HEARTBEAT_PRESENT).scalar() is not None
+
+
+def record_heartbeat(
+    run_id: int, at: datetime, tally: UrlTally, rate: float
+) -> Callable[[Connection], None]:
+    """Write all of the run's progress with its timestamp in one statement."""
+    params = _progress_values(tally) | {"run_id": run_id, "at": at, "rate": rate}
+
+    def unit(connection: Connection) -> None:
+        connection.execute(_HEARTBEAT, params)
 
     return unit
 

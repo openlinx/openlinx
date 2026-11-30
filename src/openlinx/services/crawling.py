@@ -17,8 +17,9 @@ from openlinx.aio import loop_factory
 from openlinx.clock import Clock
 from openlinx.crawl.engine.context import CrawlContext
 from openlinx.crawl.engine.dispatch import run_crawl
-from openlinx.crawl.engine.heartbeat import watch_stop_requests
+from openlinx.crawl.engine.heartbeat import watch_stop_requests, write_heartbeats
 from openlinx.crawl.engine.hooks import Hooks, PassContext
+from openlinx.crawl.engine.progress import UrlCounters
 from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.engine.warning_log import WarningLog
 from openlinx.crawl.fetch.fetcher import (
@@ -28,6 +29,7 @@ from openlinx.crawl.fetch.fetcher import (
     aiohttp_fetcher,
 )
 from openlinx.crawl.fetch.proxy import SECRET_KEYS, ProxyVariables
+from openlinx.crawl.fetch.requester import RequestRate
 from openlinx.crawl.pages.preparation import PageExecutor
 from openlinx.crawl.scope import ScopeDecision, ScopeRules, scope_rules
 from openlinx.crawl.setting_rules import as_headers
@@ -70,8 +72,8 @@ from openlinx.store.claim import claim_writer
 from openlinx.store.control import latest_stop_request, record_end, record_stop_handled
 from openlinx.store.crawls import (
     FIRST_RUN_ID,
+    admit_continue,
     read_recorded,
-    record_continue,
     record_warnings,
 )
 from openlinx.store.failures import is_write_failure
@@ -89,7 +91,7 @@ from openlinx.store.records import (
 from openlinx.store.redaction import SecretValues, redact, secret_values
 from openlinx.store.settings import StoreSettings
 from openlinx.store.transitions import check_transition
-from openlinx.store.urls import url_counts
+from openlinx.store.urls import record_seed, url_counts
 from openlinx.store.writer import CrawlWriter
 from openlinx.workspace.discovery import resolve_workspace
 from openlinx.workspace.settings import Settings, load_settings, refused_given_value
@@ -352,6 +354,7 @@ def start_crawl(
         fetch_policy=plan.fetch_policy,
         secrets=secret_values(plan.new_crawl.config, plan.new_crawl.secret_names.settings),
     )
+    started = clock.monotonic()
     with create_crawl(plan.new_crawl, clock, log) as crawl_file:
         crawl = _Crawl(
             plan=planned,
@@ -365,6 +368,7 @@ def start_crawl(
             stop=stop or StopSignal(),
             stop_after=0,
             run_id=FIRST_RUN_ID,
+            started=started,
         )
         return _crawled(crawl)
 
@@ -452,9 +456,10 @@ def continue_crawl(
             fetchers=fetchers,
             stop=stop or StopSignal(),
             # Capture the cutoff while the Crawl has a terminal state. A control command
-            # cannot enqueue for the next run before record_continue commits "running".
+            # cannot enqueue for the next run before admission commits "running".
             stop_after=latest_stop_request(crawl_file),
             run_id=None,
+            started=clock.monotonic(),
         )
         return _crawled(crawl)
 
@@ -543,6 +548,7 @@ class _Crawl:
     stop: StopSignal
     stop_after: int | None
     run_id: int | None
+    started: float
 
 
 def _open_writer(crawl: _Crawl, *, disk_temp_store: bool = False) -> CrawlWriter:
@@ -580,27 +586,40 @@ class _WriteFailed(Exception):
 
 async def _crawl_and_end(crawl: _Crawl) -> _End:
     async with _crawl_context(crawl) as context:
-        if crawl.continuing is not None:
-            run_id = await context.writer.run_async(
-                record_continue(
+        seed = crawl.plan.seed
+        decision = context.planned_scope.decide(seed)
+        write_seed = record_seed(seed, is_internal=decision.is_internal, in_scope=decision.in_scope)
+        if crawl.continuing is None:
+            await context.writer.run_async(write_seed)
+            counts = await context.writer.run_async(url_counts())
+            heartbeat = True
+        else:
+            started = context.clock.monotonic()
+            admission = await context.writer.run_async(
+                admit_continue(
                     crawl.continuing,
-                    crawl.clock.now(),
+                    context.clock.now(),
                     run_pid=os.getpid() if crawl.stop_after is not None else None,
+                    seed=write_seed,
                 )
             )
-            crawl = replace(crawl, run_id=run_id)
+            crawl = replace(crawl, run_id=admission.run_id, started=started)
+            counts, heartbeat = admission.counts, admission.heartbeat
             await context.writer.flush_async()
+        counters, rate = UrlCounters(counts), RequestRate(context.clock)
         if crawl.stop_after is None:
-            return await _crawl_through_end(crawl, context)
-        return await _crawl_with_stop_checks(crawl, context, crawl.stop_after)
+            return await _crawl_through_end(crawl, context, counters, rate)
+        return await _crawl_with_stop_checks(crawl, context, counters, rate, heartbeat)
 
 
 async def _crawl_through_end(
     crawl: _Crawl,
     context: CrawlContext,
+    counters: UrlCounters,
+    rate: RequestRate,
     finish_checks: Callable[[], Awaitable[None]] | None = None,
 ) -> _End:
-    await run_crawl(context, crawl.plan.seed)
+    await run_crawl(context, crawl.plan.seed, counters, rate, crawl.started)
     stop = context.stop
     reason = stop.close()
     if reason == "write_failed":
@@ -621,9 +640,15 @@ async def _crawl_through_end(
     return ended
 
 
-async def _crawl_with_stop_checks(crawl: _Crawl, context: CrawlContext, after: int) -> _End:
-    run_id = crawl.run_id
-    if run_id is None:
+async def _crawl_with_stop_checks(
+    crawl: _Crawl,
+    context: CrawlContext,
+    counters: UrlCounters,
+    rate: RequestRate,
+    heartbeat: bool,
+) -> _End:
+    run_id, after = crawl.run_id, crawl.stop_after
+    if run_id is None or after is None:
         raise RuntimeError("A Crawl listening for stop requests needs a recorded run.")
     handling = False
 
@@ -635,28 +660,47 @@ async def _crawl_with_stop_checks(crawl: _Crawl, context: CrawlContext, after: i
             await context.writer.run_async(record_stop_handled(*handled, run_id=run_id))
 
     checks = asyncio.create_task(check())
+    finished = asyncio.Event()
+    beats = None
+    if heartbeat:
+        beats = asyncio.create_task(
+            write_heartbeats(
+                writer=context.writer,
+                clock=context.clock,
+                run_id=run_id,
+                started=crawl.started,
+                counters=counters,
+                rate=rate.rate,
+                finished=finished,
+            )
+        )
 
     async def finish_checks() -> None:
+        if beats is not None:
+            # Finish any snapshot in progress before the terminal writer unit goes in.
+            finished.set()
+            await beats
         if handling or checks.done():
             await checks
         else:
             # No request has affected the Crawl. The final write transaction takes over.
             checks.cancel()
 
-    work = asyncio.create_task(_crawl_through_end(crawl, context, finish_checks))
+    work = asyncio.create_task(_crawl_through_end(crawl, context, counters, rate, finish_checks))
+    side_tasks = {checks} if beats is None else {checks, beats}
+    tasks = {*side_tasks, work}
     try:
-        await asyncio.wait((work, checks), return_when=asyncio.FIRST_COMPLETED)
-        if checks.done() and not checks.cancelled() and not work.done():
-            checks.result()
-        # The owner finishes the grace and Passes, then commits its end.
-        ended = await work
-        if checks.done() and not checks.cancelled():
-            checks.result()
-        return ended
+        pending = tasks
+        while work in pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done & side_tasks:
+                if not task.cancelled():
+                    task.result()
+        return work.result()
     finally:
-        work.cancel()
-        checks.cancel()
-        await asyncio.gather(work, checks, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _failed_end(crawl: _Crawl, error: OpenLinxError) -> _End:
