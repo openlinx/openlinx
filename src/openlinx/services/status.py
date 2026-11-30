@@ -4,7 +4,7 @@ from pathlib import Path
 
 import msgspec
 
-from openlinx.store.records import CrawlMode, CrawlState, StopReason, UrlCounts
+from openlinx.store.records import CrawlMode, CrawlState, StopReason, UrlCounts, UrlTally
 from openlinx.store.selection import resolve_crawl
 from openlinx.store.status import read_status
 from openlinx.workspace.discovery import resolve_workspace
@@ -38,10 +38,13 @@ class StatusResult(msgspec.Struct, frozen=True, kw_only=True):
     completed_at: str | None
     urls: StatusUrls | None
     status_classes: StatusClasses | None
+    rate: float | None
     eta_s: int | None
 
 
-def _status_counts(counts: UrlCounts | None) -> tuple[StatusUrls | None, StatusClasses | None]:
+def _status_counts(
+    counts: UrlCounts | UrlTally | None,
+) -> tuple[StatusUrls | None, StatusClasses | None]:
     if counts is None:
         return None, None
     return (
@@ -62,12 +65,24 @@ def _status_counts(counts: UrlCounts | None) -> tuple[StatusUrls | None, StatusC
     )
 
 
+def _eta_s(queued: int, rate: float | None, *, has_url_limit: bool) -> int | None:
+    # A limited Crawl needs its remaining request budget, including requests in flight.
+    if has_url_limit or rate is None or rate <= 0:
+        return None
+    return round(queued / rate)
+
+
 def show_status(cwd: Path, home: Path, *, workspace_dir: Path | None, crawl: str) -> StatusResult:
     workspace = resolve_workspace(cwd=cwd, flag=workspace_dir, home=home)
     selected = resolve_crawl(crawl, workspace=workspace, cwd=cwd)
     snapshot = read_status(selected)
     summary = snapshot.summary
     urls, status_classes = _status_counts(snapshot.counts)
+    eta_s = (
+        _eta_s(urls.queued, snapshot.rate, has_url_limit=snapshot.has_url_limit)
+        if urls is not None
+        else None
+    )
     return StatusResult(
         crawl_id=selected.id,
         state=summary.state,
@@ -80,5 +95,6 @@ def show_status(cwd: Path, home: Path, *, workspace_dir: Path | None, crawl: str
         completed_at=snapshot.completed_at,
         urls=urls,
         status_classes=status_classes,
-        eta_s=None,
+        rate=snapshot.rate,
+        eta_s=eta_s,
     )

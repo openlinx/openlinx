@@ -266,7 +266,7 @@ def admit_continue(
             return RunAdmission(None, counts, False)
         params: dict[str, object] = {"started_at": at, "pid": run_pid}
         # Pre-heartbeat files keep their layout, including unknown history before ever_processed.
-        heartbeat = connection.exec_driver_sql(_HEARTBEAT_PRESENT).scalar() is not None
+        heartbeat = has_run_progress(connection)
         if heartbeat and counts.processed is None:
             raise RuntimeError("A Crawl with heartbeat snapshots needs recorded URL history.")
         statement = _CONTINUED_RUN
@@ -278,6 +278,11 @@ def admit_continue(
         return RunAdmission(run_id, counts, heartbeat)
 
     return unit
+
+
+def has_run_progress(connection: Connection) -> bool:
+    """Whether this Crawl's layout can store a run snapshot."""
+    return connection.exec_driver_sql(_HEARTBEAT_PRESENT).scalar() is not None
 
 
 def record_heartbeat(
