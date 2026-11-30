@@ -10,10 +10,62 @@ import pytest
 from openlinx.store.connections import connect
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
-from tests.support.cli import run_cli
+from tests.support.cli import run_cli, run_cli_process
 from tests.support.crawling import crawl_result
 from tests.support.crawls import sha256_of
 from tests.support.workspace import TempWorkspace
+
+
+def test_repeated_flag(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(body='<a href="/b">B</a>'),
+                "/a": Page(body="<p>" + "word " * 100 + "</p>"),
+                "/b": Page(body='<a href="/a">A</a> <a href="/c">C</a><p>' + "word " * 48 + "</p>"),
+                "/c": Page(body="<p>" + "word " * 300 + "</p>"),
+            }
+        )
+    )
+    crawl = crawl_result(site.url("/"))
+    assert crawl.summary.state == "completed"
+    selected = (
+        "pages",
+        "--crawl",
+        str(crawl.crawl_file),
+        "--fields",
+        "address",
+        "--where",
+        "crawl_depth > 0",
+        "--limit",
+        "1",
+    )
+
+    first = run_cli_process(*selected, "--sort", "crawl_depth", "--sort", "-word_count")
+    assert first.exit_code == 0, first.stderr
+    first_page = first.json()
+    assert (first_page["total"], first_page["items"]) == (3, [{"address": site.url("/b")}])
+    cursor = first_page["next_cursor"]
+    assert isinstance(cursor, str)
+    assert cursor
+
+    second = run_cli_process(*selected, "--sort", "crawl_depth,-word_count", "--cursor", cursor)
+    assert second.exit_code == 0, second.stderr
+    second_page = second.json()
+    assert (second_page["total"], second_page["items"]) == (3, [{"address": site.url("/c")}])
+    cursor = second_page["next_cursor"]
+    assert isinstance(cursor, str)
+    assert cursor
+
+    third = run_cli_process(
+        *selected, "--sort", "crawl_depth", "--sort=-word_count", "--cursor", cursor
+    )
+    assert third.exit_code == 0, third.stderr
+    assert third.json() == {
+        "total": 3,
+        "items": [{"address": site.url("/a")}],
+        "next_cursor": None,
+    }
 
 
 def test_unknown_field_in_fields(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:

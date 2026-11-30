@@ -111,6 +111,18 @@ def test_option_details() -> None:
     }
 
 
+def test_pages_sort_is_a_repeatable_option() -> None:
+    options = _options(run_cli("commands").json(), "pages")
+    option = options["--sort"]
+
+    assert (option["type"], option["default"], option["multiple"], option["setting"]) == (
+        "string",
+        [],
+        True,
+        None,
+    )
+
+
 def test_a_secret_option_inherits_from_its_setting() -> None:
     options = _options(run_cli("commands", app=example_app()).json(), "example-settings")
 

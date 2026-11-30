@@ -10,6 +10,7 @@ from openlinx.cli.options import CrawlOpt, CursorOpt, FieldsOpt, FormatOpt, Limi
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.paging import Page
 from openlinx.output.writer import Format
+from openlinx.query.sort import SortKey
 from openlinx.services import query
 from openlinx.store.records import LATEST
 
@@ -21,6 +22,10 @@ from openlinx.store.records import LATEST
     fields=query.PAGE_FIELDS,
     examples=[
         Example(f"{COMMAND_NAME} {query.PAGES} --fields address,title_1", "List Page titles."),
+        Example(
+            f"{COMMAND_NAME} {query.PAGES} --sort crawl_depth,-word_count",
+            "Sort by Crawl Depth, then by decreasing word count.",
+        ),
     ],
 )
 def pages(
@@ -31,9 +36,26 @@ def pages(
     cursor: CursorOpt = None,
     fields: FieldsOpt = None,
     where: Annotated[str | None, typer.Option(help="Only Pages matching this filter.")] = None,
+    sort: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Sort columns in order. Comma-separated or repeated. Prefix - for descending."
+        ),
+    ] = None,
 ) -> Page:
     """List the Pages of a Crawl."""
     request = query.QueryRequest(
         cwd=Path.cwd(), home=Path.home(), workspace=workspace_dir, crawl=crawl
     )
-    return query.pages(request, limit=limit, cursor=cursor, fields=fields, where=where)
+    return query.pages(
+        request, limit=limit, cursor=cursor, fields=fields, where=where, sort=_sort_keys(sort or [])
+    )
+
+
+def _sort_keys(values: list[str]) -> tuple[SortKey, ...]:
+    keys = []
+    for value in values:
+        for part in value.split(","):
+            token = part.strip()
+            keys.append(SortKey(token.removeprefix("-"), descending=token.startswith("-")))
+    return tuple(keys)

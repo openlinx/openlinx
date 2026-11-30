@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class SortKey:
-    """One resolved column and its direction in the query's sort order."""
+    """One column name and its direction in the query's sort order."""
 
     column: str
     descending: bool = False

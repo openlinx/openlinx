@@ -216,7 +216,7 @@ JSON is the default. `--top` accepts 0 to 100 and defaults to 10. See
 
 ## Listing Pages
 
-`linx pages` reads the selected Crawl and lists its Pages in address order.
+`linx pages` reads the selected Crawl and lists its Pages in ascending `address` order by default.
 The default fields are `address`, `status_code`, `indexability`, `indexability_status`,
 `title_1` and `crawl_depth`. Use `--fields address,title_1` for a smaller result,
 or `--fields all` for every column in the order shown by `linx schema pages`.
@@ -227,7 +227,12 @@ Compare JSON and timestamp columns with their stored text. For example,
 `last_modified = '2015-10-21T07:28:00.000Z'` matches that exact UTC timestamp.
 Numeric comparisons preserve fractions, so a flag stored as 0 does not match `0.5`.
 The total counts every matching Page, including when `--limit 0` returns only the count.
-Keep the same `--where` value when following a cursor.
+Keep the same `--where` value and ordered sort keys when following a cursor.
+
+Use `--sort crawl_depth,-word_count` to sort by Crawl Depth and then by decreasing word count.
+You can also repeat the flag as `--sort crawl_depth --sort=-word_count`. Each occurrence adds
+its comma-separated keys in order. A leading `-` makes a key descending. NULL values sort last
+in both directions, and the `address` breaks ties unless you already include it as a key.
 
 ## Listing Issues
 

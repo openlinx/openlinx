@@ -63,7 +63,7 @@ Every group ends with a docs task and a review task.
 - [ ] 3.13 Drive `Sorting › Default order` (Services). Verify: red → green; one commit.
 - [x] 3.14 Drive `Sorting › Several keys, one descending` (Services). Verify: red → green; one commit.
 - [x] 3.15 Drive the pair `Sorting › Nulls sort last when descending` and `› Nulls sort last when ascending` (Services): `(col IS NULL), col`. Verify: red → green; one commit.
-- [ ] 3.16 Drive `Sorting › Repeated flag` (CLI). Verify: red → green; one commit.
+- [x] 3.16 Drive `Sorting › Repeated flag` (CLI). Verify: red → green; one commit.
 - [ ] 3.17 Drive `Sorting › Malformed sort` (CLI). Verify: red → green; one commit.
 - [ ] 3.18 Drive `Unknown names in --where, --sort and --fields › Unknown column in --sort` (CLI). Verify: red → green; one commit.
 - [ ] 3.19 Drive `Page listing › Total counts every match` (Services): the keyset payload inside 010's cursor. Verify: red → green; one commit.
