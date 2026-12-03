@@ -12,9 +12,11 @@ import pytest
 from openlinx.output.reporter import Collected
 from openlinx.services.crawls import create_crawl
 from openlinx.store.crawls import set_state
-from openlinx.store.records import NewCrawl, SecretNames
+from openlinx.store.reading import read_metadata
+from openlinx.store.records import CrawlMode, NewCrawl, SecretNames
 from openlinx.store.writer import CrawlWriter
 from openlinx.workspace.discovery import resolve_workspace
+from tests.support.cli import run_cli
 from tests.support.clock import FakeClock
 from tests.support.crawls import STARTED_AT, crawl_row, create_any_crawl, new_crawl, query
 from tests.support.project import project_version
@@ -28,7 +30,7 @@ def test_metadata_of_a_new_crawl(temp_workspace: TempWorkspace) -> None:
     workspace = resolve_workspace(cwd=shop, flag=None, home=temp_workspace.home)
     request = NewCrawl(
         workspace=workspace,
-        crawl_mode="spider",
+        crawl_mode="links",
         seeds=["https://example.com/"],
         command_argv=["linx", "crawl", "https://example.com/"],
         cwd=shop,
@@ -59,7 +61,7 @@ def test_metadata_of_a_new_crawl(temp_workspace: TempWorkspace) -> None:
         "warnings": json.loads(row["warnings"]),
     }
     expected = {
-        "crawl_mode": "spider",
+        "crawl_mode": "links",
         "section_crawl": 0,
         "state": "running",
         "started_at": "2026-09-27T14:03:12.345Z",
@@ -78,6 +80,22 @@ def test_timestamp_text(temp_workspace: TempWorkspace) -> None:
 
     started_at = crawl_row(crawl.path)["started_at"]
     assert (started_at, len(started_at)) == ("2026-09-27T14:03:12.345Z", 24)
+
+
+@pytest.mark.parametrize("mode", ["list", "sitemap"])
+def test_list_and_sitemap_values_round_trip(temp_workspace: TempWorkspace, mode: CrawlMode) -> None:
+    crawl = create_any_crawl(temp_workspace, crawl_mode=mode)
+    status = run_cli("status", "--crawl", str(crawl.path))
+    summary = run_cli("summary", "--crawl", str(crawl.path))
+    assert status.exit_code == 0, status.stderr
+    assert summary.exit_code == 0, summary.stderr
+
+    assert (
+        crawl_row(crawl.path)["crawl_mode"],
+        read_metadata(crawl.path)["crawl_mode"],
+        status.json()["crawl_mode"],
+        summary.json()["crawl"]["crawl_mode"],
+    ) == (mode, mode, mode, mode)
 
 
 def test_seeds_keep_their_order(temp_workspace: TempWorkspace) -> None:

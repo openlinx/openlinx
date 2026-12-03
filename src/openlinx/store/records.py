@@ -12,7 +12,7 @@ from openlinx.store.rows import HandlerRows
 from openlinx.workspace.discovery import Workspace
 from openlinx.workspace.tables import SecretPolicy, SecretSettings
 
-type CrawlMode = Literal["spider", "list", "sitemap"]
+type CrawlMode = Literal["links", "list", "sitemap"]
 
 # A plain alias, not a type statement: Typer reads it as the choices of --scope.
 ScopeKind = Literal["host", "subdomains", "subfolder"]

@@ -48,7 +48,7 @@ def test_whole_site_crawl(temp_workspace: TempWorkspace) -> None:
     info = summary(request).crawl
 
     assert info.id == crawl.id
-    assert info.crawl_mode == "spider"
+    assert info.crawl_mode == "links"
     assert info.seeds == ["https://example.com/"]
     assert info.seed_count == 1
     assert info.state == "completed"
@@ -451,7 +451,7 @@ def test_summary_of_reference_crawl(temp_workspace: TempWorkspace, fixture_site:
         "crawl": {
             "seeds": [site.url("/")],
             "seed_count": 1,
-            "crawl_mode": "spider",
+            "crawl_mode": "links",
             "state": "completed",
             "stop_reason": None,
             "section_crawl": False,

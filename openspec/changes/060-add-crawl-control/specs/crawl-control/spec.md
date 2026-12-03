@@ -204,6 +204,8 @@ For a Crawl that is not `running`, `stop` SHALL change nothing, print its Crawl 
 - `error`: the diagnostic of a `failed` Crawl in the full shape, and null otherwise
 - `log_file`, `warnings`, `hint`
 
+`crawl_mode` SHALL be `links` for Follow links mode, including supported earlier files.
+
 Where `urls` and `status_classes` come from depends on the Crawl State:
 - **`running`:** from the progress counters that the current run recorded at its last heartbeat, or the counters seeded at its start before the first heartbeat (see "Recorded runs"). The snapshot can trail the process by up to 5 seconds. `status` SHALL NOT count over `urls` while a Crawl runs: `urls` has no index for such counts (`020-add-crawl-core`), so each count would scan the table.
 - **Any other state:** counted over the stored `urls` table.
@@ -253,7 +255,7 @@ The Commands of this capability SHALL compute four values:
 - **`rate`:** the run's `urls_per_second` at its last heartbeat: the URLs requested (`fetched` or `error`) in the last 60 seconds, divided by 60, or by the run's age when it is younger than 60 seconds. It is the `rate` of `020-add-crawl-core`'s progress events. It SHALL be null unless the state is `running`.
 - **`average_rate`:** the number of distinct URLs with a committed `fetched` or `error` outcome at any time in the Crawl, divided by `elapsed_s`. A URL counts once across all runs, including while it is queued again or being retried. A URL with no such outcome contributes zero. While running, `status` SHALL take the current run's `processed_count` from its last heartbeat or from run admission before its first heartbeat. In any other state, `status` SHALL count the current Store rows with `urls.ever_processed` = 1. Request attempts and earlier run snapshots SHALL be excluded. `average_rate` SHALL be null when `elapsed_s` is 0.
 - **`eta_s`:** the remaining URLs divided by `rate`, rounded to whole seconds. The remaining URLs are the `queued` URLs, capped by the number of requests that `--max-urls` still allows. It SHALL be null unless the state is `running` and `rate` is above 0.
-- **`eta_is_lower_bound`:** `true` when new URLs can still be discovered (Spider mode, or a `--max-depth` above 0), and `false` otherwise.
+- **`eta_is_lower_bound`:** `true` when new URLs can still be discovered (Follow links mode, or a `--max-depth` above 0), and `false` otherwise.
 
 > **v0.1.**
 
@@ -294,8 +296,8 @@ The Commands of this capability SHALL compute four values:
 - **WHEN** the ETA is computed with `rate` 2.0, 300 URLs queued, `max_urls` 200 and 100 URLs requested so far
 - **THEN** `eta_s` is 50
 
-#### Scenario: The ETA of a Spider-mode Crawl is a lower bound
-- **WHEN** the ETA of a running Spider-mode Crawl without `--max-depth` is computed
+#### Scenario: The ETA of a Crawl in Follow links mode is a lower bound
+- **WHEN** the ETA of a running Crawl in Follow links mode without `--max-depth` is computed
 - **THEN** `eta_is_lower_bound` is `true`
 
 #### Scenario: The ETA of a List-mode Crawl is not a lower bound
@@ -522,7 +524,7 @@ To build the estimate, it SHALL request nothing except robots.txt of the Seed's 
 ### Requirement: URL estimate
 `estimate` SHALL be `{"urls", "basis", "confidence", "sitemaps_read", "sitemaps_failed", "urls_listed", "explanation"}`. `urls` is the estimated number of URLs in the Scope that the Crawl will follow, or null when there is no basis. It SHALL be computed per Crawl Mode, with the readers of `024-add-list-and-sitemap-modes`:
 
-**Spider mode.** The sitemaps are the `Sitemap:` lines of the Seed origin's robots.txt, or `{origin}/sitemap.xml` when there are none. They are read like Sitemap mode reads them, with at most 50 sitemap files and 60 seconds.
+**Follow links mode.** The sitemaps are the `Sitemap:` lines of the Seed origin's robots.txt, or `{origin}/sitemap.xml` when there are none. They are read like Sitemap mode reads them, with at most 50 sitemap files and 60 seconds.
 - `urls` is the number of distinct normalised listed URLs inside the Scope, and `basis` is `sitemaps`.
 - `confidence` is `medium` when every sitemap was read, and `low` when a limit cut reading short or a sitemap failed.
 - Without any sitemap, `urls` is null, `basis` is `none` and `confidence` is `none`.
@@ -531,7 +533,7 @@ To build the estimate, it SHALL request nothing except robots.txt of the Seed's 
 
 **Sitemap mode.** `urls` is the number of distinct URLs listed in the given sitemaps, and `basis` is `sitemaps`. `confidence` is `high` when every sitemap was read, and `low` otherwise.
 
-`urls_listed` SHALL count every listed URL read before filtering. `explanation` SHALL say that a Spider Crawl usually finds more Pages than its sitemaps list, and that it also requests Resources and External URLs. When `urls` is above `--max-urls` (and `--max-urls` is not 0), `warnings` SHALL hold `estimate_exceeds_max_urls`.
+`urls_listed` SHALL count every listed URL read before filtering. `explanation` SHALL say that a Crawl in Follow links mode usually finds more Pages than its sitemaps list, and that it also requests Resources and External URLs. When `urls` is above `--max-urls` (and `--max-urls` is not 0), `warnings` SHALL hold `estimate_exceeds_max_urls`.
 
 > **v0.2.**
 
@@ -563,7 +565,7 @@ To build the estimate, it SHALL request nothing except robots.txt of the Seed's 
 A dry run's `command`, and the `rerun_command` of `crawls show`, SHALL be `{"argv", "sh", "powershell"}`: a `linx crawl` Command that reproduces the Crawl's crawl settings without `openlinx.toml`.
 - **`argv`** SHALL be, in order:
   1. `linx` and `crawl`
-  2. the Seed (Spider mode), or `--list <absolute path>`, or each `--sitemap <url>`
+  2. the Seed (Follow links mode), or `--list <absolute path>`, or each `--sitemap <url>`
   3. every crawl setting whose value differs from the built-in default for the Crawl Mode, as flags in this fixed order, with repeated flags in their recorded order: `--scope`, `--include`, `--exclude`, `--strip-params`, `--max-depth`, `--max-urls`, `--ignore-robots`, `--robots-user-agent`, `--follow-nofollow`, `--no-check-external`, `--concurrency`, `--rate`, `--user-agent`, `--header`, `--auth`, `--proxy`, `--timeout`, `--retries`, `--max-redirects`, and then the flags of later changes in the order `linx commands` lists them
   4. `--detach`, when it was given
 - **`sh`** SHALL quote each argument for POSIX shells. An argument made only of letters, digits and `@%+=:,./_-` stays bare. Any other argument is wrapped in single quotes, with each `'` written as `'"'"'`.
@@ -573,14 +575,14 @@ A dry run's `command`, and the `rerun_command` of `crawls show`, SHALL be `{"arg
 - **Settings that are not flags:** settings from `openlinx.toml` that are not flags of `linx crawl` and differ from their defaults (for example `[store]`, `[rules]` or `[content_area]`) SHALL be listed by their dotted keys in `details.keys` of a `settings_not_in_command` warning. Its hint SHALL say to copy them into the `openlinx.toml` of the Workspace where the command runs.
 - **Proxy variables:** the `environment` table of `crawl.config` SHALL be neither rendered nor listed, because the command reads the proxy variables from the environment where it runs.
 
-> **v0.2**, except the `argv` rule for Spider mode, which v0.1.1 needs for Crawls started through MCP.
+> **v0.2**, except the `argv` rule for Follow links mode, which v0.1.1 needs for Crawls started through MCP.
 
 #### Scenario: Quoting for POSIX shells
-- **WHEN** the command is rendered for a Spider-mode Crawl of `http://site.test/` with `include` = `["/blog/(a|b)"]` and `user_agent` = `Bob's Bot`
+- **WHEN** the command is rendered for a Crawl in Follow links mode with Seed `http://site.test/`, `include` = `["/blog/(a|b)"]` and `user_agent` = `Bob's Bot`
 - **THEN** `sh` is `linx crawl http://site.test/ --include '/blog/(a|b)' --user-agent 'Bob'"'"'s Bot'`
 
 #### Scenario: Quoting for PowerShell
-- **WHEN** the command is rendered for a Spider-mode Crawl of `http://site.test/` with `include` = `["/blog/(a|b)"]` and `user_agent` = `Bob's Bot`
+- **WHEN** the command is rendered for a Crawl in Follow links mode with Seed `http://site.test/`, `include` = `["/blog/(a|b)"]` and `user_agent` = `Bob's Bot`
 - **THEN** `powershell` is `linx crawl http://site.test/ --include '/blog/(a|b)' --user-agent 'Bob''s Bot'`
 
 #### Scenario: A setting from openlinx.toml becomes a flag

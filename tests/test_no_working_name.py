@@ -1,28 +1,41 @@
-"""Guard the product rename while preserving Spider as a Crawl Mode."""
+"""Guard the product and Crawl Mode names in tracked files."""
 
 import re
 import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# Archived plans retain historical names; this guard must name what it checks.
-EXEMPT = ("openspec/changes/archive/", "tests/test_no_working_name.py")
-# spider as the Crawl Mode and as Spider mode, and ADR-0006's dated measurement, are not the
-# product's name.
-KEPT = re.compile(
-    r"crawl_mode\W{1,8}spider\b"
-    r'|CrawlMode = Literal\["spider"'
-    r"|`spider`, `list`"
-    r"|\(`spider` for this capability\)"
-    r"|(?i:\bSpider[- ]mode\b)"
-    r"|\*Spider\*"
-    r"|\bSpider (?=[Cc]rawl)"
-    r"|\(Spider, the Seed\)"
-    r"|\btest_spider_mode\b"
-    r"|Measured on `main` at f5abc9e .*"
+# Archived plans retain historical names. Elsewhere only specific historical
+# references and the old SQLite value are allowed.
+ARCHIVE = "openspec/changes/archive/"
+THIS_GUARD = "tests/test_no_working_name.py"
+KEPT_LINES = {
+    "docs/adr/0006-functional-core-frozen-records-protocols.md": {
+        "The code already follows it. Measured on `main` at f5abc9e (2026-10-11), "
+        "`src/spider` has:",
+    },
+    "docs/schema.md": {
+        "contain `spider` in `crawl_mode`. A SQL query returns the value recorded in the file.",
+    },
+    "src/openlinx/store/reading.py": {
+        'def decode_crawl_mode(value: CrawlMode | Literal["spider"]) -> CrawlMode:',
+        'return "links" if value == "spider" else value',
+    },
+    "tests/rules/test_preview_continue.py": {
+        'assert crawl_row(file)["crawl_mode"] == "spider"',
+        ') == ("links", "links", "links", [["spider"]])',
+        'assert crawl_row(selected.path)["crawl_mode"] == "spider"',
+    },
+}
+STORE_COMPATIBILITY_LINES = {
+    "For a supported crawl file with the earlier value `spider`, the Store SHALL read",
+    "`spider`, and the crawl file has the same SHA-256 after each read",
+    "and SQLite still stores `spider`",
+}
+KEPT_LINES["openspec/specs/crawl-store/spec.md"] = STORE_COMPATIBILITY_LINES
+KEPT_LINES["openspec/changes/rename-crawl-mode-links/specs/crawl-store/spec.md"] = (
+    STORE_COMPATIBILITY_LINES
 )
-# A Crawl Mode value that the line alone does not show: a positional argument of the result.
-KEPT_LINES = {("tests/cli/test_crawl.py", '"spider",')}
 WORKING_NAME = re.compile("spider", re.IGNORECASE)
 
 
@@ -34,7 +47,11 @@ def tracked_text_files(root: Path) -> list[str]:
         capture_output=True,
         check=True,
     ).stdout.decode("utf-8")
-    return [path for path in listing.split("\0") if path and not path.startswith(EXEMPT)]
+    return [
+        path
+        for path in listing.split("\0")
+        if path and path != THIS_GUARD and not path.startswith(ARCHIVE)
+    ]
 
 
 def working_names(root: Path) -> list[str]:
@@ -43,20 +60,21 @@ def working_names(root: Path) -> list[str]:
         file = root / path
         if not file.is_file():
             continue
+        if WORKING_NAME.search(path):
+            hits.append(path)
         data = file.read_bytes()
         if b"\0" in data:
             continue
         # Fixture pages hold bytes in legacy encodings on purpose.
+        kept = KEPT_LINES.get(path, set())
         for number, line in enumerate(data.decode("utf-8", "replace").splitlines(), start=1):
-            if (path, line.strip()) in KEPT_LINES:
-                continue
-            if WORKING_NAME.search(KEPT.sub("", line)):
+            if line.strip() not in kept and WORKING_NAME.search(line):
                 hits.append(f"{path}:{number}: {line.strip()}")
     return hits
 
 
 def test_no_file_uses_the_working_name() -> None:
     assert working_names(REPO_ROOT) == [], (
-        "the working name is used: name the tool through openlinx.naming, and keep spider "
-        "only as the Crawl Mode and in KEPT_LINES"
+        "the working name is used: name the tool through openlinx.naming, call the Crawl "
+        "Mode Follow links, and preserve the old spelling only where KEPT_LINES allows it"
     )
