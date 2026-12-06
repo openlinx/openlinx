@@ -81,9 +81,9 @@ from openlinx.store.identity import verify_file_identity
 from openlinx.store.records import (
     CrawlFile,
     CrawlMode,
-    CrawlState,
     CrawlSummary,
     NewCrawl,
+    RunEndState,
     SecretNames,
     StopReason,
     UrlCounts,
@@ -633,7 +633,7 @@ async def _crawl_through_end(
     for crawl_pass in crawl.hooks.passes:
         await crawl_pass.run(PassContext(context.writer, crawl.clock))
     reason = stop.reason
-    state: CrawlState = "completed" if reason is None else "stopped"
+    state: RunEndState = "completed" if reason is None else "stopped"
     ended = await _end(crawl, context.writer, state, reason, finish_checks=finish_checks)
     if reason == "interrupt":
         return replace(ended, failure=interrupted(crawl.crawl_file))
@@ -722,7 +722,7 @@ async def _failed_end(crawl: _Crawl, error: OpenLinxError) -> _End:
 async def _end(
     crawl: _Crawl,
     writer: CrawlWriter,
-    state: CrawlState,
+    state: RunEndState,
     stop_reason: StopReason | None,
     *,
     finish_checks: Callable[[], Awaitable[None]] | None = None,

@@ -31,6 +31,7 @@ class RecordedScope(TypedDict):
 type JournalMode = Literal["wal", "delete"]
 type JournalSetting = Literal["auto", "wal", "delete"]
 type CrawlState = Literal["running", "stopped", "completed", "failed", "interrupted"]
+type RunEndState = Literal["completed", "stopped", "failed", "interrupted"]
 # Why a Crawl or one of its runs ended early; the one value set of every such column.
 type StopReason = Literal[
     "max_urls", "interrupt", "requested", "seed_unreachable", "site_unreachable", "write_failed"
@@ -422,6 +423,16 @@ class CrawlSummary:
     started_at: str
     seed: str
     seed_count: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunTiming:
+    """The times needed to account for one run of a Crawl."""
+
+    started_at: datetime
+    ended_at: datetime | None
+    heartbeat_at: datetime | None
+    end_state: RunEndState | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

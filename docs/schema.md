@@ -409,6 +409,7 @@ One row per run of the Crawl.
 |---|---|---|---|---|---|---|
 | `id` | INTEGER | no | PK | | | The run number, starting at 1. |
 | `started_at` | TEXT | no | | `timestamp` | | When the run started. |
+| `ended_at` | TEXT | yes | | `timestamp` | | When the run ended, if recorded. |
 | `command_argv` | TEXT | no | | `json` | | The run's command line as a JSON array, with secrets redacted; [] without a command line. |
 | `detached` | INTEGER | no | | `boolean` | | 1 for a detached run, otherwise 0. |
 | `pid` | INTEGER | no | | | | Process id of the run. |
@@ -425,6 +426,7 @@ One row per run of the Crawl.
 | `status_5xx_count` | INTEGER | no | |  | | Responses with a 5xx status. |
 | `status_other_count` | INTEGER | no | |  | | Responses outside the 2xx to 5xx status classes. |
 | `urls_per_second` | REAL | yes | |  | | URL requests per second in the run's most recent 60 seconds. |
+| `end_state` | TEXT | yes | | | `completed`, `stopped`, `failed`, `interrupted` | The Crawl State at the end of the run, or NULL while it runs. |
 
 ## Table `control_requests`
 

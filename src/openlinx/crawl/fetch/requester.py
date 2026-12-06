@@ -1,12 +1,13 @@
 """Coordinate request admission, retries and watchdogs for a Crawl."""
 
 import asyncio
-from collections import deque
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+from functools import partial
 from typing import Protocol
 
 from openlinx.aio import first_of
@@ -89,25 +90,37 @@ class ProbeResult:
     elapsed_seconds: float
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class RequestStart:
+    """Identify one admitted URL request, even when several start at the same time."""
+
+    at: float
+
+
 class RequestRate:
     """Count first URL attempts in the same rolling window for events and heartbeats."""
 
     def __init__(self, clock: Clock) -> None:
         self._clock = clock
-        self._starts: deque[float] = deque()
+        self._starts: OrderedDict[RequestStart, None] = OrderedDict()
 
-    def started(self) -> None:
-        self._starts.append(self._clock.monotonic())
+    def started(self) -> RequestStart:
+        start = RequestStart(self._clock.monotonic())
+        self._expire(start.at)
+        self._starts[start] = None
+        return start
 
-    def give_back(self) -> None:
-        if self._starts:
-            self._starts.pop()
+    def give_back(self, start: RequestStart) -> None:
+        self._starts.pop(start, None)
+
+    def _expire(self, now: float) -> None:
+        oldest = now - RATE_WINDOW_SECONDS
+        while self._starts and next(iter(self._starts)).at <= oldest:
+            self._starts.popitem(last=False)
 
     def rate(self, elapsed: float) -> float:
         """Use the run's age as the denominator until the window is full."""
-        oldest = self._clock.monotonic() - RATE_WINDOW_SECONDS
-        while self._starts and self._starts[0] <= oldest:
-            self._starts.popleft()
+        self._expire(self._clock.monotonic())
         seconds = min(RATE_WINDOW_SECONDS, elapsed)
         return round(len(self._starts) / seconds, 3) if seconds > 0 else 0.0
 
@@ -158,10 +171,10 @@ class Requester:
     async def request_url(
         self,
         url: NormalizedUrl,
-        on_attempt: Callable[[FetchResult | FetchFailure], None],
+        on_attempt: Callable[[RequestStart, FetchResult | FetchFailure], None],
         *,
         is_internal: bool,
-    ) -> Attempted | NotStarted:
+    ) -> tuple[Attempted, RequestStart] | NotStarted:
         """A URL's own request, with its retries. The URL limit counts the first attempt, with
         the slots held, so the count is exact; a retry is the same URL. After a stop, none
         starts. `on_attempt` hears each attempt's outcome as it ends, so the network pause
@@ -172,19 +185,21 @@ class Requester:
             # stop or at the limit, no request starts again.
             if not passed or not self._limits.start_request():
                 return NotStarted()
-            self._rate.started()
+            start = self._rate.started()
+            report_attempt = partial(on_attempt, start)
             outcome = await self._send(request)
-            on_attempt(outcome)
-        retried = await self._retried(request, outcome, on_attempt, ends_at_gate=True)
+            report_attempt(outcome)
+        retried = await self._retried(request, outcome, report_attempt, ends_at_gate=True)
         if isinstance(retried, NotStarted):
             # Given back unrecorded, so a continue requests it.
-            self.give_back()
-        return retried
+            self.give_back(start)
+            return retried
+        return retried, start
 
-    def give_back(self) -> None:
+    def give_back(self, start: RequestStart) -> None:
         """A URL request that is made again, as if it had not started."""
         self._limits.give_back()
-        self._rate.give_back()
+        self._rate.give_back(start)
 
     async def request_robots_txt(
         self, url: NormalizedUrl, *, is_internal: bool

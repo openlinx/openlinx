@@ -100,7 +100,7 @@ The v0.1 writer ownership slice takes the OS claim before creating a crawl file 
   - **In `015`'s store:** it adds the writer claim, control writes, recording `interrupted` and reserved ids, which moved from `015`, and the tables `crawl_runs` and `control_requests`, following ADR-0005.
   - **In `020`'s engine:**
     - it adds `running` → `interrupted` and `interrupted` → `running` to `020`'s transition table
-    - it writes a `crawl_runs` row per run, with a heartbeat every 5 seconds that records the progress counters
+    - it writes a `crawl_runs` row per run, and attempts a heartbeat every 5 seconds to publish the progress counters. A rollback-journal reader can delay that commit within the Writer's 30-second wait
     - every second it checks committed `control_requests` in a short, independent read-only snapshot and sets the stop flag with `stop_reason` = `requested` when it finds a request
     - it records synthesised argv for callers without a command line
 - **Used by:**

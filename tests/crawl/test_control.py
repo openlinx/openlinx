@@ -491,6 +491,9 @@ def test_a_committed_stop_is_honoured_at_the_end(
     assert query(owner.crawl_file, "SELECT state, stop_reason FROM crawl") == [
         ("stopped", "requested")
     ]
+    assert query(owner.crawl_file, "SELECT end_state, ended_at FROM crawl_runs") == [
+        ("stopped", owner.to_json()["ended_at"])
+    ]
     assert (owner.summary.state, owner.summary.stop_reason, owner.failure) == (
         "stopped",
         "requested",

@@ -33,6 +33,7 @@ from openlinx.store.records import (
     NewCrawl,
     RecordedCrawl,
     RecordedScope,
+    RunEndState,
     StopReason,
     UrlCounts,
     UrlTally,
@@ -83,6 +84,13 @@ _HEARTBEAT = (
     .values(**_PROGRESS_PARAMS, heartbeat_at=bindparam("at"), urls_per_second=bindparam("rate"))
 )
 _HEARTBEAT_PRESENT = "SELECT 1 FROM pragma_table_info('crawl_runs') WHERE name = 'heartbeat_at'"
+_RUN_TIMING_PRESENT = "SELECT 1 FROM pragma_table_info('crawl_runs') WHERE name = 'ended_at'"
+_LAST_RUN_ID = select(crawl_runs.c.id).order_by(crawl_runs.c.id.desc()).limit(1).scalar_subquery()
+_RUN_END = (
+    update(crawl_runs)
+    .where(crawl_runs.c.id == _LAST_RUN_ID)
+    .values(ended_at=bindparam("at"), end_state=bindparam("state"))
+)
 
 _SUMMARY = select(
     crawl.c.state,
@@ -283,6 +291,17 @@ def admit_continue(
 def has_run_progress(connection: Connection) -> bool:
     """Whether this Crawl's layout can store a run snapshot."""
     return connection.exec_driver_sql(_HEARTBEAT_PRESENT).scalar() is not None
+
+
+def has_run_timing(connection: Connection) -> bool:
+    """Whether this Crawl's layout records the end of each run."""
+    return connection.exec_driver_sql(_RUN_TIMING_PRESENT).scalar() is not None
+
+
+def set_run_end(connection: Connection, state: RunEndState, at: datetime) -> None:
+    """Set the current run's end in the same transaction as the Crawl State."""
+    if has_run_timing(connection):
+        connection.execute(_RUN_END, {"state": state, "at": at})
 
 
 def record_heartbeat(

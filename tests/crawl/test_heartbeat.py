@@ -16,39 +16,49 @@ from tests.support.workspace import TempWorkspace
 def test_the_heartbeat_records_the_progress_counters(temp_workspace: TempWorkspace) -> None:
     clock = FakeClock()
     seed = "http://127.0.0.1:8080/"
-    pending_url = "http://127.0.0.1:8081/pending"
-    pending_robots = "http://127.0.0.1:8081/robots.txt"
+    pending_origins = ("http://127.0.0.1:8081", "http://127.0.0.1:8082", "http://127.0.0.1:8083")
+    robots = {
+        f"{origin}/robots.txt": FakePage("User-agent: *\nDisallow: /\n", "text/plain", delay=delay)
+        for origin, delay in zip(pending_origins, (6, 11, 16), strict=True)
+    }
     paths = [f"/p{number}" for number in range(1, 30)]
     pages = {
         "/": FakePage("".join(f'<a href="{path}">Page</a>' for path in paths)),
         **{path: FakePage("<p>Page</p>") for path in paths[:-1]},
-        paths[-1]: FakePage(f'<a href="{pending_url}">Blocked</a>'),
-        pending_robots: FakePage("User-agent: *\nDisallow: /\n", "text/plain", delay=16),
+        paths[-1]: FakePage(
+            "".join(f'<a href="{origin}/pending">Blocked</a>' for origin in pending_origins)
+        ),
+        **robots,
     }
-    heartbeat: list[tuple[int, int, int, int, float]] = []
+    heartbeats: list[tuple[str, int, int, int, float]] = []
 
     def read_running_crawl() -> None:
         (file,) = temp_workspace.home.rglob("*.sqlite")
-        assert 15 < clock.monotonic() < 20
         assert query(file, "SELECT state FROM crawl") == [("running",)]
         assert query(file, "SELECT count(*) FROM urls WHERE fetch_state = 'fetched'") == [(30,)]
-        requested = [url for url, _ in fetcher.starts if not url.endswith("/robots.txt")]
-        assert len(requested) == 30
-        assert set(requested) == {seed, *(f"{seed[:-1]}{path}" for path in paths)}
-        heartbeat.extend(
+        heartbeats.extend(
             query(
                 file,
-                "SELECT unixepoch(heartbeat_at) - unixepoch(started_at), fetched_count, "
+                "SELECT heartbeat_at, fetched_count, "
                 "processed_count, status_2xx_count, urls_per_second FROM crawl_runs WHERE id = 1",
             )
         )
 
-    fetcher = FakeFetcher(clock, pages, on_answer={pending_robots: read_running_crawl})
+    # Each robots.txt reply gives the reader a turn between two heartbeat deadlines.
+    fetcher = FakeFetcher(clock, pages, on_answer=dict.fromkeys(robots, read_running_crawl))
 
     result = crawl_result(seed, clock=clock, fetcher=fetcher)
 
     assert result.summary.state == "completed", result.failure
-    assert heartbeat == [(15, 30, 30, 30, 2.0)]
+    requested = [url for url, at in fetcher.starts if at <= 15 and not url.endswith("/robots.txt")]
+    assert len(requested) == 30
+    assert set(requested) == {seed, *(f"{seed[:-1]}{path}" for path in paths)}
+    assert [row[0] for row in heartbeats] == [
+        "2026-01-01T00:00:05.000Z",
+        "2026-01-01T00:00:10.000Z",
+        "2026-01-01T00:00:15.000Z",
+    ]
+    assert heartbeats[-1] == ("2026-01-01T00:00:15.000Z", 30, 30, 30, 2.0)
 
 
 def test_continue_seeds_the_snapshot_and_keeps_the_retried_url_distinct(
@@ -84,7 +94,7 @@ def test_continue_seeds_the_snapshot_and_keeps_the_retried_url_distinct(
 
     admitted, heartbeat = [], []
     snapshot = (
-        "SELECT unixepoch(heartbeat_at) - unixepoch(started_at), discovered_count, "
+        "SELECT heartbeat_at, discovered_count, "
         "fetched_count, error_count, skipped_count, queued_count, processed_count, "
         "status_2xx_count FROM crawl_runs WHERE id = 2"
     )
@@ -117,7 +127,7 @@ def test_continue_seeds_the_snapshot_and_keeps_the_retried_url_distinct(
 
     assert result.summary.state == "completed", result.failure
     assert admitted == [(None, 2, 0, 0, 0, 2, 1, 0)]
-    assert heartbeat == [(5, 2, 1, 0, 0, 1, 1, 1)]
+    assert heartbeat == [("2026-01-01T00:00:05.000Z", 2, 1, 0, 0, 1, 1, 1)]
 
 
 def test_the_heartbeat_counts_all_response_classes_during_passes(
@@ -133,17 +143,20 @@ def test_the_heartbeat_counts_all_response_classes_during_passes(
         "/404": FakePage("", status=404),
         "/500": FakePage("", status=500),
     }
+    heartbeat: list[tuple[str, int, int, int, int, int, int]] = []
 
     async def read_during_pass(_: PassContext) -> None:
         await clock.sleep(6)
         (file,) = temp_workspace.home.rglob("*.sqlite")
         assert query(file, "SELECT state FROM crawl") == [("running",)]
-        assert query(
-            file,
-            "SELECT unixepoch(heartbeat_at) - unixepoch(started_at), processed_count, "
-            "status_2xx_count, status_3xx_count, status_4xx_count, status_5xx_count, "
-            "status_other_count FROM crawl_runs WHERE id = 1",
-        ) == [(5, 5, 1, 1, 1, 1, 1)]
+        heartbeat.extend(
+            query(
+                file,
+                "SELECT heartbeat_at, processed_count, status_2xx_count, status_3xx_count, "
+                "status_4xx_count, status_5xx_count, status_other_count "
+                "FROM crawl_runs WHERE id = 1",
+            )
+        )
 
     hooks = default_hooks()
     hooks = replace(hooks, passes=(*hooks.passes, Pass("read-heartbeat", read_during_pass)))
@@ -153,3 +166,4 @@ def test_the_heartbeat_counts_all_response_classes_during_passes(
     )
 
     assert result.summary.state == "completed", result.failure
+    assert heartbeat == [("2026-01-01T00:00:05.000Z", 5, 1, 1, 1, 1, 1)]

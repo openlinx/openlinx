@@ -51,6 +51,7 @@ from openlinx.store.records import (
     Priority,
     RobotsState,
     RuleCategory,
+    RunEndState,
     SkipReason,
     StopReason,
 )
@@ -273,6 +274,7 @@ crawl_runs = public_table(
     "crawl_runs",
     Column("id", Integer, primary_key=True, comment="The run number, starting at 1."),
     Column("started_at", Timestamp, nullable=False, comment="When the run started."),
+    Column("ended_at", Timestamp, comment="When the run ended, if recorded."),
     Column(
         "command_argv",
         Json,
@@ -308,6 +310,12 @@ crawl_runs = public_table(
         "urls_per_second",
         REAL,
         comment="URL requests per second in the run's most recent 60 seconds.",
+    ),
+    Column(
+        "end_state",
+        Text,
+        comment="The Crawl State at the end of the run, or NULL while it runs.",
+        info={"values": literal_values(RunEndState)},
     ),
     comment="One row per run of the Crawl.",
     change=60,

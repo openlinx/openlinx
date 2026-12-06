@@ -95,8 +95,8 @@ async def run_crawl(
         requeued = redispatch.requeue(count)
         # Each whose own request counted toward the URL limit counts again when it is requested.
         for counted in requeued:
-            if counted.requested:
-                requester.give_back()
+            if counted.start is not None:
+                requester.give_back(counted.start)
         ids = [counted.queued.id for counted in requeued]
         counters.add(await context.writer.run_async(requeue(ids)))
 

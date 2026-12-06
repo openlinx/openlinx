@@ -11,6 +11,7 @@ from openlinx.crawl.engine.pause import pause_after, probe_times
 from openlinx.crawl.engine.stop import StopSignal
 from openlinx.output.reporter import CliReporter, Collected
 from openlinx.output.writer import Output
+from openlinx.services.status import StatusResult, show_status
 from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
@@ -721,6 +722,62 @@ def test_requests_that_fail_while_paused_are_requested_again_within_the_url_limi
     # 25 distinct URLs, those in flight when the pause began and the eight that made up the
     # count among them, all fetched once the outage is over.
     assert requested == [("fetched", 25)]
+
+
+def test_returning_an_expired_request_keeps_the_recent_heartbeat_rate(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock, reporter = FakeClock(), Collected()
+    seed = "http://127.0.0.1:8080/"
+    late = "http://127.0.0.1:8081/recent"
+    failures = [f"/down/{number}" for number in range(1, 9)]
+    links = ["/early", *failures, late]
+    pages: dict[str, FakePage | list[FakePage]] = {
+        seed: [
+            FakePage("".join(f'<a href="{url}">Page</a>' for url in links)),
+            FakePage("", delay=1, fails="timeout"),
+            FakePage("<p>Seed probe</p>"),
+        ],
+        "/early": [FakePage("", delay=61, fails="timeout"), FakePage("<p>Recovered</p>")],
+        **{path: FakePage("", fails="timeout", until=70) for path in failures[:-1]},
+        failures[-1]: [FakePage("", delay=60, fails="timeout"), FakePage("<p>Recovered</p>")],
+        "http://127.0.0.1:8081/robots.txt": FakePage("", "text/plain", delay=58),
+        late: FakePage("<p>Recent</p>", delay=4),
+    }
+    running: list[StatusResult] = []
+
+    def after_probe() -> None:
+        if clock.monotonic() != 66:
+            return
+        (file,) = temp_workspace.home.rglob("*.sqlite")
+        assert query(
+            file,
+            "SELECT unixepoch(heartbeat_at) - unixepoch(started_at) FROM crawl_runs",
+        ) == [(65,)]
+        assert query(
+            file,
+            "SELECT fetch_state FROM urls WHERE url IN (?, ?) ORDER BY id",
+            (seed + "early", late),
+        ) == [("queued",), ("fetched",)]
+        running.append(
+            show_status(
+                temp_workspace.root, temp_workspace.home, workspace_dir=None, crawl=str(file)
+            )
+        )
+
+    fetcher = FakeFetcher(clock, pages, on_answer={seed: after_probe})
+    result = crawl_result(
+        seed, clock=clock, fetcher=fetcher, reporter=reporter, concurrency=3, retries=0, timeout=70
+    )
+
+    assert result.summary.state == "completed", result.failure
+    assert [at for path, at in fetcher.path_starts if path == "/early"] == [0, 70]
+    assert [at for url, at in fetcher.starts if url == late] == [58]
+    (pause,) = [details for name, details in reporter.events if name == "crawl_paused"]
+    assert set(pause["urls"]) == {seed + path[1:] for path in failures}
+    (status,) = running
+    assert status.state == "running"
+    assert status.rate == 0.017
 
 
 def test_a_url_refused_at_the_limit_before_a_pause_is_requested_once_the_count_comes_back(

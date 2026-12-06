@@ -205,7 +205,7 @@ For a Crawl that is not `running`, `stop` SHALL change nothing, print its Crawl 
 - `log_file`, `warnings`, `hint`
 
 Where `urls` and `status_classes` come from depends on the Crawl State:
-- **`running`:** from the progress counters that the current run recorded at its last heartbeat, or the counters seeded at its start before the first heartbeat (see "Recorded runs"). The snapshot can trail the process by up to 5 seconds. `status` SHALL NOT count over `urls` while a Crawl runs: `urls` has no index for such counts (`020-add-crawl-core`), so each count would scan the table.
+- **`running`:** from the progress counters that the current run recorded at its last heartbeat, or the counters seeded at its start before the first heartbeat (see "Recorded runs"). The snapshot can trail the process by up to 5 seconds while the Writer can commit. In rollback-journal mode, a reader holding the file lock can delay publication as described in “Detecting a dead crawl process”. `status` SHALL NOT count over `urls` while a Crawl runs: `urls` has no index for such counts (`020-add-crawl-core`), so each count would scan the table.
 - **Any other state:** counted over the stored `urls` table.
 
 `elapsed_s` SHALL sum the time in seconds from `started_at` to the applicable endpoint of each run:
@@ -304,7 +304,7 @@ The Commands of this capability SHALL compute four values:
 
 ### Requirement: Detecting a dead crawl process
 **In short:** Record an unowned running Crawl as interrupted with an unknown end time.
-A crawl process SHALL write a heartbeat in its `crawl_runs` row at least every 5 seconds: `heartbeat_at` and its progress counters. When `status`, `stop`, `resume`, `crawls list` or `crawls show` meets a Crawl whose Crawl State is `running`, it SHALL try to take the Crawl's writer claim without waiting. When it gets the claim, no process is running the Crawl, and it SHALL:
+Every 5 seconds the Crawl process SHALL attempt to commit its `heartbeat_at` and progress counters together in the current `crawl_runs` row. When a reader in rollback-journal mode prevents that commit, the last committed snapshot SHALL stay visible. If the reader releases the lock within the Writer's 30-second wait, the Writer SHALL publish the pending heartbeat as soon as it can commit, without waiting for another five-second tick. If that wait expires, the Writer SHALL report `crawl_busy` under the crawl store's "Reading while a Crawl is written, and waiting for a lock" requirement. When `status`, `stop`, `resume`, `crawls list` or `crawls show` meets a Crawl whose Crawl State is `running`, it SHALL try to take the Crawl's writer claim without waiting. When it gets the claim, no process is running the Crawl, and it SHALL:
 1. in one transaction under the claim, record the Crawl State `interrupted` (with `020-add-crawl-core`'s transition check) and set the last run's `end_state` to `interrupted`, leaving its `ended_at` NULL
 2. release the claim
 3. report the Crawl as `interrupted`
@@ -324,6 +324,13 @@ When a process holds the claim but its heartbeat is older than 60 seconds, the s
 #### Scenario: The interrupted state is recorded
 - **WHEN** `linx status --crawl <id>` has reported a killed Crawl as `interrupted`
 - **THEN** `crawl.state` in its crawl file is `interrupted`, and its last `crawl_runs` row has `end_state` = `interrupted` and `ended_at` NULL
+
+#### Scenario: A rollback-journal reader delays a heartbeat
+- **GIVEN** a running Crawl uses a rollback journal, and an independent reader holds a read transaction across a scheduled heartbeat
+- **WHEN** the Writer attempts the heartbeat and the reader keeps its lock
+- **THEN** the reader still sees the preceding committed snapshot
+- **WHEN** the reader releases the lock before the next heartbeat is due and within the Writer's 30-second wait
+- **THEN** a new read transaction can see the pending heartbeat and its counters before that next tick
 
 #### Scenario: A stale heartbeat is reported as a warning
 - **WHEN** a test process holds the writer claim of a `running` Crawl whose last `heartbeat_at` is 90 seconds old on the fake clock, and its status is computed
