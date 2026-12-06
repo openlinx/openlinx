@@ -438,7 +438,9 @@ A column name in `--where` or `--sort` that the queried view does not have SHALL
 
 ### Requirement: Sorting
 
-`--sort` SHALL take a comma-separated list of keys and SHALL be repeatable, each repetition adding further keys in the order given. Each key is a column name or, from v0.2, `segment`, and a leading `-` sorts that key descending. The default order SHALL be `address` ascending. Null values SHALL sort last in both directions, and text SHALL sort by Unicode code point. Ties SHALL be broken by `address`, so walking the pages through `next_cursor` returns every Page that existed at the first call exactly once, even when the Crawl stores more Pages in between. A malformed `--sort` value SHALL be rejected with the error code `invalid_sort`.
+`--sort` SHALL take a comma-separated list of keys and SHALL be repeatable, each repetition adding further keys in the order given. Each key is a column name or, from v0.2, `segment`, and a leading `-` sorts that key descending. The default order SHALL be `address` ascending. Null values SHALL sort last in both directions, and text SHALL sort by Unicode code point. Ties SHALL be broken by `address`. When the Crawl only inserts Pages between calls, walking the results through `next_cursor` SHALL return every Page that matched at the first call exactly once. A malformed `--sort` value SHALL be rejected with the error code `invalid_sort`.
+
+When a committed post-Crawl batch changes existing values of a requested `inlinks`, `unique_inlinks` or `linking_pages_pct` sort key, continuing with an earlier cursor SHALL return `invalid_cursor`. A cursor in an older format that cannot verify those values SHALL also return `invalid_cursor` for these sorts. The hint SHALL tell the caller to repeat the same query without `--cursor`. Ordinary Page inserts SHALL leave these cursors usable.
 
 #### Scenario: Several keys, one descending
 - **WHEN** Pages A (crawl_depth 2, word_count 100), B (1, 50) and C (2, 300) are listed with `--sort crawl_depth,-word_count`
@@ -464,6 +466,11 @@ A column name in `--where` or `--sort` that the queried view does not have SHALL
 - **WHEN** 7 Pages with crawl_depth 1 are listed with `--sort crawl_depth --limit 3`
 - **AND** 2 new Pages are stored after the first call, before the remaining pages are read through `next_cursor`
 - **THEN** each of the 7 original Pages appears exactly once across the pages
+
+#### Scenario: Inlink recalculation requires restarting a derived sort
+- **GIVEN** a `pages` cursor for a sort on `inlinks`, `unique_inlinks` or `linking_pages_pct`
+- **WHEN** a post-Crawl batch commits changed values for that key before the next request
+- **THEN** continuing with that cursor fails with `invalid_cursor`, and the hint tells the caller to repeat the same query without `--cursor`
 
 #### Scenario: Malformed sort
 - **WHEN** `linx pages --sort ","` runs

@@ -304,17 +304,28 @@ def test_text_cursor_resumes_after_new_pages_are_committed(temp_workspace: TempW
     )
 
 
-def test_legacy_cursors_continue_the_same_query(temp_workspace: TempWorkspace) -> None:
+@pytest.mark.parametrize(
+    "finite",
+    [
+        pytest.param(
+            "eyJ2IjoxLCJxIjoiZmIzMzFmNWI1MjE2ODhmMSIsImsiOlsxLjI1LCJodHRwczovL2V4YW1wbGUuY29tL2EiXX0",
+            id="inline",
+        ),
+        pytest.param(
+            "eyJ2IjoyLCJxIjoiZmIzMzFmNWI1MjE2ODhmMSIsImsiOlsxLFsxLjI1XSwiYmQxNDdkNTQ2YmM2ZjgwYmUzNDA3"
+            "YzBkMDNmNjE4NWE5YmI0NWUwZjVmMjU5NWY2ZjkwMDQ0ZTFjZmM3NGY2NyJdfQ",
+            id="bounded",
+        ),
+    ],
+)
+def test_legacy_cursors_continue_the_same_query(temp_workspace: TempWorkspace, finite: str) -> None:
     crawl = create_crawl_at(temp_workspace, "2026-09-27T14:03:12+00:00", "k3f9")
     with CrawlWriter(crawl.path, FakeClock()) as writer:
         for name, ratio in (("a", 1.25), ("b", 2.5), ("c", None), ("d", None)):
             _record_page(writer, name, ratio)
     request = query.QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.id)
     sort = (SortKey("text_ratio_pct"),)
-    # Tokens from draft #93's v1 producer for the first finite and first NULL keys.
-    finite = (
-        "eyJ2IjoxLCJxIjoiZmIzMzFmNWI1MjE2ODhmMSIsImsiOlsxLjI1LCJodHRwczovL2V4YW1wbGUuY29tL2EiXX0"
-    )
+    # The v1 producer's inline token for the first NULL key.
     null = "eyJ2IjoxLCJxIjoiZmIzMzFmNWI1MjE2ODhmMSIsImsiOltudWxsLCJodHRwczovL2V4YW1wbGUuY29tL2MiXX0"
 
     second = query.pages(request, fields="address", sort=sort, limit=1, cursor=finite)
@@ -330,13 +341,40 @@ def test_legacy_cursors_continue_the_same_query(temp_workspace: TempWorkspace) -
     )
 
 
-def test_altered_cursor_boundary_is_rejected(temp_workspace: TempWorkspace) -> None:
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        "eyJ2IjoxLCJxIjoiNThlOGE3ZTYzOGI2Njk1MyIsImsiOltudWxsLCJodHRwczovL2V4YW1wbGUuY29tL2EiXX0",
+        "eyJ2IjoyLCJxIjoiNThlOGE3ZTYzOGI2Njk1MyIsImsiOlsxLFtudWxsXSwiMGQ0NGE3YTBlY2ViYzNhNzlkOTQ4"
+        "MWQ2ZWY1YmRiZTkwMWU1NDAyZGYxMGMzZGRlZDUyNGQ0YTFjOWY1YjY3ZCJdfQ",
+    ],
+)
+def test_legacy_derived_sort_cursors_require_a_restart(
+    temp_workspace: TempWorkspace, cursor: str
+) -> None:
+    crawl = create_crawl_at(temp_workspace, "2026-09-27T14:03:12+00:00", "k3f9")
+    with CrawlWriter(crawl.path, FakeClock()) as writer:
+        _record_page(writer, "a", None)
+        _record_page(writer, "b", None)
+    request = query.QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.id)
+
+    # Both previous token formats lack the data needed to check the inlink pass.
+    with pytest.raises(OpenLinxError) as caught:
+        query.pages(request, sort=(SortKey("inlinks"),), cursor=cursor)
+    assert (caught.value.code, caught.value.diagnostic.hint) == (
+        "invalid_cursor",
+        "Repeat the same query without --cursor.",
+    )
+
+
+@pytest.mark.parametrize("key", ["url_id", "inlinks"])
+def test_altered_cursor_boundary_is_rejected(temp_workspace: TempWorkspace, key: str) -> None:
     crawl = create_any_crawl(temp_workspace)
     with CrawlWriter(crawl.path, FakeClock()) as writer:
         for name in ("a", "b", "c"):
             _record_page(writer, name, None)
     request = query.QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.id)
-    sort = (SortKey("url_id"),)
+    sort = (SortKey(key),)
     first = query.pages(request, sort=sort, limit=1)
     assert first.next_cursor
     payload = json.loads(base64.urlsafe_b64decode(first.next_cursor + "==="))

@@ -1,6 +1,7 @@
 """Read Page projections within a selected Crawl snapshot."""
 
 from collections.abc import Sequence
+from hashlib import sha256
 from typing import Any
 
 from sqlalchemy import (
@@ -20,6 +21,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.types import TypeDecorator, TypeEngine
 
+from openlinx.output.codes import INVALID_CURSOR
+from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.paging import invalid_cursor
 from openlinx.query.page_cursor import PageAnchor
 from openlinx.query.sort import SortKey
@@ -28,6 +31,8 @@ from openlinx.store.query_where import compile_where, register_where_functions
 from openlinx.store.schema import pages
 
 _TOTAL = select(func.count()).select_from(pages)
+_INLINK_KEYS = frozenset({"inlinks", "unique_inlinks", "linking_pages_pct"})
+_RESTART_HINT = "Repeat the same query without --cursor."
 
 
 def pages_in(
@@ -42,6 +47,8 @@ def pages_in(
     """Read one window, its filtered total and the next anchor in the caller's snapshot."""
     text_keys = tuple(key.column for key in order if isinstance(_storage_type(key.column), String))
     number_keys = tuple(key.column for key in order if key.column not in text_keys)
+    inlink_keys = tuple(name for name in number_keys if name in _INLINK_KEYS)
+    digest = _check_inlink_cursor(connection, after, inlink_keys)
     values = (
         _anchor_keyset(connection, after, order, text_keys)
         if isinstance(after, PageAnchor)
@@ -74,8 +81,52 @@ def pages_in(
     if len(found) <= limit:
         return total, found, None
     last = found[limit - 1]
-    anchor = PageAnchor(last["url_id"], tuple(last[name] for name in number_keys))
+    if digest is None and inlink_keys:
+        digest = _inlink_digest(connection, inlink_keys)
+    anchor = PageAnchor(last["url_id"], tuple(last[name] for name in number_keys), digest)
     return total, found[:limit], anchor
+
+
+def _check_inlink_cursor(
+    connection: Connection,
+    after: Sequence[object] | PageAnchor | None,
+    keys: tuple[str, ...],
+) -> str | None:
+    if after is None:
+        return None
+    recorded = after.inlink_digest if isinstance(after, PageAnchor) else None
+    if not keys:
+        if recorded is not None:
+            raise invalid_cursor()
+        return None
+    if recorded is None:
+        raise OpenLinxError(
+            INVALID_CURSOR, "This cursor has no recorded inlink sort state.", hint=_RESTART_HINT
+        )
+    current = _inlink_digest(connection, keys)
+    if current != recorded:
+        raise OpenLinxError(
+            INVALID_CURSOR,
+            "An inlink sort key changed since this cursor was issued.",
+            hint=_RESTART_HINT,
+        )
+    return current
+
+
+def _inlink_digest(connection: Connection, keys: tuple[str, ...]) -> str:
+    columns = tuple(pages.c[key] for key in keys)
+    # New Pages have NULL in every derived key. A recomputed row contributes only if it
+    # has a value in a key used by this order, and any change is visible in the read snapshot.
+    measured = (
+        select(pages.c.url_id, *columns)
+        .where(or_(*(column.is_not(None) for column in columns)))
+        .order_by(pages.c.url_id)
+    )
+    digest = sha256()
+    for row in connection.execute(measured):
+        # A tuple delimits each row and preserves the SQLite integers, floats and NULLs.
+        digest.update(repr(tuple(row)).encode("ascii"))
+    return digest.hexdigest()
 
 
 def _anchor_keyset(

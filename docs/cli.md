@@ -241,6 +241,11 @@ An empty or malformed key, such as the empty key in `--sort address,`, reports `
 A well-formed name that is absent from `linx schema pages` reports `unknown_column` with
 suggestions for the closest available column names.
 
+When sorting by `inlinks`, `unique_inlinks` or `linking_pages_pct`, a committed post-Crawl batch
+can change values used by the cursor. In that case `linx pages` returns `invalid_cursor`. Repeat
+the same query without `--cursor`. An older cursor for one of these sorts also needs a restart.
+You can keep following a cursor while the Crawl inserts ordinary Pages.
+
 ## Listing Issues
 
 `linx issues` returns one item per Issue, with its Rule ID, category, Issue Type, Priority, Affected URL count and recorded Rule description. It orders by Issue Type (issue, warning, opportunity), then Priority (high, medium, low), then by decreasing Affected URL count, then by ascending Rule ID.
@@ -305,7 +310,7 @@ Every code is declared once, with its level, its exit code and a description, an
 | `invalid_sort` | error | 2 | a `--sort` value with invalid key syntax |
 | `unknown_column` | error | 2 | a `--where` or `--sort` column the queried view does not have. `details.suggestions` lists up to five closest names. Use `linx schema` to see available columns. |
 | `unknown_field` | error | 2 | a `--fields` name the Command does not have |
-| `invalid_cursor` | error | 2 | a `--cursor` made by a different request, or altered |
+| `invalid_cursor` | error | 2 | a `--cursor` made by a different request, altered, or invalidated by an [inlink sort change](#sorting-pages) |
 | `settings_invalid` | error | 3 | `openlinx.toml` cannot be read or breaks the settings rules |
 | `workspace_not_found` | error | 4 | the `--workspace` folder does not exist |
 | `rule_not_found` | error | 4 | no Rule has the requested id. Use `linx rules list` to find Rule ids |
