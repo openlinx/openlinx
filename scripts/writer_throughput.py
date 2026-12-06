@@ -397,7 +397,7 @@ def measure(folder: Path, page_count: int) -> dict[str, Any]:
     with create_crawl(
         NewCrawl(
             workspace=workspace,
-            crawl_mode="spider",
+            crawl_mode="links",
             seeds=[f"{HOST}/"],
             command_argv=["linx", "crawl", f"{HOST}/"],
             cwd=folder,

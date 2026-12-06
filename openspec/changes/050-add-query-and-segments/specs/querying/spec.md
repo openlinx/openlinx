@@ -62,7 +62,7 @@ The single `issues` entry SHALL describe `rule_id` as an optional argument. Its 
 | `id` | the Crawl id |
 | `seeds` | the first 10 Seeds, in the order recorded |
 | `seed_count` | the number of Seeds |
-| `crawl_mode` | `spider`, `list` or `sitemap` |
+| `crawl_mode` | `links` for Follow links mode, including earlier files, or `list` or `sitemap` |
 | `state` | the Crawl State: `running`, `stopped`, `completed`, `failed` or `interrupted` |
 | `stop_reason` | why a `stopped` or `failed` Crawl ended, one of the six values of `020-add-crawl-core` (for example `interrupt` or `site_unreachable`); otherwise `null` |
 | `started_at`, `completed_at` | ISO 8601 UTC timestamps; `completed_at` is the time the Crawl State became `completed`, and `null` in every other state |
@@ -71,8 +71,8 @@ The single `issues` entry SHALL describe `rule_id` as an optional argument. Its 
 | `tool_version`, `schema_version` | the version of the tool that ran the Crawl, and the crawl store schema version |
 
 #### Scenario: Whole-site Crawl
-- **WHEN** a `completed` Spider-mode Crawl with the single Seed `https://example.com/` is summarised
-- **THEN** `crawl` contains `"crawl_mode": "spider"`, `"seeds": ["https://example.com/"]`, `"seed_count": 1`, `"state": "completed"`, `"section_crawl": false` and `"link_metrics": "complete"`
+- **WHEN** a `completed` Crawl in Follow links mode with the single Seed `https://example.com/` is summarised
+- **THEN** `crawl` contains `"crawl_mode": "links"`, `"seeds": ["https://example.com/"]`, `"seed_count": 1`, `"state": "completed"`, `"section_crawl": false` and `"link_metrics": "complete"`
 
 #### Scenario: Section Crawl flag
 - **WHEN** a `completed` Section Crawl is summarised

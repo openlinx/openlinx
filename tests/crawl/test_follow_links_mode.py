@@ -1,4 +1,4 @@
-"""Verify Spider-mode crawling through HTTP and stored results."""
+"""Verify Crawls in Follow links mode through HTTP and stored results."""
 
 import pytest
 

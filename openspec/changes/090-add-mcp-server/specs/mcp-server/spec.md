@@ -75,7 +75,7 @@ Tool inputs SHALL use the equivalent Command's argument and flag names in snake_
 
 The `crawl_start` schema SHALL have:
 - one property for each `linx crawl` option, except `--detach`, `--list` and the global flags `--format`, `--workspace` and `-o`
-- the Crawl Mode inputs `url` (Spider, the Seed), `urls` (List, an array of URLs) and `sitemap` (Sitemap, an array of sitemap URLs)
+- the Crawl Mode inputs `url` (Follow links, the Seed), `urls` (List, an array of URLs) and `sitemap` (Sitemap, an array of sitemap URLs)
 - `dry_run`
 
 #### Scenario: crawl_start mirrors linx crawl

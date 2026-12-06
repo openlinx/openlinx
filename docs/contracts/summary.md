@@ -4,13 +4,14 @@
 from one snapshot of the Crawl store. A running Crawl includes the rows committed
 when the read begins. Use `linx status` to poll progress from the recorded heartbeat
 counters. The HTML Report uses this same summary model.
+For supported earlier Crawl files, `crawl.crawl_mode` reports `links` for Follow links mode.
 
 ## Members
 
 | Member | Type and meaning |
 |---|---|
 | `summary_version` | Integer, currently `1`. Adding members keeps the version. Removing or renaming a member, or changing its meaning, increases the version. |
-| `crawl` | Object. `id`, `tool_version` and `started_at` are strings. `completed_at` is a string in the completed state, otherwise null. Timestamps are ISO 8601 in UTC. `schema_version` and `seed_count` are integers. `seeds` lists up to the first ten recorded Seed URL strings in their recorded order. `crawl_mode` is `spider`, `list` or `sitemap`. `state` is `running`, `stopped`, `completed`, `failed` or `interrupted`. `stop_reason` is the recorded reason for a stopped or failed Crawl, otherwise null. `section_crawl` is a boolean. `link_metrics` is `partial` for a Section Crawl and `complete` for a whole-site Crawl. |
+| `crawl` | Object. `id`, `tool_version` and `started_at` are strings. `completed_at` is a string in the completed state, otherwise null. Timestamps are ISO 8601 in UTC. `schema_version` and `seed_count` are integers. `seeds` lists up to the first ten recorded Seed URL strings in their recorded order. `crawl_mode` is `links`, `list` or `sitemap`. `state` is `running`, `stopped`, `completed`, `failed` or `interrupted`. `stop_reason` is the recorded reason for a stopped or failed Crawl, otherwise null. `section_crawl` is a boolean. `link_metrics` is `partial` for a Section Crawl and `complete` for a whole-site Crawl. |
 | `segment` | Null in v0.1. |
 | `totals` | Integer counts. `encountered` counts all recorded URLs, including queued and skipped URLs. `crawled` counts URLs with fetch states `fetched` or `error`. `urls` counts the crawled URLs and URLs blocked by robots.txt. `internal_urls` and `external_urls` split `urls`. `pages` counts recorded Pages. `resources` counts distinct targets of image, CSS, JavaScript, video, audio or media Links that have no Page row. |
 | `status_classes` | Objects `internal` and `external`, each with integer counts `2xx`, `3xx`, `4xx`, `5xx`, `other`, `no_response`, `record_failed` and `blocked_by_robots_txt`. `other` covers codes outside 200–599. `no_response` counts requests that failed without a response. `record_failed` counts responses the Crawl could not record. A response fetched with `--ignore-robots` counts by HTTP status. |
@@ -43,7 +44,7 @@ counters. The HTML Report uses this same summary model.
     "id": "20260927-140312-k3f9",
     "seeds": ["https://example.com/"],
     "seed_count": 1,
-    "crawl_mode": "spider",
+    "crawl_mode": "links",
     "state": "completed",
     "stop_reason": null,
     "started_at": "2026-09-27T14:03:12.345Z",

@@ -15,7 +15,7 @@ One run of the crawler over a site or a URL list, together with everything it re
 _Avoid_: scan, audit, job
 
 **Crawl Mode**:
-How a Crawl finds URLs: *Spider* (follow Links from the Seed), *List* (a given set of URLs) or *Sitemap* (the URLs listed in XML sitemaps).
+How a Crawl finds URLs: *Follow links* (Russian *Обход по ссылкам*, follows Links from the Seed), *List* (a given set of URLs) or *Sitemap* (the URLs listed in XML sitemaps).
 _Avoid_: crawl type
 
 **Crawl State**:

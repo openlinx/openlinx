@@ -63,7 +63,7 @@ Seams (docs/testing.md):
 - [ ] 2.4 [Services] Drive "Rate and ETA from recent progress": `rate` and the counts of a running Crawl from its last heartbeat.
 - [ ] 2.5 [Services + Fake clock] Drive "The average rate covers every run", "An interrupted run counts through its last heartbeat", "A resumed Crawl keeps its approximate timings", "A completed continuation keeps its approximate timings" and "An interruption before the first heartbeat contributes zero time" with recorded run rows. Give earlier heartbeats nonzero counts and verify that `status` uses the current run's `processed_count` while running and the stored URL flags in other states. Check both approximation flags.
 - [ ] 2.6 [Pure] Drive "The URL limit caps the ETA".
-- [ ] 2.7 [Pure] Drive "The ETA of a Spider-mode Crawl is a lower bound" and "The ETA of a List-mode Crawl is not a lower bound".
+- [ ] 2.7 [Pure] Drive "The ETA of a Crawl in Follow links mode is a lower bound" and "The ETA of a List-mode Crawl is not a lower bound".
 - [ ] 2.8 [Subprocess] Drive "A running Crawl hints how to stop it": the next-step hints per Crawl State.
 - [ ] 2.9 [CLI] Drive "A Crawl stopped by the URL limit hints at a higher limit", after `020` task 9.7.
 - [ ] 2.10 [Subprocess] Drive "A pending stop request is reported".
@@ -136,7 +136,7 @@ Seams (docs/testing.md):
 
 ## 7. (v0.1.1) Crawls started without a command line
 
-- [ ] 7.1 [Services] Drive "A Crawl started through the Crawl Service records an equivalent command": the Spider-mode `argv` of the command renderer (design D10), synthesised for a caller without a command line.
+- [ ] 7.1 [Services] Drive "A Crawl started through the Crawl Service records an equivalent command": the `argv` for Follow links mode of the command renderer (design D10), synthesised for a caller without a command line.
 
 ## 8. (v0.2) Resume credentials and secrets
 
@@ -167,7 +167,7 @@ Seams (docs/testing.md):
 - [ ] 10.9 [CLI] Drive "Proxy variables are left to the environment".
 - [ ] 10.10 [CLI] Drive "A relative list path becomes absolute".
 - [ ] 10.11 [CLI] Drive "Secrets are placeholders".
-- [ ] 10.12 [HTTP] Drive "Sitemaps named in robots.txt are counted": the Spider-mode estimate over `024`'s sitemap reader and `020`'s `ScopeRules.decide`.
+- [ ] 10.12 [HTTP] Drive "Sitemaps named in robots.txt are counted": the Follow links estimate over `024`'s sitemap reader and `020`'s `ScopeRules.decide`.
 - [ ] 10.13 [HTTP] Drive "Only robots.txt and sitemaps are requested".
 - [ ] 10.14 [HTTP] Drive "The Scope filters the count".
 - [ ] 10.15 [HTTP] Drive "No sitemap means no estimate": the `/sitemap.xml` fallback.

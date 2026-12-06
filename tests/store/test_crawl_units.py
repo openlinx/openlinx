@@ -28,7 +28,7 @@ def test_the_units_of_crawls_run_again_the_same(temp_workspace: TempWorkspace) -
         CrawlSummary(
             state="completed",
             stop_reason=None,
-            crawl_mode="spider",
+            crawl_mode="links",
             section_crawl=False,
             started_at="2026-09-27T14:03:12.345Z",
             seed="https://example.com/",

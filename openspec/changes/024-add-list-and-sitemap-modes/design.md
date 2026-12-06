@@ -16,7 +16,7 @@ See proposal.md (Why) for the motivation. The approach is shaped by these constr
 
 **Goals:**
 - Two pure readers, `read_url_list(bytes)` and `read_sitemap(bytes, content_type)`, with literal table-driven tests.
-- List and Sitemap modes that differ from Spider mode only in where Seeds come from, which hosts are Seed hosts, and the default depth.
+- List and Sitemap modes that differ from Follow links mode only in where Seeds come from, which hosts are Seed hosts, and the default depth.
 
 **Non-Goals:**
 - Sitemap analysis in v0.2: comparing sitemaps with the Crawl, checking `lastmod`, and so on.

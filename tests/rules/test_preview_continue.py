@@ -17,6 +17,7 @@ from openlinx.services.crawling import CrawlOverrides, continue_crawl
 from openlinx.services.hooks import default_hooks
 from openlinx.store.reading import read_metadata
 from openlinx.store.records import CrawlFile
+from openlinx.store.transitions import CrawlStateError
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.fixture_site.server import ServerHandle
@@ -54,6 +55,80 @@ def _preview_copy(
         "[rules.title-too-long]\nmax_chars = 90\n", encoding="utf-8"
     )
     return CrawlFile(crawl_row(file)["id"], file), server
+
+
+@pytest.mark.parametrize("journal", ["wal", "delete"])
+def test_a_legacy_crawl_is_read_without_rewriting_it(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, journal: str
+) -> None:
+    selected, _ = _preview_copy(temp_workspace, fixture_site, journal)
+    file = selected.path
+    before = sha256_of(file)
+    assert crawl_row(file)["crawl_mode"] == "spider"
+
+    metadata = read_metadata(file)
+    assert sha256_of(file) == before
+    status = run_cli("status", "--crawl", str(file))
+    assert status.exit_code == 0, status.stderr
+    assert sha256_of(file) == before
+    summary = run_cli("summary", "--crawl", str(file))
+    assert summary.exit_code == 0, summary.stderr
+    assert sha256_of(file) == before
+    sql = run_cli("sql", "SELECT crawl_mode FROM crawl", "--crawl", str(file))
+    assert sql.exit_code == 0, sql.stderr
+    assert sha256_of(file) == before
+
+    assert (
+        metadata["crawl_mode"],
+        status.json()["crawl_mode"],
+        summary.json()["crawl"]["crawl_mode"],
+        sql.json()["rows"],
+    ) == ("links", "links", "links", [["spider"]])
+
+
+@pytest.mark.parametrize("journal", ["wal", "delete"])
+def test_a_legacy_crawl_continues_in_follow_links_mode(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, journal: str
+) -> None:
+    selected, server = _preview_copy(temp_workspace, fixture_site, journal)
+    reporter = Collected()
+
+    resumed = continue_crawl(
+        selected, CrawlOverrides(max_urls=2), SystemClock(), reporter, default_hooks()
+    )
+
+    assert (resumed.summary.state, resumed.failure) == ("completed", None)
+    assert [request.path for request in server.requests] == ["/robots.txt", _NEXT]
+    assert query(selected.path, "SELECT url, fetch_state FROM urls ORDER BY id") == [
+        (server.url("/"), "fetched"),
+        (server.url(_NEXT), "fetched"),
+    ]
+    name, data = reporter.events[0]
+    assert (name, data["crawl_mode"], resumed.to_json()["crawl_mode"]) == (
+        "crawl_started",
+        "links",
+        "links",
+    )
+    assert crawl_row(selected.path)["crawl_mode"] == "spider"
+
+
+def test_a_completed_legacy_crawl_stays_final(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    selected, server = _preview_copy(temp_workspace, fixture_site, "delete")
+    clock = SystemClock()
+    hooks = default_hooks()
+    resumed = continue_crawl(selected, CrawlOverrides(max_urls=2), clock, Collected(), hooks)
+    assert resumed.summary.state == "completed"
+    assert crawl_row(selected.path)["crawl_mode"] == "spider"
+    before = sha256_of(selected.path)
+    requests = server.requests
+    reporter = Collected()
+
+    with pytest.raises(CrawlStateError, match="from completed to running"):
+        continue_crawl(selected, CrawlOverrides(), clock, reporter, hooks)
+
+    assert (reporter.events, server.requests, sha256_of(selected.path)) == ([], requests, before)
 
 
 @pytest.mark.parametrize("journal", ["wal", "delete"])
