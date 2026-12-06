@@ -20,7 +20,7 @@ The Store owns the conversion so the CLI and Crawl Service receive the same mode
 
 **In short:** Exercise current writes and earlier reads through the CLI, Crawl Service and SQLite.
 
-Use seams 1, 2, 3 and 6 from [testing.md](../../../docs/testing.md). The existing WAL and DELETE preview files exercise compatibility without manufacturing a legacy spelling through the current writer. Their loopback Seed can be rebound for each run. A separate local check uses a Crawl recorded by the preceding CLI revision. SQLite checks distinguish persisted values from typed results. The name guard allows exact path and line pairs for deliberate compatibility references and the dated ADR measurement.
+Use seams 1, 2, 3 and 6 from [testing.md](../../../../docs/testing.md). The existing WAL and DELETE preview files exercise compatibility without manufacturing a legacy spelling through the current writer. Their loopback Seed can be rebound for each run. A separate local check uses a Crawl recorded by the preceding CLI revision. SQLite checks distinguish persisted values from typed results. The name guard allows exact path and line pairs for deliberate compatibility references and the dated ADR measurement.
 
 ## Risks / Trade-offs
 

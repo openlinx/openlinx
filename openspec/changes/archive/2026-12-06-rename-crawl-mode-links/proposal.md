@@ -26,5 +26,5 @@ The Crawl Service, Store readers, CLI help, schema documentation, Summary contra
 
 ## Non-goals
 
-- List and Sitemap Commands remain [v0.2 work](../../../ROADMAP.md#v02-crawl-control-reports-ci-gate-link-graph).
-- This change uses the existing Continue Service. The public resume Command remains in [Crawl control](../060-add-crawl-control/proposal.md).
+- List and Sitemap Commands remain [v0.2 work](../../../../ROADMAP.md#v02-crawl-control-reports-ci-gate-link-graph).
+- This change uses the existing Continue Service. The public resume Command remains in [Crawl control](../../060-add-crawl-control/proposal.md).

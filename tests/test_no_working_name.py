@@ -26,16 +26,12 @@ KEPT_LINES = {
         ') == ("links", "links", "links", [["spider"]])',
         'assert crawl_row(selected.path)["crawl_mode"] == "spider"',
     },
+    "openspec/specs/crawl-store/spec.md": {
+        "For a supported crawl file with the earlier value `spider`, the Store SHALL read",
+        "`spider`, and the crawl file has the same SHA-256 after each read",
+        "and SQLite still stores `spider`",
+    },
 }
-STORE_COMPATIBILITY_LINES = {
-    "For a supported crawl file with the earlier value `spider`, the Store SHALL read",
-    "`spider`, and the crawl file has the same SHA-256 after each read",
-    "and SQLite still stores `spider`",
-}
-KEPT_LINES["openspec/specs/crawl-store/spec.md"] = STORE_COMPATIBILITY_LINES
-KEPT_LINES["openspec/changes/rename-crawl-mode-links/specs/crawl-store/spec.md"] = (
-    STORE_COMPATIBILITY_LINES
-)
 WORKING_NAME = re.compile("spider", re.IGNORECASE)
 
 
