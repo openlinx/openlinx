@@ -34,10 +34,10 @@ def current_workspace(temp_workspace: TempWorkspace) -> Workspace:
 
 
 def new_crawl(workspace: Workspace) -> NewCrawl:
-    """Any Spider-mode Crawl, for tests whose scenario does not name its metadata."""
+    """Any Crawl in Follow links mode, for tests whose scenario does not name its metadata."""
     return NewCrawl(
         workspace=workspace,
-        crawl_mode="spider",
+        crawl_mode="links",
         seeds=["https://example.com/"],
         command_argv=["linx", "crawl", "https://example.com/"],
         cwd=workspace.root,

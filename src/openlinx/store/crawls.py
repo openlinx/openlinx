@@ -25,7 +25,7 @@ from openlinx.store.identity import check_crawl_id, identify_file
 from openlinx.store.ids import Choice, crawl_path, new_crawl_id
 from openlinx.store.journal import JournalChoice, confirm_journal_mode
 from openlinx.store.preview import is_historical_preview, missing_health_columns
-from openlinx.store.reading import reading
+from openlinx.store.reading import decode_crawl_mode, reading
 from openlinx.store.records import (
     CrawlFile,
     CrawlState,
@@ -146,7 +146,7 @@ def read_recorded(path: Path, *, selected: CrawlFile | None = None) -> RecordedC
         )
         return RecordedCrawl(
             state=row.state,
-            crawl_mode=row.crawl_mode,
+            crawl_mode=decode_crawl_mode(row.crawl_mode),
             config=decode_json_object(row.config),
             scope=orjson.loads(row.scope),
             seeds=tuple(urls),
@@ -233,7 +233,7 @@ def crawl_summary() -> Callable[[Connection], CrawlSummary]:
         return CrawlSummary(
             state=row.state,
             stop_reason=row.stop_reason,
-            crawl_mode=row.crawl_mode,
+            crawl_mode=decode_crawl_mode(row.crawl_mode),
             section_crawl=bool(row.section_crawl),
             started_at=row.started_at,
             seed=connection.execute(_FIRST_SEED).scalar_one(),

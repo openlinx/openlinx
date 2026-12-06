@@ -73,11 +73,15 @@ Every crawl file has a one-row table `crawl` with the Crawl's metadata and a tab
 
 | Recorded | Columns |
 |---|---|
-| what was crawled, and how | `crawl_mode` (`spider`, `list` or `sitemap`), `section_crawl`, and the Seeds in `seeds`, in the order given (`position` 1, 2, …) |
+| what was crawled, and how | `crawl_mode` (`links`, `list` or `sitemap`), `section_crawl`, and the Seeds in `seeds`, in the order given (`position` 1, 2, …) |
 | where it stands | `state`, `stop_reason` (why a `stopped` or `failed` Crawl ended), `started_at`, `completed_at`, and `warnings`, the Crawl's warnings over its whole life |
 | what it may crawl | `scope`, the resolved Scope |
 | how it was started | `command_argv`, `cwd`, `settings_file`, `config` |
 | what made the file | `tool_version`, `schema_version` (also SQLite's `user_version`), `journal_mode`, `python_version`, `platform` |
+
+The Store reports `links` for Follow links mode in both new and supported earlier
+Crawl files. Reads and Continue preserve the original value in the file. See the
+[schema compatibility notes](schema.md#compatibility-with-earlier-crawl-files).
 
 - **Counts are not recorded while a Crawl runs.** No column that the Crawl writes holds the number of URLs, Pages or Issues: they are counted from the tables that hold them, so they can never disagree. A value derived from the stored rows, such as a score, is stored only by a pass that runs after the Crawl, in a derived column.
 - **`started_at`** is the same instant as the time in the crawl id, read once when the Crawl is created.

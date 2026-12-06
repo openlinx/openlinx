@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how `linx crawl` crawls a site in Spider mode and records every URL in the crawl store, so agents can query a Crawl while it runs and after it ends. It covers:
+Defines how `linx crawl` crawls a site in Follow links mode and records every URL in the crawl store, so agents can query a Crawl while it runs and after it ends. It covers:
 - the Seed, URL normalisation, Internal and External URLs, and the Scope with its options and Section Crawls
 - Link discovery, the robots directives, nofollow, and which responses are parsed
 - robots.txt, politeness, and the depth and URL limits
@@ -19,11 +19,11 @@ Scenario conventions:
 
 ## Requirements
 
-### Requirement: Spider mode
+### Requirement: Follow links mode
 
 **In short:** `linx crawl <url>` crawls from one Seed in the foreground; a Seed without a scheme gets `https://`, and an invalid one is refused before any request.
 
-`linx crawl <url>` SHALL start a Crawl in Spider mode with the URL as its only Seed, written to `seeds` as given (`015-add-crawl-store`). It SHALL follow Links from the Seed within the Scope, and run in the foreground until the Crawl ends. A Seed given without a scheme SHALL get `https://`. A Seed has a scheme when it starts with a scheme name (RFC 3986) and `:`, unless what follows the `:` is a port number (digits, then `/`, `?`, `#` or the end), as in `site.test:8080/shop`; so `mailto:a@b.test` names the scheme `mailto`, and `localhost:8080` names none. A Seed that is not a valid http or https URL SHALL be rejected with exit code 2 and error code `invalid_url` before any request is made, and no Crawl SHALL be created.
+`linx crawl <url>` SHALL start a Crawl in Follow links mode with the URL as its only Seed, written to `seeds` as given (`015-add-crawl-store`). It SHALL follow Links from the Seed within the Scope, and run in the foreground until the Crawl ends. A Seed given without a scheme SHALL get `https://`. A Seed has a scheme when it starts with a scheme name (RFC 3986) and `:`, unless what follows the `:` is a port number (digits, then `/`, `?`, `#` or the end), as in `site.test:8080/shop`; so `mailto:a@b.test` names the scheme `mailto`, and `localhost:8080` names none. A Seed that is not a valid http or https URL SHALL be rejected with exit code 2 and error code `invalid_url` before any request is made, and no Crawl SHALL be created.
 
 #### Scenario: The Seed is fetched and recorded
 - **WHEN** `/` returns 200 with an HTML page, and `linx crawl {site}/` runs
@@ -128,7 +128,7 @@ Query parameters SHALL be kept by default. `--strip-params <patterns>` SHALL rem
 
 **In short:** a URL is Internal when its host is a Seed host, the Seed's or `www.` of an apex Seed, or shares a Seed host's registrable domain under `--scope subdomains`; every other URL is External.
 
-A URL SHALL be an Internal URL when its scheme is http or https and its host equals a Seed host, whatever its scheme and port. Hosts SHALL be compared ignoring one trailing dot; an IP address SHALL equal a Seed host only when it is written the same way. In Spider mode, the Seed hosts are:
+A URL SHALL be an Internal URL when its scheme is http or https and its host equals a Seed host, whatever its scheme and port. Hosts SHALL be compared ignoring one trailing dot; an IP address SHALL equal a Seed host only when it is written the same way. In Follow links mode, the Seed hosts are:
 - the Seed's host
 - when the Seed's host is a registrable domain (an apex, such as `site.test`), also `www.` followed by that host
 
@@ -668,7 +668,7 @@ Every Seed SHALL have `crawl_depth` = 0. Every other URL SHALL have the smallest
 
 **In short:** URLs beyond `--max-depth` are skipped as `max_depth`, except the Resources of followed Pages, one deeper.
 
-URLs whose Crawl Depth exceeds `--max-depth` SHALL NOT be requested, except Resources of followed Pages. They SHALL be recorded with `fetch_state` = `skipped` and `skip_reason` = `max_depth`. A URL that a Resource Link reaches SHALL be requested up to one Crawl Depth beyond the limit, where a followed Page puts its Resources, so a Resource of a Resource that is in-Scope HTML, two beyond, is skipped. A URL skipped as `max_depth` SHALL be queued again when a Link found later reaches it within the limit. In Spider mode there SHALL be no limit by default.
+URLs whose Crawl Depth exceeds `--max-depth` SHALL NOT be requested, except Resources of followed Pages. They SHALL be recorded with `fetch_state` = `skipped` and `skip_reason` = `max_depth`. A URL that a Resource Link reaches SHALL be requested up to one Crawl Depth beyond the limit, where a followed Page puts its Resources, so a Resource of a Resource that is in-Scope HTML, two beyond, is skipped. A URL skipped as `max_depth` SHALL be queued again when a Link found later reaches it within the limit. In Follow links mode there SHALL be no limit by default.
 
 #### Scenario: Links beyond the limit are not requested
 - **WHEN** `/` links to `/a`, `/a` links to `/b`, and `linx crawl {site}/ --max-depth 1` runs
@@ -859,7 +859,7 @@ This change SHALL add this index to `origins`, built while the Crawl writes:
 **In short:** the engine fills `015`'s crawl metadata and adds `crawl.scope`, `crawl.stop_reason` and `crawl.warnings`.
 
 The Crawl SHALL fill the crawl metadata of `015-add-crawl-store`:
-- `crawl.crawl_mode` (`spider` for this capability), `crawl.section_crawl`, `crawl.command_argv` (redacted by `015`) and `crawl.config`
+- `crawl.crawl_mode` (`links` for this capability), `crawl.section_crawl`, `crawl.command_argv` (redacted by `015`) and `crawl.config`
 - the `seeds` table
 - the Crawl State in `crawl.state`: `running` while it works, then `completed`, `stopped` or `failed`, along the Crawl State transitions below
 
@@ -1157,6 +1157,21 @@ The Seed parser, URL normalisation, HTML decoding, the link extractor, the robot
 #### Scenario: A first probe answering exactly at its classification window means an outage
 - **WHEN** a Crawl pauses at clock time 0, its first probe is sent at time 5 and answers at time 10, and the network wait is 30 seconds
 - **THEN** the Crawl resumes with outcome `outage`, and the count's eight URLs are re-queued and fetched
+
+### Requirement: Follow links in Command output
+
+**In short:** The foreground Command calls its mode Follow links in help and reports `links` in JSON.
+
+The help for `linx crawl` and the `crawl` entry in `linx commands` SHALL call the mode **Follow links**. The first `crawl_started` event and the result of `linx crawl <url>` SHALL report `crawl_mode` as `links`. The Store SHALL record `links` in the Crawl's metadata.
+
+#### Scenario: A foreground Crawl records and reports links
+- **WHEN** `linx crawl {site}/` completes a Crawl of a Seed that links to `/next`
+- **THEN** the first event and the result contain `"crawl_mode": "links"`, the Store has `crawl_mode = 'links'`, and the two URLs are recorded as fetched
+- **AND** `linx status`, `linx summary` and `linx sql 'SELECT crawl_mode FROM crawl'` report `links` for that Crawl
+
+#### Scenario: Crawl help names Follow links
+- **WHEN** `linx crawl --help` and `linx commands` run
+- **THEN** both name the Crawl Mode as **Follow links**, and the required positional argument is still `url`
 
 ### Requirement: Progress events
 

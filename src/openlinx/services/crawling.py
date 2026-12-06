@@ -1,4 +1,4 @@
-"""Plan and run foreground Spider-mode Crawls through injected dependencies."""
+"""Plan and run foreground Crawls in Follow links mode through injected dependencies."""
 
 import asyncio
 import os
@@ -244,7 +244,7 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
     proxies = ProxyVariables.of(os.environ)
     new_crawl = NewCrawl(
         workspace=workspace,
-        crawl_mode="spider",
+        crawl_mode="links",
         # As given: the urls row holds the normalised Seed.
         seeds=[request.seed],
         command_argv=request.command_argv,

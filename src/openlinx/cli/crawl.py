@@ -291,10 +291,11 @@ def crawl(
     workspace_dir: WorkspaceOpt = None,
     output_format: FormatOpt = Format.JSON,
 ) -> dict[str, Any] | Outcome:
-    """Crawl a site from one Seed URL, in the foreground.
+    """Crawl a site from one Seed URL in Follow links mode.
 
-    Follows Links from the Seed within the Scope and records every URL in a new crawl file of
-    the Workspace. Progress events go to stderr, and the result to stdout when the Crawl ends.
+    Runs in the foreground, following Links from the Seed within the Scope and recording every
+    URL in a new crawl file of the Workspace. Progress events go to stderr, and the result to
+    stdout when the Crawl ends.
     """
     # Imported here: the crawler stays off the CLI's startup path.
     from openlinx.services.crawling import CrawlRequest, plan_crawl, start_crawl

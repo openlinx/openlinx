@@ -34,6 +34,15 @@ def test_documentation_and_declaration_agree() -> None:
     assert documented == run_cli("schema", "--limit", "1000").json()["items"]
 
 
+def test_schema_lists_the_modes_written_by_this_version() -> None:
+    result = run_cli("schema", "crawl")
+    assert result.exit_code == 0, result.stderr
+    (table,) = result.json()["items"]
+    mode = next(column for column in table["columns"] if column["name"] == "crawl_mode")
+
+    assert mode["values"] == ["links", "list", "sitemap"]
+
+
 def test_issues_is_a_view() -> None:
     result = run_cli("schema", "issues", "--fields", "name,kind")
 
