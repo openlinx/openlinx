@@ -68,6 +68,11 @@ A change that stores new data adds its tables and columns in the slice whose sce
 
 A table whose name starts with `_` is internal: it is left out of `linx schema` and of this page.
 
+## Compatibility with earlier Crawl files
+
+The values below apply to newly created Crawl files. Earlier Follow links files can
+contain `spider` in `crawl_mode`. A SQL query returns the value recorded in the file.
+
 ## Table `crawl`
 
 The Crawl's metadata, in exactly one row.
@@ -75,7 +80,7 @@ The Crawl's metadata, in exactly one row.
 | Column | Type | Null | Key | Format | Values | Description |
 |---|---|---|---|---|---|---|
 | `id` | TEXT | no | PK | | | The crawl id. |
-| `crawl_mode` | TEXT | no | | | `spider`, `list`, `sitemap` | How the Crawl finds URLs. |
+| `crawl_mode` | TEXT | no | | | `links`, `list`, `sitemap` | How the Crawl finds URLs. |
 | `section_crawl` | INTEGER | no | | `boolean` | | 1 for a Section Crawl, whose Scope is one part of a site, otherwise 0. |
 | `scope` | TEXT | no | | `json` | | The resolved Scope, as an object of mode, hosts, folder, include and exclude. |
 | `state` | TEXT | no | | | `running`, `stopped`, `completed`, `failed`, `interrupted` | The Crawl State. |

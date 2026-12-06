@@ -33,6 +33,7 @@ Every group ends with a docs task and a review task.
 ## 2. The basic `--where` language (seam 4: Pure-logic)
 
 - [x] 2.1 Drive `Where filter language › Comparison`: a tokenizer, a recursive-descent parser and a Core compiler for `column compare literal`, evaluated on an in-memory SQLite table defined by the test. Verify: red → green; one commit.
+- [x] 2.1a Drive `Where filter language › Comparisons use stored values` (CLI): compare JSON text, a numeric flag and a UTC timestamp with the same predicates in `linx sql` on a completed Crawl.
 - [x] 2.2 Drive `Where filter language › and requires both`. Verify: red → green; one commit.
 - [x] 2.3 Drive `Where filter language › Column names are case-insensitive`. Verify: red → green; one commit.
 - [x] 2.4 Drive `Where filter language › contains ignores case in any script` (Services): the `openlinx_contains` casefold function on the connection that runs the Pages filter. Verify: red → green; one commit.
@@ -60,13 +61,14 @@ Every group ends with a docs task and a review task.
 - [ ] 3.11 Drive `Filter syntax errors › SQL cannot be smuggled in` (CLI). Verify: red → green; one commit.
 - [ ] 3.12 Drive `Filter syntax errors › A smuggling attempt leaves the store unchanged` (CLI, SQL dump before and after). Verify: red → green; one commit.
 - [ ] 3.13 Drive `Sorting › Default order` (Services). Verify: red → green; one commit.
-- [ ] 3.14 Drive `Sorting › Several keys, one descending` (Services). Verify: red → green; one commit.
-- [ ] 3.15 Drive the pair `Sorting › Nulls sort last when descending` and `› Nulls sort last when ascending` (Services): `(col IS NULL), col`. Verify: red → green; one commit.
-- [ ] 3.16 Drive `Sorting › Repeated flag` (CLI). Verify: red → green; one commit.
-- [ ] 3.17 Drive `Sorting › Malformed sort` (CLI). Verify: red → green; one commit.
-- [ ] 3.18 Drive `Unknown names in --where, --sort and --fields › Unknown column in --sort` (CLI). Verify: red → green; one commit.
-- [ ] 3.19 Drive `Page listing › Total counts every match` (Services): the keyset payload inside 010's cursor. Verify: red → green; one commit.
-- [ ] 3.20 Drive `Sorting › Paging is stable while the Crawl writes` (Services, with rows added through the store API between pages). Verify: red → green; one commit.
+- [x] 3.14 Drive `Sorting › Several keys, one descending` (Services). Verify: red → green; one commit.
+- [x] 3.15 Drive the pair `Sorting › Nulls sort last when descending` and `› Nulls sort last when ascending` (Services): `(col IS NULL), col`. Verify: red → green; one commit.
+- [x] 3.16 Drive `Sorting › Repeated flag` (CLI). Verify: red → green; one commit.
+- [x] 3.17 Drive `Sorting › Malformed sort` (CLI). Verify: red → green; one commit.
+- [x] 3.18 Drive `Unknown names in --where, --sort and --fields › Unknown column in --sort` (CLI). Verify: red → green; one commit.
+- [x] 3.19 Drive `Page listing › Total counts every match` (Services): the keyset payload inside 010's cursor. Verify: red → green; one commit.
+- [x] 3.20 Drive `Sorting › Paging is stable while the Crawl writes` (Services, with rows added through the store API between pages). Verify: red → green; one commit.
+- [x] 3.20a Drive `Sorting › Inlink recalculation requires restarting a derived sort` (Services and CLI). Verify: red → green across a committed batch and the real post-Crawl pass, with insert-only and historical-file coverage; one commit.
 - [ ] 3.21 Drive `Cursors are bound to the query › A cursor is reused with another filter` (CLI): pass the Crawl, `--where` and `--sort` to 010's cursor binding. Verify: red → green; one commit.
 - [ ] 3.22 Drive `Page listing › Non-ASCII titles on the Windows console` (CLI, real subprocess, Windows-only). Verify: red → green on the Windows CI job; one commit.
 - [ ] 3.23 Drive `Where filter language › Non-ASCII literal passed on the Windows command line` (CLI, real subprocess, Windows-only). Verify: red → green on the Windows CI job; one commit.
@@ -80,6 +82,7 @@ Every group ends with a docs task and a review task.
 - [ ] 4.3 Drive `Single URL detail › Issues of the URL` (Services). The Issues of the URL come through `040`'s Issues reader (design D14). Verify: red → green; one commit.
 - [ ] 4.4 Drive `Single URL detail › Link counts in a Section Crawl` (Services). Verify: red → green; one commit.
 - [ ] 4.5 Drive `Single URL detail › Fragment and host case are ignored` (Services). Verify: red → green; one commit.
+- [x] 4.5a Drive `Single URL detail › Page lookup uses the selected Crawl's strip_params` (CLI and fixture site).
 - [ ] 4.6 Drive the pair `Single URL detail › Unknown URL` and `Query error codes › Not-found class` (CLI): `url_not_found` with `details.suggestions` ranked from the `pages_address` neighbours of the argument's display form, `030`'s `display_address` (design D18). Verify: red → green; one commit.
 - [ ] 4.7 Drive `Response headers of a URL › Repeated headers are kept` (Services). Extend the factory with the documented `response_headers` table. Verify: red → green; one commit.
 - [ ] 4.8 Drive `Response headers of a URL › No headers member by default` (Services). Verify: red → green; one commit.

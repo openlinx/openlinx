@@ -1,6 +1,6 @@
 ## Purpose
 
-Crawl a given list of URLs (List mode) or the URLs listed in XML sitemaps (Sitemap mode), with the same engine, Scope and store as a Spider-mode Crawl.
+Crawl a given list of URLs (List mode) or the URLs listed in XML sitemaps (Sitemap mode), with the same engine, Scope and store as a Crawl in Follow links mode.
 
 Scenario conventions:
 - `{site}` is the origin of the local fixture site, for example `http://127.0.0.1:8765`.
@@ -95,7 +95,7 @@ In List and Sitemap modes, the Seed hosts that decide Internal URLs (`020-add-cr
 - **THEN** the URL is internal
 
 ### Requirement: Default depth in List and Sitemap modes
-In List and Sitemap modes, `--max-depth` SHALL default to 0. Only the Seeds, and the Resources of the Seeds that are followed, SHALL then be requested. A higher `--max-depth` SHALL follow Links from the Seeds as in Spider mode.
+In List and Sitemap modes, `--max-depth` SHALL default to 0. Only the Seeds, and the Resources of the Seeds that are followed, SHALL then be requested. A higher `--max-depth` SHALL follow Links from the Seeds as in Follow links mode.
 
 #### Scenario: List mode requests only the listed URLs by default
 - **WHEN** a list holds only `{site}/a`, which links to `/c`, and `linx crawl --list urls.txt` runs
@@ -110,12 +110,12 @@ In List and Sitemap modes, `--max-depth` SHALL default to 0. Only the Seeds, and
 - **THEN** `{site}/c` has `fetch_state` = `fetched`
 
 ### Requirement: One Crawl Mode per Command
-Giving more than one Crawl Mode (a Seed, `--list`, `--sitemap`) SHALL be rejected with exit code 2 and error code `mode_conflict`. `--scope subfolder` SHALL be accepted only in Spider mode; otherwise the Command SHALL be rejected with exit code 2 and error code `option_conflict`. No Crawl SHALL be created in either case.
+Giving more than one Crawl Mode (a Seed, `--list`, `--sitemap`) SHALL be rejected with exit code 2 and error code `mode_conflict`. `--scope subfolder` SHALL be accepted only in Follow links mode; otherwise the Command SHALL be rejected with exit code 2 and error code `option_conflict`. No Crawl SHALL be created in either case.
 
 #### Scenario: Two Crawl Modes at once are rejected
 - **WHEN** `linx crawl {site}/ --list urls.txt` runs
 - **THEN** the Command exits with code 2, and its only stderr error has `code` = `mode_conflict`
 
-#### Scenario: A subfolder Scope needs Spider mode
+#### Scenario: A subfolder Scope needs Follow links mode
 - **WHEN** `linx crawl --list urls.txt --scope subfolder` runs
 - **THEN** the Command exits with code 2, and its only stderr error has `code` = `option_conflict`

@@ -22,6 +22,7 @@ from openlinx.store.records import (
     NewUrl,
     Priority,
     Provenance,
+    QueuedUrl,
     RuleRow,
 )
 from openlinx.store.rows import HandlerRows
@@ -90,11 +91,13 @@ def crawl_store(
     pages: Mapping[str, str] | None = None,
     journal_setting: JournalSetting = "wal",
     completed: bool = True,
+    deferred: tuple[str, ...] = (),
     example_issues: tuple[IssueExample, ...] = _ORDERED_ISSUES,
 ) -> Path:
     """Record linked HTML Pages with the installed Rules, completing the Crawl by default.
 
     Without explicit Pages, record non-HTML 404s for the example Issues of later Rules.
+    Pass deferred addresses for a running Crawl to leave their URLs queued.
     """
     responses: Mapping[str, str | None]
     if pages is None:
@@ -156,35 +159,41 @@ def crawl_store(
         queued = writer.run(queued_batch(1, 0, len(responses), 10))
         assert len(queued) == len(responses)
         for index, url in enumerate(queued):
-            html = responses[url.url]
-            fetched_at = STARTED_AT + timedelta(seconds=index + 2)
-            writer.run(
-                record_fetched(
-                    FetchedUrl(
-                        url_id=url.id,
-                        provenance=Provenance(
-                            crawl_depth=url.crawl_depth,
-                            discovered_via=url.discovered_via,
-                            found_on_url_id=url.found_on_url_id,
-                        ),
-                        status_code=404 if html is None else 200,
-                        content_type="text/plain" if html is None else "text/html",
-                        fetched_at=fetched_at,
-                        response_time_ms=10,
-                        parsed=html is not None,
-                        attempt_count=1,
-                        redirect=None,
-                        rows=(
-                            () if html is None else (_page_rows(html, url.url, url.id, fetched_at),)
-                        ),
-                    )
+            if url.url not in deferred:
+                store_queued_response(
+                    writer, url, responses[url.url], STARTED_AT + timedelta(seconds=index + 2)
                 )
-            )
         if completed:
             for rule in rules:
                 writer.run(affected_urls_unit(rule))
             writer.run(record_state("completed", STARTED_AT + timedelta(seconds=len(queued) + 2)))
     return crawl_file.path
+
+
+def store_queued_response(
+    writer: CrawlWriter, url: QueuedUrl, html: str | None, fetched_at: datetime
+) -> None:
+    """Record an HTML Page or the fixture's non-HTML 404 for a queued URL."""
+    writer.run(
+        record_fetched(
+            FetchedUrl(
+                url_id=url.id,
+                provenance=Provenance(
+                    crawl_depth=url.crawl_depth,
+                    discovered_via=url.discovered_via,
+                    found_on_url_id=url.found_on_url_id,
+                ),
+                status_code=404 if html is None else 200,
+                content_type="text/plain" if html is None else "text/html",
+                fetched_at=fetched_at,
+                response_time_ms=10,
+                parsed=html is not None,
+                attempt_count=1,
+                redirect=None,
+                rows=() if html is None else (_page_rows(html, url.url, url.id, fetched_at),),
+            )
+        )
+    )
 
 
 def _page_rows(html: str, url: NormalizedUrl, url_id: int, at: datetime) -> HandlerRows[PageRow]:

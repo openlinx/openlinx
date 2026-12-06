@@ -62,7 +62,7 @@ The single `issues` entry SHALL describe `rule_id` as an optional argument. Its 
 | `id` | the Crawl id |
 | `seeds` | the first 10 Seeds, in the order recorded |
 | `seed_count` | the number of Seeds |
-| `crawl_mode` | `spider`, `list` or `sitemap` |
+| `crawl_mode` | `links` for Follow links mode, including earlier files, or `list` or `sitemap` |
 | `state` | the Crawl State: `running`, `stopped`, `completed`, `failed` or `interrupted` |
 | `stop_reason` | why a `stopped` or `failed` Crawl ended, one of the six values of `020-add-crawl-core` (for example `interrupt` or `site_unreachable`); otherwise `null` |
 | `started_at`, `completed_at` | ISO 8601 UTC timestamps; `completed_at` is the time the Crawl State became `completed`, and `null` in every other state |
@@ -71,8 +71,8 @@ The single `issues` entry SHALL describe `rule_id` as an optional argument. Its 
 | `tool_version`, `schema_version` | the version of the tool that ran the Crawl, and the crawl store schema version |
 
 #### Scenario: Whole-site Crawl
-- **WHEN** a `completed` Spider-mode Crawl with the single Seed `https://example.com/` is summarised
-- **THEN** `crawl` contains `"crawl_mode": "spider"`, `"seeds": ["https://example.com/"]`, `"seed_count": 1`, `"state": "completed"`, `"section_crawl": false` and `"link_metrics": "complete"`
+- **WHEN** a `completed` Crawl in Follow links mode with the single Seed `https://example.com/` is summarised
+- **THEN** `crawl` contains `"crawl_mode": "links"`, `"seeds": ["https://example.com/"]`, `"seed_count": 1`, `"state": "completed"`, `"section_crawl": false` and `"link_metrics": "complete"`
 
 #### Scenario: Section Crawl flag
 - **WHEN** a `completed` Section Crawl is summarised
@@ -244,6 +244,11 @@ In v0.1 the language SHALL be the `and` of predicates of three forms: `column co
 #### Scenario: Comparison
 - **WHEN** Pages A (status_code 200), B (404) and C (500) are filtered with `status_code >= 400`
 - **THEN** the matching Pages are B and C
+
+#### Scenario: Comparisons use stored values
+- **GIVEN** a Crawl with one Page whose `structured_data_types` is `["Article"]`, `meta_robots_noindex` is 0 and `last_modified` is `2015-10-21T07:28:00.000Z`
+- **WHEN** `linx pages --where` and `linx sql` compare those columns with the respective literals `'["Article"]'`, `0.5` and `'2015-10-21T07:28:00.000Z'` using `=`
+- **THEN** both Commands return the Page for the JSON and timestamp comparisons and zero Pages for the flag comparison
 
 #### Scenario: and requires both
 - **WHEN** Pages A (status_code 404, crawl_depth 1), B (404, 5) and C (200, 5) are filtered with `status_code = 404 and crawl_depth > 3`
@@ -433,7 +438,9 @@ A column name in `--where` or `--sort` that the queried view does not have SHALL
 
 ### Requirement: Sorting
 
-`--sort` SHALL take a comma-separated list of keys and SHALL be repeatable, each repetition adding further keys in the order given. Each key is a column name or, from v0.2, `segment`, and a leading `-` sorts that key descending. The default order SHALL be `address` ascending. Null values SHALL sort last in both directions, and text SHALL sort by Unicode code point. Ties SHALL be broken by `address`, so walking the pages through `next_cursor` returns every Page that existed at the first call exactly once, even when the Crawl stores more Pages in between. A malformed `--sort` value SHALL be rejected with the error code `invalid_sort`.
+`--sort` SHALL take a comma-separated list of keys and SHALL be repeatable, each repetition adding further keys in the order given. Each key is a column name or, from v0.2, `segment`, and a leading `-` sorts that key descending. The default order SHALL be `address` ascending. Null values SHALL sort last in both directions, and text SHALL sort by Unicode code point. Ties SHALL be broken by `address`. When the Crawl only inserts Pages between calls, walking the results through `next_cursor` SHALL return every Page that matched at the first call exactly once. A malformed `--sort` value SHALL be rejected with the error code `invalid_sort`.
+
+When a committed post-Crawl batch changes existing values of a requested `inlinks`, `unique_inlinks` or `linking_pages_pct` sort key, continuing with an earlier cursor SHALL return `invalid_cursor`. A cursor in an older format that cannot verify those values SHALL also return `invalid_cursor` for these sorts. The hint SHALL tell the caller to repeat the same query without `--cursor`. Ordinary Page inserts SHALL leave these cursors usable.
 
 #### Scenario: Several keys, one descending
 - **WHEN** Pages A (crawl_depth 2, word_count 100), B (1, 50) and C (2, 300) are listed with `--sort crawl_depth,-word_count`
@@ -459,6 +466,11 @@ A column name in `--where` or `--sort` that the queried view does not have SHALL
 - **WHEN** 7 Pages with crawl_depth 1 are listed with `--sort crawl_depth --limit 3`
 - **AND** 2 new Pages are stored after the first call, before the remaining pages are read through `next_cursor`
 - **THEN** each of the 7 original Pages appears exactly once across the pages
+
+#### Scenario: Inlink recalculation requires restarting a derived sort
+- **GIVEN** a `pages` cursor for a sort on `inlinks`, `unique_inlinks` or `linking_pages_pct`
+- **WHEN** a post-Crawl batch commits changed values for that key before the next request
+- **THEN** continuing with that cursor fails with `invalid_cursor`, and the hint tells the caller to repeat the same query without `--cursor`
 
 #### Scenario: Malformed sort
 - **WHEN** `linx pages --sort ","` runs
@@ -488,6 +500,11 @@ Cursors returned by `pages` and `issues <rule-id>` SHALL follow the cursor rule 
 - `html_stored`: whether raw HTML is stored for the URL; always `false` until HTML storage arrives in v0.2.
 
 The given URL SHALL be normalised with the URL normalisation of `020-add-crawl-core`, which removes the fragment and lowercases the scheme and host, and then matched against the recorded URLs. A URL without a `pages` row in the Crawl SHALL be rejected with the error code `url_not_found`. `details.suggestions` SHALL list up to five recorded addresses closest to it.
+
+#### Scenario: Page lookup uses the selected Crawl's strip_params
+- **GIVEN** Crawl A recorded `/p?id=7&utm_source=mail` with `--strip-params "utm_*"` and Crawl B recorded it with the default settings
+- **WHEN** the Workspace changes its `strip_params` to `["id"]` and the original URL is passed to `linx page` for each Crawl
+- **THEN** Crawl A returns the Page at `/p?id=7` and Crawl B returns the Page at `/p?id=7&utm_source=mail`
 
 #### Scenario: Redirect Chain
 - **WHEN** `https://example.com/old` answered 301 to `https://example.com/mid`, which answered 302 to `https://example.com/new`, which answered 200

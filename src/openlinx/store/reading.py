@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import Connection, select
 from sqlalchemy.exc import DBAPIError
@@ -14,7 +14,7 @@ from openlinx.output.diagnostics import OpenLinxError
 from openlinx.store.connections import READER_BUSY_SECONDS, busy_error, is_busy, opening
 from openlinx.store.identity import check_crawl_id
 from openlinx.store.preview import HEALTH_COLUMNS, is_historical_preview, missing_health_columns
-from openlinx.store.records import CrawlFile, CrawlFileIdentity
+from openlinx.store.records import CrawlFile, CrawlFileIdentity, CrawlMode
 from openlinx.store.schema import SCHEMA_VERSION, crawl
 
 _CRAWL_ID = select(crawl.c.id)
@@ -78,12 +78,19 @@ def read_metadata(path: Path, *, identity: CrawlFileIdentity | None = None) -> d
         return metadata_in(connection)
 
 
+def decode_crawl_mode(value: CrawlMode | Literal["spider"]) -> CrawlMode:
+    """Keep earlier files readable with the current Crawl Mode vocabulary."""
+    return "links" if value == "spider" else value
+
+
 def metadata_in(connection: Connection) -> dict[str, Any]:
     """Read Crawl metadata from the caller's snapshot."""
     statement = _CRAWL_METADATA
     if is_historical_preview(connection, missing_health_columns(connection)):
         statement = _PREVIEW_METADATA
-    return dict(connection.execute(statement).mappings().one())
+    row = dict(connection.execute(statement).mappings().one())
+    row["crawl_mode"] = decode_crawl_mode(row["crawl_mode"])
+    return row
 
 
 def invalid_crawl_file(path: Path) -> OpenLinxError:

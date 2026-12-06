@@ -4,7 +4,7 @@ How `linx crawl` decides what a URL is, which URLs it requests and how it record
 
 ## The `linx crawl` Command
 
-`linx crawl <url>` crawls a site in Spider mode from one Seed, in the foreground, and records every URL in a new crawl file of the Workspace (`.openlinx/crawls/<crawl id>.sqlite`). The Seed is an http or https URL, or a host such as `site.test`, which gets `https://` (see [Seeds](#seeds)); it is written to `seeds` as given.
+`linx crawl <url>` crawls a site in Follow links mode from one Seed, in the foreground, and records every URL in a new crawl file of the Workspace (`.openlinx/crawls/<crawl id>.sqlite`). The Seed is an http or https URL, or a host such as `site.test`, which gets `https://` (see [Seeds](#seeds)); it is written to `seeds` as given.
 
 ```
 linx crawl site.test
@@ -94,7 +94,7 @@ While it runs, the Command writes events to stderr, one JSON object per line, as
 
 | `event` | When | `data` |
 |---|---|---|
-| `crawl_started` | once the crawl file exists, before any other event | `crawl_id`, `crawl_mode`, `seed_count`, `crawl_file`, `parse_workers` (the processes that prepare Pages besides the crawl process; 0 while Pages are prepared in it) |
+| `crawl_started` | once the crawl file exists, before any other event | `crawl_id`, `crawl_mode` (`links` for Follow links mode), `seed_count`, `crawl_file`, `parse_workers` (the processes that prepare Pages besides the crawl process; 0 while Pages are prepared in it) |
 | `progress` | every 10 seconds, during a network pause too | `crawl_id`, `elapsed_s`, `urls` (`discovered`, `fetched`, `errors`, `skipped`, `queued`, as recorded so far), `rate` (URL requests started per second over the last 60 seconds, or since the start while the Crawl is younger), `paused` |
 | `crawl_paused` | when the Crawl pauses (see [The network pause](#the-network-pause)) | `crawl_id`, `reason` (the `fetch_error` of the request that paused it), `urls` (the URLs whose requests made up the count) |
 | `crawl_resumed` | when a probe answers | `crawl_id`, `duration_s` (the time paused), `outcome` (`dead_section` or `outage`) |
@@ -117,7 +117,7 @@ When the Crawl ends, the Command prints one JSON object on stdout. Its counts co
 | `crawl_id` | The crawl id, also the crawl file's name. |
 | `state` | The Crawl State: `completed` when nothing is left `queued`. |
 | `stop_reason` | Why the Crawl ended early, or `null`. |
-| `crawl_mode` | `spider`. |
+| `crawl_mode` | `links`. |
 | `seed` | The first Seed, as given. |
 | `seed_count` | The number of Seeds. |
 | `section_crawl` | Whether the Scope is one part of a site. |
@@ -130,7 +130,7 @@ When the Crawl ends, the Command prints one JSON object on stdout. Its counts co
 | `warnings` | Every warning of the Crawl, in the full diagnostic shape: `level`, `code`, `message`, `hint`, `details`. |
 
 ```json
-{"crawl_id": "20261014-101500-k3f9", "state": "completed", "stop_reason": null, "crawl_mode": "spider",
+{"crawl_id": "20261014-101500-k3f9", "state": "completed", "stop_reason": null, "crawl_mode": "links",
  "seed": "site.test", "seed_count": 1, "section_crawl": false,
  "started_at": "2026-10-14T10:15:00.123Z", "ended_at": "2026-10-14T10:15:04.456Z", "duration_s": 4.333,
  "urls": {"discovered": 4, "fetched": 4, "errors": 0, "skipped": 0, "queued": 0}, "pages": 3,
@@ -217,6 +217,9 @@ is planned in `060` and is not implemented yet. A continue:
 1. builds the Crawl from the file: the `[crawl]` settings from `crawl.config`, the Scope from `crawl.scope` and the Seed from `seeds`, none of them decided again
 2. in one unit, sets `crawl.state` back to `running` with `stop_reason` NULL, writes the settings it runs with into `crawl.config`, and queues again every `error` URL and every URL skipped as `robots_unreachable`, since those outcomes are usually transient
 3. runs as a new Crawl would: it requests only `queued` URLs, so no URL fetched before is requested again, and it runs the post-crawl passes again when it ends
+
+For an earlier Follow links file, the Continue result and its `crawl_started` event
+report `links`. The [stored Crawl Mode](schema.md#table-crawl) keeps its original value.
 
 The service takes the Crawl's [writer claim](crawl-store.md#writer-ownership)
 before it reads the recorded settings or opens a writer. The following

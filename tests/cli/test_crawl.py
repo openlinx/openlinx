@@ -277,6 +277,58 @@ def test_a_completed_crawl_exits_with_code_0(
     assert (result.exit_code, result.json()["state"]) == (0, "completed")
 
 
+def test_a_foreground_crawl_records_and_reports_links(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site(
+            routes={
+                "/": Page(body='<a href="/next">Next</a>'),
+                "/next": Page(body="<title>Next</title>"),
+            }
+        )
+    )
+    created = run_cli("crawl", site.url("/"))
+    assert created.exit_code == 0, created.stderr
+    result = created.json()
+    file = Path(result["crawl_file"])
+    first = next(line for line in created.stderr_json_lines() if "event" in line)
+    status = run_cli("status", "--crawl", str(file))
+    summary = run_cli("summary", "--crawl", str(file))
+    sql = run_cli("sql", "SELECT crawl_mode FROM crawl", "--crawl", str(file))
+    for reply in (status, summary, sql):
+        assert reply.exit_code == 0, reply.stderr
+
+    assert result["state"] == "completed"
+    assert first["event"] == "crawl_started"
+    assert query(file, "SELECT url, fetch_state FROM urls ORDER BY url") == [
+        (site.url("/"), "fetched"),
+        (site.url("/next"), "fetched"),
+    ]
+    assert (
+        result["crawl_mode"],
+        first["data"]["crawl_mode"],
+        crawl_row(file)["crawl_mode"],
+        status.json()["crawl_mode"],
+        summary.json()["crawl"]["crawl_mode"],
+        sql.json()["rows"],
+    ) == ("links", "links", "links", "links", "links", [["links"]])
+
+
+def test_crawl_help_names_follow_links() -> None:
+    help_reply = run_cli("crawl", "--help")
+    commands_reply = run_cli("commands")
+    assert help_reply.exit_code == 0, help_reply.stderr
+    assert commands_reply.exit_code == 0, commands_reply.stderr
+    crawl = next(entry for entry in commands_reply.json()["commands"] if entry["name"] == "crawl")
+
+    assert b"Follow links" in help_reply.stdout
+    assert "Follow links" in crawl["description"]
+    assert [(argument["name"], argument["required"]) for argument in crawl["arguments"]] == [
+        ("url", True)
+    ]
+
+
 def test_the_result_has_the_fields_of_a_crawl(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
@@ -309,7 +361,7 @@ def test_the_result_has_the_fields_of_a_crawl(
             "crawl_file",
             "warnings",
         ],
-        "spider",
+        "links",
         server.base_url,
         1,
         False,
@@ -335,7 +387,7 @@ def test_the_first_event_line_is_the_start_event(
         "crawl_started",
         {
             "crawl_id": result.json()["crawl_id"],
-            "crawl_mode": "spider",
+            "crawl_mode": "links",
             "seed_count": 1,
             "crawl_file": result.json()["crawl_file"],
             "parse_workers": 0,

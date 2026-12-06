@@ -3,7 +3,7 @@
 ## Release checkpoint
 
 [PR #83](https://github.com/openlinx/openlinx/pull/83) merged at `457a6d14`
-on 2026-11-28. The foreground Spider Crawl records the catalogue of 42 built-in
+on 2026-11-28. The foreground Crawl records the catalogue of 42 built-in
 Rules and evaluates the enabled Rules. `linx issues` lists Issues by Rule with
 Affected URL counts. `linx issues <rule-id>` lists that Rule's Affected URLs.
 The PR passed all nine Windows, macOS and Linux jobs across Python 3.12–3.14.
@@ -27,7 +27,7 @@ contains 24 requirements and 140 scenarios.
 
 | Change | Status at this checkpoint |
 |---|---|
-| [024 Crawl Modes](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md) | List (`--list`) and Sitemap (`--sitemap`) are v0.2 drafts. In v0.1, `linx crawl <url>` runs a foreground Spider Crawl from one URL Seed. |
+| [024 Crawl Modes](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md) | List (`--list`) and Sitemap (`--sitemap`) are v0.2 drafts. In v0.1, `linx crawl <url>` runs a foreground Crawl in Follow links mode from one URL Seed. |
 | [026 parse pool](../openspec/changes/026-add-parse-pool/tasks.md) | Page preparation runs in-process. The process pool, bounded worker shutdown and the approximately 500k-URL benchmark remain v0.1 work. |
 | [030 Page data](../openspec/changes/030-add-page-data/tasks.md) | Page data used by the 42 Rules is in main. Task 6.14 covers meta refresh at this checkpoint. The Links layout and writer-capacity benchmarks and whole-change review remain open. |
 | [040 Rules](../openspec/changes/archive/2026-11-28-040-add-rules/tasks.md) | The 42 Rules, their settings, catalogue Commands, saved and live Issue readers, and Health Score are in main. All 122 tasks are complete and the change is archived. |

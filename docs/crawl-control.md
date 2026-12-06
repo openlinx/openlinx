@@ -13,6 +13,7 @@ continuing them with `linx resume` are planned separately.
 
 Run `linx status` for the latest Crawl, or use `linx status --crawl <ref>` with a Crawl ID
 or a crawl file path. This reads the selected Store without writing to it.
+`crawl_mode` is `links` for Follow links mode, including supported earlier Crawl files.
 
 `urls` gives the discovered, fetched, error, skipped and queued counts.
 `status_classes` groups recorded HTTP responses by class, so a fetched 404 contributes

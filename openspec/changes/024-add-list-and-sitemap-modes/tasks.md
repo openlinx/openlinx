@@ -33,7 +33,7 @@ Seams (docs/testing.md):
 - [ ] 2.5 [Pure] Drive "Every listed host is internal": Seed hosts from every Seed in `ScopeRules`.
 - [ ] 2.6 [3+6] Drive "List mode requests only the listed URLs by default": the default `--max-depth` of 0 per Crawl Mode.
 - [ ] 2.7 [3+6] Drive "A List mode depth can be raised".
-- [ ] 2.8 [CLI] Drive "A subfolder Scope needs Spider mode".
+- [ ] 2.8 [CLI] Drive "A subfolder Scope needs Follow links mode".
 - [ ] 2.9 Docs: document List mode (standard input, the default depth, the Windows PowerShell advice) in `docs/crawling.md`.
 - [ ] 2.10 Review: run the code-review skill on group 2's commits, then refactor with the whole suite green.
 

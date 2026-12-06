@@ -31,7 +31,7 @@ We deliberately do not claim these as unique: the MCP server, the Skill, the CI 
 
 ## v0.1: first public pre-release
 
-The foreground Spider Crawl from a single URL Seed already records a crawl file
+The foreground Crawl in Follow links mode from a single URL Seed already records a crawl file
 and supports both Issues Commands. List and Sitemap modes belong to the
 [024 draft for v0.2](openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
 
@@ -46,11 +46,12 @@ and supports both Issues Commands. List and Sitemap modes belong to the
 | 021 | `021-rename-to-openlinx` | `workspace`, `cli-contract`, `crawl-store`, `crawling` (modified) | `linx`, `openlinx` | done |
 | 022 | `022-add-fetch-policy` | `fetching` | `crawl` fetch flags | All 156 tasks complete and [archived](openspec/changes/archive/2026-11-18-022-add-fetch-policy/tasks.md) in [PR #42](https://github.com/openlinx/openlinx/pull/42). |
 | 023 | `023-fix-code-audit` | `workspace`, `cli-contract`, `crawl-store`, `crawling` (modified) | existing Commands | merged and archived |
+| | `rename-crawl-mode-links` | `crawling`, `crawl-store` (modified) | `crawl`, `status`, `summary`, `schema` | Follow links mode reports `links` and supports earlier crawl files. [Archived tasks](openspec/changes/archive/2026-12-06-rename-crawl-mode-links/tasks.md). |
 | 030 | `030-add-page-data` | `page-data` | none (data only) | Page data used by Rules in main. [PR #85](https://github.com/openlinx/openlinx/pull/85) covers meta refresh. Links layout, writer-capacity proof and whole-change review remain open. |
 | 040 | `040-add-rules` | `rules` | `rules` | All 42 Rules and saved and live Issue readers in main through [PR #83](https://github.com/openlinx/openlinx/pull/83). Health Score merged in [PR #84](https://github.com/openlinx/openlinx/pull/84). [Archived tasks](openspec/changes/archive/2026-11-28-040-add-rules/tasks.md) and [Rules specification](openspec/specs/rules/spec.md). |
 | 050 | `050-add-query-and-segments` | `querying` | `summary`, `pages`, `page`, `issues`, `sql` | Both Issues forms in main through PR #83. The foreground Crawl and Issues subprocess test passed on all three platforms. Group 1 acceptance and the remaining query Commands are open. |
 | 026 | `026-add-parse-pool` | `crawl-performance` | none | Page preparation in-process on main. Worker pool, bounded shutdown and scale proof open. |
-| 060 | `060-add-crawl-control` | `crawl-control` | `crawl --detach` (Spider mode), `status`, `stop`, `resume` | Writer ownership 0.1–0.10 merged in [PR #82](https://github.com/openlinx/openlinx/pull/82). Group review and control Commands open. |
+| 060 | `060-add-crawl-control` | `crawl-control` | `crawl --detach` (Follow links mode), `status`, `stop`, `resume` | Writer ownership 0.1–0.10 merged in [PR #82](https://github.com/openlinx/openlinx/pull/82). Group review and control Commands open. |
 | 080 | `080-add-agent-skill` | `agent-skill`, `diagnostics` | `skill install`, `doctor` | draft, v0.1 min |
 | 085 | `085-add-release` | decided when it is drafted | none (release workflow) | planned, not drafted yet |
 
@@ -154,7 +155,7 @@ If a change needs something another change owns, it depends on that change inste
   - The conventions are revised. A derived column's description starts with `Derived: `, and a later column's with `Filled from v<major>.<minor>. `. The `crawl` row may hold a derived value that a post-crawl pass writes, such as 040's Health Score.
   - Not in 018: the other tables, which their owners add under these rules (020, 022, 030, 040, 060), and the links layout, which the links benchmark chooses for 030.
 - **020-add-crawl-core** (v0.1; done):
-  - Spider mode (`crawl <url>`) and URL normalisation, which keeps the trailing slash.
+  - Follow links mode (`crawl <url>`) and URL normalisation, which keeps the trailing slash.
   - **Scope:** `--scope host|subdomains|subfolder`, `--subdomains`, `--include/--exclude`, `--max-depth`, `--max-urls` (no limit by default; reaching an explicit limit leaves the Crawl resumable), `--strip-params`. An apex Seed admits its `www.` host, never the reverse, and `seed_base_mismatch` warns when a `www.` Seed's site lives on the apex.
   - **Section Crawl**, and robots.txt (obeyed by default, `--ignore-robots`, `--robots-user-agent`).
   - **The robots directives parser** (meta robots and X-Robots-Tag, used by 030 as well).
@@ -233,7 +234,7 @@ If a change needs something another change owns, it depends on that change inste
     - the `csv` format; the single **CSV policy** is UTF-8 with BOM, CRLF and formula neutralisation, with `--no-bom` to turn the BOM off
     - `-o <file>` writes exactly the stdout bytes, atomically, and leaves stdout empty (`output_written`, `output_not_writable`)
 - **060-add-crawl-control** (min and `resume` in v0.1, rest in v0.2):
-  - `crawl --detach` in Spider mode: on Windows it uses CREATE_NO_WINDOW.
+  - `crawl --detach` in Follow links mode: on Windows it uses CREATE_NO_WINDOW.
   - `status`, which detects a dead process, and shows `paused_since` while a Crawl waits for the network (020's network pause, 2026-10-14); a stop request during that pause stops the Crawl at once.
   - `stop` (`--wait`).
   - The recorded runs and control requests behind them. **(v0.1.1)** The command recorded for Crawls started through MCP.
@@ -340,7 +341,7 @@ The changes deferred by the 2026-10-05 scope cut come first, then the link-graph
 
 | # | Change | Capabilities (specs) | Commands | Status |
 |---|---|---|---|---|
-| 024 | `024-add-list-and-sitemap-modes` | `crawl-modes` | `crawl --list`, `crawl --sitemap` | [Draft for v0.2](openspec/changes/024-add-list-and-sitemap-modes/tasks.md). Foreground Spider mode is available in main. |
+| 024 | `024-add-list-and-sitemap-modes` | `crawl-modes` | `crawl --list`, `crawl --sitemap` | [Draft for v0.2](openspec/changes/024-add-list-and-sitemap-modes/tasks.md). Foreground Follow links mode is available in main. |
 | 060 | `060-add-crawl-control` | `crawl-control` | `crawl --dry-run`, `crawls`, detached List mode | planned, rest after v0.1 |
 | 070 | `070-add-html-report` | `reporting` | `report`, `report brief` | planned |
 | 100 | `100-add-installers` | `installation` | none (install scripts) | planned |

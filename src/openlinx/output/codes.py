@@ -109,11 +109,15 @@ INVALID_WHERE = _declare(
     ExitCode.USAGE,
     "A --where expression with invalid syntax or an invalid comparison value.",
 )
+INVALID_SORT = _declare(
+    "invalid_sort", "error", ExitCode.USAGE, "A --sort value with invalid key syntax."
+)
 UNKNOWN_COLUMN = _declare(
     "unknown_column",
     "error",
     ExitCode.USAGE,
-    "A column the queried view does not have. Details list the closest column names.",
+    "A --where or --sort column the queried view does not have. "
+    "Details list the closest column names.",
 )
 UNKNOWN_FIELD = _declare(
     "unknown_field", "error", ExitCode.USAGE, "A --fields name the Command does not have."
