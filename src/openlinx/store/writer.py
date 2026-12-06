@@ -135,11 +135,38 @@ class CrawlWriter:
         await self._submit_without_blocking(_Job(unit, done))
         with self._clock.off_loop():
             waiting = asyncio.wrap_future(done)
-            while True:
-                try:
-                    return await asyncio.wait_for(asyncio.shield(waiting), ALIVE_CHECK_SECONDS)
-                except TimeoutError:
+            try:
+                # A liveness poll must leave the Future alone. Cancelling a shielded wait can
+                # register an exception logger even while this caller is still waiting.
+                while not waiting.done():
+                    completed, _ = await asyncio.wait((waiting,), timeout=ALIVE_CHECK_SECONDS)
+                    if completed:
+                        break
                     self._check_alive(done)
+            except asyncio.CancelledError:
+                waiting.add_done_callback(self._report_abandoned_run)
+                raise
+            return waiting.result()
+
+    def _report_abandoned_run(self, waiting: asyncio.Future[Any]) -> None:
+        error = waiting.exception()
+        if error is None:
+            return
+        failure = self._failure
+        # close() delivers the terminal failure even if no unit is still awaiting a result.
+        # An unrelated unit failure has no remaining caller, so report it to the event loop.
+        if failure is not None and (
+            error is failure
+            or (isinstance(error, CrawlWriterClosedError) and error.__cause__ is failure)
+        ):
+            return
+        waiting.get_loop().call_exception_handler(
+            {
+                "message": "Crawl Writer unit failed after its caller was cancelled.",
+                "exception": error,
+                "future": waiting,
+            }
+        )
 
     def submit[T](self, unit: Unit[T]) -> Future[T]:
         self._refuse_under_the_loop_deadline()

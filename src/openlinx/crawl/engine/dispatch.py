@@ -19,7 +19,7 @@ from openlinx.crawl.engine.tasks import Run, TaskFailure
 from openlinx.crawl.engine.units import unit_of, via_resource
 from openlinx.crawl.fetch.fetcher import ProbesHttpVersion
 from openlinx.crawl.fetch.politeness import RateGate, RequestLimits, global_cap
-from openlinx.crawl.fetch.requester import Requester, watchdog_seconds
+from openlinx.crawl.fetch.requester import Requester, RequestRate, watchdog_seconds
 from openlinx.crawl.robots.loader import RobotsLoader
 from openlinx.crawl.scope import ScopeDecision
 from openlinx.crawl.urls import NormalizedUrl
@@ -28,10 +28,8 @@ from openlinx.store.records import QueuedUrl
 from openlinx.store.urls import (
     next_depth,
     queued_batch,
-    record_seed,
     requeue,
     seed_answered,
-    url_counts,
 )
 from openlinx.store.writer import CrawlWriterClosedError
 
@@ -43,20 +41,19 @@ _ABOVE_NO_DEPTH = -1
 STOP_GRACE_SECONDS = 10
 
 
-async def run_crawl(context: CrawlContext, seed: NormalizedUrl) -> None:
+async def run_crawl(
+    context: CrawlContext,
+    seed: NormalizedUrl,
+    counters: UrlCounters,
+    request_rate: RequestRate,
+    started: float,
+) -> None:
     seed_chain = SeedChain(context.planned_scope, seed)
-    decision = seed_chain.scope.decide(seed)
-    await context.writer.run_async(
-        record_seed(seed, is_internal=decision.is_internal, in_scope=decision.in_scope)
-    )
-    # Once a run, so a continued Crawl starts from the file's counts.
-    counts = await context.writer.run_async(url_counts())
-    counters = UrlCounters(counts)
     concurrency = context.settings.concurrency
     cap = global_cap(concurrency)
     # The URLs a continued Crawl fetched before count toward its limit.
     limits = RequestLimits(
-        cap, context.pages.backlog, context.settings.max_urls, started=counts.fetched
+        cap, context.pages.backlog, context.settings.max_urls, started=counters.tally.fetched
     )
     gate = RateGate(context.clock, context.settings.rate)
 
@@ -77,6 +74,7 @@ async def run_crawl(context: CrawlContext, seed: NormalizedUrl) -> None:
         stop=context.stop,
         secrets=context.secrets,
         on_request_start=http_versions.requested,
+        request_rate=request_rate,
     )
     redispatch = Redispatch()
     robots = RobotsLoader(
@@ -97,8 +95,8 @@ async def run_crawl(context: CrawlContext, seed: NormalizedUrl) -> None:
         requeued = redispatch.requeue(count)
         # Each whose own request counted toward the URL limit counts again when it is requested.
         for counted in requeued:
-            if counted.requested:
-                requester.give_back()
+            if counted.start is not None:
+                requester.give_back(counted.start)
         ids = [counted.queued.id for counted in requeued]
         counters.add(await context.writer.run_async(requeue(ids)))
 
@@ -137,7 +135,8 @@ async def run_crawl(context: CrawlContext, seed: NormalizedUrl) -> None:
             warnings=context.warnings,
             crawl_id=context.crawl_file.id,
             counters=counters,
-            rate=requester.rate,
+            started=started,
+            rate=request_rate.rate,
             paused=lambda: pause.paused,
         )
     )

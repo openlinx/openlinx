@@ -344,6 +344,22 @@ def test_control_commit_during_replay_preserves_the_writer_batch(crawl_file: Cra
     ]
 
 
+def test_the_run_end_commits_with_the_crawl_state_after_replay(crawl_file: CrawlFile) -> None:
+    from openlinx.store.control import record_end
+
+    clock = FakeClock()
+    clock.advance(4)
+    state = "SELECT state, completed_at FROM crawl"
+    run = "SELECT end_state, ended_at FROM crawl_runs"
+    with CrawlWriter(crawl_file.path, clock, selected=crawl_file) as writer:
+        writer.run(record_end("completed", clock, None, stop_after=None, run_id=1))
+        assert query(crawl_file.path, state) == [("running", None)]
+        assert query(crawl_file.path, run) == [(None, None)]
+        replay_now(writer)
+    assert query(crawl_file.path, state) == [("completed", "2026-01-01T00:00:04.000Z")]
+    assert query(crawl_file.path, run) == [("completed", "2026-01-01T00:00:04.000Z")]
+
+
 def test_handled_stop_keeps_its_id_and_time_during_writer_replay(crawl_file: CrawlFile) -> None:
     from openlinx.store.control import pending_stop_request, record_stop_handled, write_control
     from openlinx.store.crawls import record_continue, record_state

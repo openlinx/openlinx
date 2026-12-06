@@ -12,7 +12,7 @@ from openlinx.crawl.engine.crawl_warnings import network_paused
 from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.engine.warning_log import WarningLog
 from openlinx.crawl.fetch.fetcher import FetchFailure, FetchResult
-from openlinx.crawl.fetch.requester import Attempted, ProbeResult, Requester
+from openlinx.crawl.fetch.requester import Attempted, ProbeResult, Requester, RequestStart
 from openlinx.crawl.urls import NormalizedUrl, url_origin
 from openlinx.store.records import FetchError, QueuedUrl
 
@@ -54,11 +54,10 @@ type PauseEnd = Literal["dead_section", "outage"]
 
 @dataclass(frozen=True, slots=True)
 class CountedUrl:
-    """A URL of the count, and whether its own request counted toward the URL limit: one
-    recorded from its origin's failed robots.txt was never requested."""
+    """A URL of the count, with its own start if it was requested."""
 
     queued: QueuedUrl
-    requested: bool
+    start: RequestStart | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,14 +183,14 @@ class NetworkPause:
 
     def attempts_of(
         self, queued: QueuedUrl, *, internal: bool
-    ) -> Callable[[FetchResult | FetchFailure], None]:
+    ) -> Callable[[RequestStart, FetchResult | FetchFailure], None]:
         """What the attempts of a URL's request tell the pause: an Internal URL counts once, at
         its first attempt without a response, and a response resets the count, so the count
         follows dispatch order and a dead network pauses the Crawl before the retries
         (022-add-fetch-policy D4). One that fails while paused counts not: it is re-queued."""
         counted = False
 
-        def attempted(outcome: FetchResult | FetchFailure) -> None:
+        def attempted(start: RequestStart, outcome: FetchResult | FetchFailure) -> None:
             nonlocal counted
             if not internal:
                 return
@@ -199,12 +198,12 @@ class NetworkPause:
                 self._responded()
             elif not counted and not self.paused and outcome.fetch_error in _NO_RESPONSE:
                 counted = True
-                self._failed(outcome.fetch_error, queued, requested=True)
+                self._failed(outcome.fetch_error, queued, start=start)
 
         return attempted
 
     def update_from_request(
-        self, queued: QueuedUrl, attempted: Attempted, *, internal: bool
+        self, queued: QueuedUrl, attempted: Attempted, start: RequestStart, *, internal: bool
     ) -> bool:
         """Whether a URL's request is recorded. One that ended without a response while paused
         is not, nor one whose due retry the closed gate ended, whatever its last answer, so
@@ -215,21 +214,21 @@ class NetworkPause:
         response = attempted.outcome
         if not isinstance(response, FetchFailure):
             if attempted.gated:
-                self._requeue(queued)
+                self._requeue(queued, start)
                 return False
             return True
         if _holds(self._count, queued):
             self._recorded.add(queued.id)
             return True
         if attempted.gated or (self.paused and response.fetch_error in _NO_RESPONSE):
-            self._requeue(queued)
+            self._requeue(queued, start)
             return False
         if internal and _holds(self._in_a_row, queued):
             self._recorded.add(queued.id)
         return True
 
-    def _requeue(self, queued: QueuedUrl) -> None:
-        self._requester.give_back()
+    def _requeue(self, queued: QueuedUrl, start: RequestStart) -> None:
+        self._requester.give_back(start)
         self._redispatch.add(queued)
 
     def update_from_robots_txt(
@@ -242,12 +241,14 @@ class NetworkPause:
         if origin_error is None:
             self._seed_answered = True
         else:
-            self._failed(origin_error, queued, requested=False)
+            self._failed(origin_error, queued, start=None)
 
-    def _failed(self, fetch_error: FetchError, queued: QueuedUrl, *, requested: bool) -> None:
+    def _failed(
+        self, fetch_error: FetchError, queued: QueuedUrl, *, start: RequestStart | None
+    ) -> None:
         if fetch_error not in _NO_RESPONSE or url_origin(queued.url) in self._dead_origins:
             return
-        counted = CountedUrl(queued, requested)
+        counted = CountedUrl(queued, start)
         if self._paused is not None:
             self._count.append(counted)
             return
@@ -307,7 +308,7 @@ class NetworkPause:
                 count = (
                     counted
                     for counted in self._count
-                    if not counted.requested or counted.queued.id in self._recorded
+                    if counted.start is None or counted.queued.id in self._recorded
                 )
                 await self._resumed(end, tuple(count))
                 self._warnings.event(

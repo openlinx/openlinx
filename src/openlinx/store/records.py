@@ -31,6 +31,7 @@ class RecordedScope(TypedDict):
 type JournalMode = Literal["wal", "delete"]
 type JournalSetting = Literal["auto", "wal", "delete"]
 type CrawlState = Literal["running", "stopped", "completed", "failed", "interrupted"]
+type RunEndState = Literal["completed", "stopped", "failed", "interrupted"]
 # Why a Crawl or one of its runs ended early; the one value set of every such column.
 type StopReason = Literal[
     "max_urls", "interrupt", "requested", "seed_unreachable", "site_unreachable", "write_failed"
@@ -312,13 +313,35 @@ class ResponseHeaders:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class UrlTally:
-    """How a unit changed the urls counts of progress events."""
+    """URL counts accumulated from a run's admission and the deltas of committed units."""
 
     discovered: int = 0
     fetched: int = 0
     errors: int = 0
     skipped: int = 0
     queued: int = 0
+    processed: int = 0
+    status_2xx: int = 0
+    status_3xx: int = 0
+    status_4xx: int = 0
+    status_5xx: int = 0
+    status_other: int = 0
+
+    @classmethod
+    def from_counts(cls, counts: "UrlCounts") -> "UrlTally":
+        return cls(
+            discovered=counts.discovered,
+            fetched=counts.fetched,
+            errors=counts.errors,
+            skipped=counts.skipped,
+            queued=counts.queued,
+            processed=counts.processed or 0,
+            status_2xx=counts.status_2xx,
+            status_3xx=counts.status_3xx,
+            status_4xx=counts.status_4xx,
+            status_5xx=counts.status_5xx,
+            status_other=counts.status_other,
+        )
 
     def __add__(self, other: "UrlTally") -> "UrlTally":
         return UrlTally(
@@ -327,6 +350,12 @@ class UrlTally:
             errors=self.errors + other.errors,
             skipped=self.skipped + other.skipped,
             queued=self.queued + other.queued,
+            processed=self.processed + other.processed,
+            status_2xx=self.status_2xx + other.status_2xx,
+            status_3xx=self.status_3xx + other.status_3xx,
+            status_4xx=self.status_4xx + other.status_4xx,
+            status_5xx=self.status_5xx + other.status_5xx,
+            status_other=self.status_other + other.status_other,
         )
 
     def __sub__(self, other: "UrlTally") -> "UrlTally":
@@ -336,6 +365,12 @@ class UrlTally:
             errors=self.errors - other.errors,
             skipped=self.skipped - other.skipped,
             queued=self.queued - other.queued,
+            processed=self.processed - other.processed,
+            status_2xx=self.status_2xx - other.status_2xx,
+            status_3xx=self.status_3xx - other.status_3xx,
+            status_4xx=self.status_4xx - other.status_4xx,
+            status_5xx=self.status_5xx - other.status_5xx,
+            status_other=self.status_other - other.status_other,
         )
 
 
@@ -362,6 +397,7 @@ class UrlCounts:
     status_4xx: int
     status_5xx: int
     status_other: int
+    processed: int | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -387,6 +423,16 @@ class CrawlSummary:
     started_at: str
     seed: str
     seed_count: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunTiming:
+    """The times needed to account for one run of a Crawl."""
+
+    started_at: datetime
+    ended_at: datetime | None
+    heartbeat_at: datetime | None
+    end_state: RunEndState | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

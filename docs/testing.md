@@ -71,6 +71,10 @@ does not add it to the direct test seams.
 | `tests/js/` | 9, the Report script |
 | `tests/` | the repository's own guards: dependencies, naming, line endings, docs links, isolation |
 
+The [live Status tests](../tests/crawl/test_status.py) read a heartbeat during a
+Crawl with a fake clock. The [Status timing tests](../tests/crawl/test_status_timings.py)
+check elapsed time and average rate across runs stored in SQLite.
+
 The [URL Rule tests](../tests/rules/test_urls.py) rerun the saved queries in plain SQLite.
 The [image Rule tests](../tests/rules/test_images.py) exercise Link measurement, Resource
 requests and Store write failures using the fixture site.

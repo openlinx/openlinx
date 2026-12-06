@@ -15,11 +15,35 @@ Run `linx status` for the latest Crawl, or use `linx status --crawl <ref>` with 
 or a crawl file path. This reads the selected Store without writing to it.
 `crawl_mode` is `links` for Follow links mode, including supported earlier Crawl files.
 
-For a completed Crawl, `completed_at` gives the recorded completion time and `eta_s` is null.
-`urls` gives the exact discovered, fetched, error, skipped and queued counts.
+`urls` gives the discovered, fetched, error, skipped and queued counts.
 `status_classes` groups recorded HTTP responses by class, so a fetched 404 contributes
-to `fetched` and `4xx`. While a Crawl is running, `urls`, `status_classes` and `eta_s`
-are null.
+to `fetched` and `4xx`. During a Crawl these counts come from the current run's
+latest committed heartbeat, or its admission snapshot before the first heartbeat.
+The Writer attempts a heartbeat every five seconds. In rollback-journal mode, a reader
+holding a transaction can delay the commit. The previous snapshot stays visible until
+the reader releases the lock and the Writer commits the heartbeat, without waiting for
+another tick. The reader must release the lock within the Writer's 30-second wait.
+If the wait expires, the Writer reports `crawl_busy` under the
+[crawl store's busy-file rules](crawl-store.md#writing-a-crawl).
+The planned `heartbeat_stale` warning requires a live process holding the Writer claim
+and a heartbeat older than 60 seconds.
+`rate` is the request rate recorded at that heartbeat, based on up to 60 seconds
+of recent activity. For a running Crawl without a URL limit and with a positive rate,
+`eta_s` is the queued count divided by the rate, rounded to seconds. Older Crawl files
+without heartbeat snapshots report null for these fields while running.
+
+For a Crawl that has ended, the counts are exact and `rate` and `eta_s` are null.
+For a completed Crawl, `completed_at` gives the recorded completion time.
+
+`elapsed_s` adds the time spent in each run. A running run counts up to the
+current time. An interrupted run counts up to its last heartbeat, or contributes
+zero before its first heartbeat. `average_rate` divides the number of distinct
+URLs with a recorded response or error by that elapsed time. A retried URL
+contributes at most once. The rate is null when the elapsed time is zero.
+
+Both `elapsed_is_approximate` and `average_rate_is_approximate` are true if any
+run was interrupted, including after a continuation. Older Crawl files without
+recorded run timing report null for elapsed time and average rate.
 
 ## Stop a foreground Crawl
 

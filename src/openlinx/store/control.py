@@ -10,10 +10,10 @@ from openlinx.clock import Clock
 from openlinx.output.codes import CRAWL_FILE_INVALID, CRAWL_NOT_WRITABLE
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.store.connections import busy_error, is_busy, is_read_only, opening
-from openlinx.store.crawls import crawl_summary, set_state
+from openlinx.store.crawls import crawl_summary, set_run_end, set_state
 from openlinx.store.identity import check_crawl_id
 from openlinx.store.reading import reading_selected
-from openlinx.store.records import CrawlFile, CrawlState, CrawlSummary, StopReason
+from openlinx.store.records import CrawlFile, CrawlState, CrawlSummary, RunEndState, StopReason
 from openlinx.store.schema import control_requests, crawl
 
 _CONTROL_BUSY_SECONDS = 5.0
@@ -125,7 +125,7 @@ def record_stop_handled(
 
 
 def record_end(
-    state: CrawlState,
+    state: RunEndState,
     clock: Clock,
     reason: StopReason | None,
     *,
@@ -144,13 +144,14 @@ def record_end(
             else None
         )
         at = clock.now()
+        end_state, end_reason = state, reason
         if request is not None:
             if run_id is None:
                 raise RuntimeError("A handled stop request needs a recorded run.")
             record_stop_handled(request, at, run_id=run_id)(connection)
-            set_state(connection, "stopped", at, "requested")
-        else:
-            set_state(connection, state, at, reason)
+            end_state, end_reason = "stopped", "requested"
+        set_state(connection, end_state, at, end_reason)
+        set_run_end(connection, end_state, at)
         return at, summary(connection)
 
     return unit
