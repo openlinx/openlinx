@@ -111,6 +111,18 @@ def test_option_details() -> None:
     }
 
 
+def test_pages_sort_is_a_repeatable_option() -> None:
+    options = _options(run_cli("commands").json(), "pages")
+    option = options["--sort"]
+
+    assert (option["type"], option["default"], option["multiple"], option["setting"]) == (
+        "string",
+        [],
+        True,
+        None,
+    )
+
+
 def test_a_secret_option_inherits_from_its_setting() -> None:
     options = _options(run_cli("commands", app=example_app()).json(), "example-settings")
 
@@ -183,6 +195,15 @@ def test_error_codes_of_this_change() -> None:
     }
 
     assert {code: diagnostics[code]["exit_code"] for code in expected} == expected
+
+
+@pytest.mark.parametrize("code", ["invalid_sort", "unknown_column"])
+def test_page_sort_diagnostics_are_listed(code: str) -> None:
+    diagnostics = {d["code"]: d for d in run_cli("commands").json()["diagnostics"]}
+    entry = diagnostics[code]
+
+    assert (entry["level"], entry["exit_code"]) == ("error", 2)
+    assert "--sort" in entry["description"]
 
 
 def test_store_codes_are_self_described() -> None:

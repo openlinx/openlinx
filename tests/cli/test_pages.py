@@ -1,5 +1,6 @@
 """Read Pages from a real Crawl through the public CLI."""
 
+import hashlib
 import re
 from collections.abc import Iterator
 from contextlib import closing
@@ -10,10 +11,127 @@ import pytest
 from openlinx.store.connections import connect
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
-from tests.support.cli import run_cli
+from tests.support.cli import run_cli, run_cli_process
 from tests.support.crawling import crawl_result
-from tests.support.crawls import sha256_of
+from tests.support.crawls import query, sha256_of
 from tests.support.workspace import TempWorkspace
+
+
+def test_subprocess_resumes_after_a_long_title(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    title = hashlib.shake_256(b"long Page title").hexdigest(128 * 1024)
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(body=f'<title>{title}</title><a href="/next">Next</a>'),
+                "/next": Page(body="<title>z</title>"),
+            }
+        )
+    )
+    crawl = crawl_result(site.url("/"))
+    assert crawl.summary.state == "completed"
+    before = sha256_of(crawl.crawl_file)
+    selected = (
+        "pages",
+        "--crawl",
+        str(crawl.crawl_file),
+        "--sort",
+        "title_1",
+        "--fields",
+        "address",
+        "--limit",
+        "1",
+    )
+
+    first = run_cli_process(*selected)
+    assert first.exit_code == 0, first.stderr
+    first_page = first.json()
+    assert (first_page["total"], first_page["items"]) == (2, [{"address": site.url("/")}])
+    cursor = first_page["next_cursor"]
+    assert isinstance(cursor, str)
+    assert cursor
+
+    second = run_cli_process(*selected, "--cursor", cursor)
+    assert second.exit_code == 0, second.stderr
+    assert len(cursor) <= 4096
+    assert second.json() == {
+        "total": 2,
+        "items": [{"address": site.url("/next")}],
+        "next_cursor": None,
+    }
+    assert sha256_of(crawl.crawl_file) == before
+
+
+def test_repeated_flag(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(body='<a href="/b">B</a>'),
+                "/a": Page(body="<p>" + "word " * 100 + "</p>"),
+                "/b": Page(body='<a href="/a">A</a> <a href="/c">C</a><p>' + "word " * 48 + "</p>"),
+                "/c": Page(body="<p>" + "word " * 300 + "</p>"),
+            }
+        )
+    )
+    crawl = crawl_result(site.url("/"))
+    assert crawl.summary.state == "completed"
+    selected = (
+        "pages",
+        "--crawl",
+        str(crawl.crawl_file),
+        "--fields",
+        "address",
+        "--where",
+        "crawl_depth > 0",
+        "--limit",
+        "1",
+    )
+
+    first = run_cli(*selected, "--sort", "crawl_depth", "--sort", "-word_count")
+    assert first.exit_code == 0, first.stderr
+    first_page = first.json()
+    assert (first_page["total"], first_page["items"]) == (3, [{"address": site.url("/b")}])
+    cursor = first_page["next_cursor"]
+    assert isinstance(cursor, str)
+    assert cursor
+
+    second = run_cli(*selected, "--sort", "crawl_depth,-word_count", "--cursor", cursor)
+    assert second.exit_code == 0, second.stderr
+    second_page = second.json()
+    assert (second_page["total"], second_page["items"]) == (3, [{"address": site.url("/c")}])
+    cursor = second_page["next_cursor"]
+    assert isinstance(cursor, str)
+    assert cursor
+
+    third = run_cli(*selected, "--sort", "crawl_depth", "--sort=-word_count", "--cursor", cursor)
+    assert third.exit_code == 0, third.stderr
+    assert third.json() == {
+        "total": 3,
+        "items": [{"address": site.url("/a")}],
+        "next_cursor": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ("--sort", ","),
+        ("--sort=",),
+        ("--sort", "-"),
+        ("--sort", "address,,word_count"),
+        ("--sort", "word count"),
+        ("--sort", "address", "--sort=--word_count"),
+    ],
+)
+def test_malformed_sort(temp_workspace: TempWorkspace, options: tuple[str, ...]) -> None:
+    result = run_cli("pages", *options)
+
+    assert result.exit_code == 2, result.stderr
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (error["level"], error["code"]) == ("error", "invalid_sort")
+    assert error["hint"].strip()
 
 
 def test_unknown_field_in_fields(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
@@ -44,6 +162,42 @@ def test_unknown_field_in_fields(temp_workspace: TempWorkspace, fixture_site: St
         "next_cursor": None,
     }
     assert sha256_of(crawl.crawl_file) == before
+
+
+@pytest.mark.parametrize(
+    ("statement", "matches"),
+    [
+        ("""SELECT address FROM pages WHERE structured_data_types = '["Article"]'""", True),
+        ("SELECT address FROM pages WHERE meta_robots_noindex = 0.5", False),
+        ("SELECT address FROM pages WHERE last_modified = '2015-10-21T07:28:00.000Z'", True),
+    ],
+)
+def test_comparisons_use_stored_values(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, statement: str, matches: bool
+) -> None:
+    article = Page(
+        body='<script type="application/ld+json">{"@type":"Article"}</script>',
+        headers=[("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")],
+    )
+    site = fixture_site(Site({"/article": article}))
+    address = site.url("/article")
+    crawl = crawl_result(address)
+    assert crawl.summary.state == "completed"
+    selected = ("--crawl", str(crawl.crawl_file))
+
+    assert query(crawl.crawl_file, "SELECT meta_robots_noindex FROM pages") == [(0,)]
+    sql = run_cli("sql", statement, *selected)
+    assert sql.exit_code == 0, sql.stderr
+    assert sql.json()["rows"] == ([[address]] if matches else [])
+
+    predicate = statement.partition(" WHERE ")[2]
+    result = run_cli("pages", "--fields", "address", "--where", predicate, *selected)
+    assert result.exit_code == 0, result.stderr
+    assert result.json() == {
+        "total": int(matches),
+        "items": [{"address": address}] if matches else [],
+        "next_cursor": None,
+    }
 
 
 def test_filtered_listing(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
@@ -172,6 +326,36 @@ def test_unknown_column_in_where(home_page_crawl: tuple[Path, str]) -> None:
     assert (error["level"], error["code"]) == ("error", "unknown_column")
     assert "stauts_code" in error["message"]
     assert error["details"]["suggestions"][0] == "status_code"
+    assert "linx schema" in error["hint"]
+
+
+def test_unknown_column_in_sort(home_page_crawl: tuple[Path, str]) -> None:
+    crawl_file, address = home_page_crawl
+    selected = ("pages", "--crawl", str(crawl_file), "--fields", "address")
+    corrected = run_cli(*selected, "--sort", "-word_count")
+    assert corrected.exit_code == 0, corrected.stderr
+    assert corrected.json() == {
+        "total": 1,
+        "items": [{"address": address}],
+        "next_cursor": None,
+    }
+
+    result = run_cli(*selected, "--sort", "-wordcount")
+
+    assert result.exit_code == 2, result.stderr
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (error["level"], error["code"]) == ("error", "unknown_column")
+    assert "wordcount" in error["message"]
+    assert re.search(
+        r"\b(?:unknown column|no (?:such )?column|"
+        r"column\b[^.]*\b(?:does not exist|(?:was )?not found|is (?:absent|unknown)))\b",
+        error["message"],
+        re.IGNORECASE,
+    ), error["message"]
+    suggestions = error["details"]["suggestions"]
+    assert 1 <= len(suggestions) <= 5
+    assert suggestions[0] == "word_count"
     assert "linx schema" in error["hint"]
 
 

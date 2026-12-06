@@ -18,6 +18,8 @@ from openlinx.output.paging import (
     project,
     select_fields,
 )
+from openlinx.query.columns import unknown_column
+from openlinx.query.sort import SortKey
 from openlinx.store.page_records import PAGE_COLUMNS
 from openlinx.store.records import LATEST, CrawlFile, IssueType, Priority, RuleCategory
 from openlinx.workspace.discovery import resolve_workspace
@@ -138,35 +140,38 @@ def pages(
     cursor: str | None = None,
     fields: str | None = None,
     where: str | None = None,
+    sort: tuple[SortKey, ...] = (),
 ) -> Page:
     """Return one window and the total of matching Pages from the selected Crawl."""
+    from openlinx.query.page_cursor import decode_page_cursor, encode_page_cursor
     from openlinx.query.where import parse
     from openlinx.store.query_pages import pages_in
     from openlinx.store.reading import reading_selected
 
     chosen = select_fields(fields, PAGE_FIELDS)
     expression = parse(where) if where is not None else None
+    order_by_column: dict[str, SortKey] = {}
+    for key in sort:
+        if key.column not in PAGE_FIELDS.available:
+            raise unknown_column(key.column, PAGE_FIELDS.available)
+        # Ties on a column cannot be broken by sorting on that column again.
+        order_by_column.setdefault(key.column, key)
+    order_by_column.setdefault("address", SortKey("address"))
+    order = tuple(order_by_column.values())
     crawl_file = _crawl_file(request)
-    selection = {"crawl": crawl_file.id}
+    selection: dict[str, Any] = {"crawl": crawl_file.id}
     if where is not None:
         selection["where"] = where
+    if sort:
+        selection["sort"] = [(key.column, key.descending) for key in sort]
     bound = fingerprint(PAGES, selection)
-    after: str | None = None
-    if cursor is not None:
-        keyset = decode_cursor(cursor, bound)
-        if not isinstance(keyset, list) or len(keyset) != 1 or not isinstance(keyset[0], str):
-            raise invalid_cursor()
-        after = keyset[0]
+    after = None if cursor is None else decode_page_cursor(cursor, bound, len(order))
 
-    window = limit + 1 if limit > 0 else 0
     with reading_selected(crawl_file) as connection:
-        total, found = pages_in(
-            connection, after=after, limit=window, fields=chosen, where=expression
+        total, items, anchor = pages_in(
+            connection, after=after, limit=limit, fields=chosen, where=expression, order=order
         )
-    items = found[:limit]
-    next_cursor = (
-        encode_cursor(bound, [items[-1]["address"]]) if limit > 0 and len(found) > limit else None
-    )
+    next_cursor = None if anchor is None else encode_page_cursor(bound, anchor)
     return Page(project(items, chosen), total, next_cursor)
 
 

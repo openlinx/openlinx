@@ -3,7 +3,6 @@
 import operator
 import sqlite3
 from collections.abc import Callable
-from difflib import get_close_matches
 from typing import Any
 from typing import cast as type_cast
 
@@ -20,20 +19,22 @@ from sqlalchemy import (
     Text,
     and_,
     cast,
+    literal,
 )
 from sqlalchemy.sql.functions import Function
 from sqlalchemy.types import TypeDecorator
 
 from openlinx.naming import COMMAND_NAME
-from openlinx.output.codes import INVALID_WHERE, UNKNOWN_COLUMN
+from openlinx.output.codes import INVALID_WHERE
 from openlinx.output.diagnostics import OpenLinxError
+from openlinx.query.columns import unknown_column
 from openlinx.query.where import And, Contains, Expression, IsNull, Value
 from openlinx.store.types import Flag
 
 _CONTAINS = "openlinx_contains"
 _SQLITE_INTEGER_MIN = -(2**63)
 _SQLITE_INTEGER_MAX = 2**63 - 1
-_COMPARE: dict[str, Callable[[Column[Any], Value], ColumnElement[bool]]] = {
+_COMPARE: dict[str, Callable[[Column[Any], ColumnElement[Any]], ColumnElement[bool]]] = {
     "=": operator.eq,
     "!=": operator.ne,
     "<>": operator.ne,
@@ -62,13 +63,7 @@ def compile_where(expression: Expression, table: Table) -> ColumnElement[bool]:
     name = expression.column.lower()
     column = columns.get(name)
     if column is None:
-        matches = get_close_matches(name, list(columns), n=5)
-        raise OpenLinxError(
-            UNKNOWN_COLUMN,
-            f"The queried view has no column {expression.column!r}.",
-            hint=f"Use {COMMAND_NAME} schema to list available columns.",
-            details={"suggestions": [columns[match].name for match in matches]},
-        )
+        raise unknown_column(expression.column, (candidate.name for candidate in columns.values()))
     if isinstance(expression, IsNull):
         return column.is_not(None) if expression.negated else column.is_(None)
     predicate: ColumnElement[bool]
@@ -83,7 +78,8 @@ def compile_where(expression: Expression, table: Table) -> ColumnElement[bool]:
                 f"The --where integer for {column.name!r} is outside the SQLite INTEGER range.",
                 hint=f"Use an integer from {_SQLITE_INTEGER_MIN} to {_SQLITE_INTEGER_MAX}.",
             )
-        predicate = _COMPARE[expression.operator](column, value)
+        # Filter literals compare with stored values. Column bind processors encode new writes.
+        predicate = _COMPARE[expression.operator](column, literal(value))
     return and_(column.is_not(None), predicate)
 
 

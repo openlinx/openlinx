@@ -213,7 +213,7 @@ def _command_help_hint(command: str) -> str:
 def _usage_hint(error: ClickUsageError, command: str | None) -> str | None:
     # Click omits the context when a token is missing its option value.
     command = error.ctx.command.name if error.ctx is not None else command
-    if command is not None and command in _PAGE_QUERY_COMMANDS:
+    if command is not None and (command == "pages" or command in _PAGE_QUERY_COMMANDS):
         return _command_help_hint(command)
     if command != "sql":
         return None
