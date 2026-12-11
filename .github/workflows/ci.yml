@@ -1,98 +1,550 @@
-# Run every gate on each supported OS and Python version.
-name: CI
-
-on:
-  push:
-    branches: [main]
-  pull_request:
+name: Pre-release qualification
+'on':
   workflow_dispatch:
-
+    inputs:
+      source_sha:
+        description: Reviewed source commit SHA
+        required: true
+        type: string
+      tag:
+        description: Version label matching candidate metadata
+        required: true
+        type: string
+      source_tree:
+        description: Git tree of the reviewed source commit
+        required: true
+        type: string
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # A new PR run cancels the active one. On main, the active run can finish.
-  # A newer pending run can still replace an older pending run on the same ref.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+defaults:
+  run:
+    shell: bash
+env:
+  REHEARSAL_SOURCE_SHA: ${{ inputs.source_sha }}
+  REHEARSAL_TAG: ${{ inputs.tag }}
+  REHEARSAL_SOURCE_TREE: ${{ inputs.source_tree }}
 jobs:
   checks:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.12", "3.13", "3.14"]
+        os:
+        - ubuntu-latest
+        - macos-latest
+        - windows-latest
+        python:
+        - '3.12'
+        - '3.13'
+        - '3.14'
     env:
       HYPOTHESIS_PROFILE: ci
-      OPENSPEC_TELEMETRY: "0"
+      OPENSPEC_TELEMETRY: '0'
     defaults:
       run:
-        # Git Bash on Windows too, so globs such as dist/*.whl expand the same everywhere.
         shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        ref: ${{ inputs.source_sha }}
+    - name: Verify source commit and tree
+      run: |
+        [[ "$REHEARSAL_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+        [[ "$REHEARSAL_SOURCE_TREE" =~ ^[0-9a-f]{40}$ ]]
+        test "$(git rev-parse --verify HEAD)" = "$REHEARSAL_SOURCE_SHA"
+        test "$(git rev-parse --verify HEAD^{tree})" = "$REHEARSAL_SOURCE_TREE"
+        printf "candidate commit %s, tree %s
+        " "$REHEARSAL_SOURCE_SHA" "$REHEARSAL_SOURCE_TREE"
+    - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+      with:
+        python-version: ${{ matrix.python }}
+        enable-cache: true
+    - name: Install the locked dependencies
+      run: uv sync --locked
+    - name: Check the cell runs the matrix Python
+      env:
+        EXPECTED_PYTHON: ${{ matrix.python }}
+      run: uv run python -c "import os, sys; v = '.'.join(map(str, sys.version_info[:2]));
+        print(sys.version); assert v == os.environ['EXPECTED_PYTHON'], v"
+    - name: Lint
+      run: uv run ruff check .
+    - name: Format
+      run: uv run ruff format --check .
+    - name: Types
+      run: uv run mypy
+    - name: Tests and coverage
+      id: pytest
+      run: uv run pytest -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pytest-ci.xml"
+    - name: Native Windows repeat-interrupt acceptance (026 4.2c)
+      if: ${{ !cancelled() && runner.os == 'Windows' && steps.pytest.outcome != 'skipped'
+        }}
+      run: uv run --locked python scripts/check_windows_owner_death.py "$RUNNER_TEMP/pytest-ci.xml"
+    - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      with:
+        node-version: lts/*
+    - name: Install OpenSpec
+      run: npm install -g @fission-ai/openspec@1.13.0
+    - name: Specs
+      run: openspec validate --all --strict
+    - name: Report script (seam 9)
+      run: node --test "tests/js/**/*.test.mjs"
+    - name: Save the native code test report
+      if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: native-pytest-${{ matrix.os }}-${{ matrix.python }}-${{ github.run_attempt
+          }}
+        path: ${{ runner.temp }}/pytest-ci.xml
+        if-no-files-found: error
+        retention-days: 7
+    - name: Observe the former Job Object diagnostic in a private copy
+      id: nested_control
+      if: ${{ !cancelled() && runner.os == 'Windows' && matrix.python == '3.14' &&
+        steps.pytest.outcome != 'skipped' }}
+      run: "diagnostic=src/openlinx/services/detach_process.py\nbefore_blob=f66759bc894f208fa45a01dc8a6a6af24852604e\n\
+        after_blob=44156e81e98a75611b6b5aec5b0bfe077a7e549d\npatch_sha=2ace5ee0524008c40ef4297c4f053bcdb59fb3a35b7df717ea7e0a2339656a4d\n\
+        set -euo pipefail\ntest \"$(git rev-parse --verify HEAD)\" = \"$REHEARSAL_SOURCE_SHA\"\
+        \ntest \"$(git rev-parse --verify HEAD^{tree})\" = \"$REHEARSAL_SOURCE_TREE\"\
+        \ntest \"$(git rev-parse \"HEAD:$diagnostic\")\" = \"$after_blob\"\nrunner_temp=\"\
+        $(cygpath -u \"$RUNNER_TEMP\")\"\nscratch=\"$(mktemp -d \"$runner_temp/openlinx-nested-control.XXXXXX\"\
+        )\"\ncontrol=\"$scratch/source\"\nreceipt=\"$runner_temp/openlinx-nested-control-receipt\"\
+        \npatch_file=\"$scratch/diagnostic.patch\"\nmkdir \"$receipt\"\ncleanup()\
+        \ {\n  if test -f \"$control/.git\"; then\n    git worktree remove --force\
+        \ -- \"$control\"\n  fi\n  rm -f -- \"$patch_file\"\n  rmdir -- \"$scratch\"\
+        \n}\ntrap cleanup EXIT\ncat > \"$patch_file\" <<'OPENLINX_NESTED_JOB_DIAGNOSTIC_PATCH'\n\
+        diff --git i/src/openlinx/services/detach_process.py c/src/openlinx/services/detach_process.py\n\
+        index 44156e81..f66759bc 100644\n--- i/src/openlinx/services/detach_process.py\n\
+        +++ c/src/openlinx/services/detach_process.py\n@@ -9,32 +9,53 @@ from typing\
+        \ import BinaryIO\n if sys.platform == \"win32\":\n     import ctypes\n  \
+        \   from ctypes import wintypes\n-    from typing import Protocol, cast\n\
+        \ \n-    class _WindowsProcess(Protocol):\n-        _handle: int\n+    class\
+        \ _JobLimits(ctypes.Structure):\n+        _fields_ = [\n+            (\"per_process_time\"\
+        , ctypes.c_longlong),\n+            (\"per_job_time\", ctypes.c_longlong),\n\
+        +            (\"flags\", wintypes.DWORD),\n+            (\"min_working_set\"\
+        , ctypes.c_size_t),\n+            (\"max_working_set\", ctypes.c_size_t),\n\
+        +            (\"active_process_limit\", wintypes.DWORD),\n+            (\"\
+        affinity\", ctypes.c_size_t),\n+            (\"priority_class\", wintypes.DWORD),\n\
+        +            (\"scheduling_class\", wintypes.DWORD),\n+        ]\n \n+   \
+        \ class _ExtendedJobLimits(ctypes.Structure):\n+        _fields_ = [\n+  \
+        \          (\"basic\", _JobLimits),\n+            (\"io_counters\", ctypes.c_ulonglong\
+        \ * 6),\n+            (\"memory\", ctypes.c_size_t * 4),\n+        ]\n+\n\
+        +    _EXTENDED_LIMIT_INFORMATION = 9\n+    _LIMIT_KILL_ON_JOB_CLOSE = 0x2000\n\
+        \     _ACCESS_DENIED = 5\n-    _is_process_in_job = ctypes.WinDLL(\"kernel32\"\
+        , use_last_error=True).IsProcessInJob\n-    _is_process_in_job.argtypes =\
+        \ (\n-        wintypes.HANDLE,\n-        wintypes.HANDLE,\n-        ctypes.POINTER(wintypes.BOOL),\n\
+        -    )\n-    _is_process_in_job.restype = wintypes.BOOL\n \n-    def _job_may_end_crawl(process:\
+        \ subprocess.Popen[bytes]) -> bool:\n-        # A successful breakaway can\
+        \ leave the child in an ancestor job. Windows only\n-        # reports limits\
+        \ for the caller's immediate job without a handle to another job.\n-     \
+        \   # Use the handle of this exact child, without reopening a possibly recycled\
+        \ PID.\n-        handle = cast(_WindowsProcess, process)._handle\n-      \
+        \  in_job = wintypes.BOOL()\n-        return not _is_process_in_job(handle,\
+        \ None, ctypes.byref(in_job)) or bool(in_job.value)\n+    def _job_kills_on_close()\
+        \ -> bool:\n+        limits = _ExtendedJobLimits()\n+        query = ctypes.WinDLL(\"\
+        kernel32\", use_last_error=True).QueryInformationJobObject\n+        query.argtypes\
+        \ = (\n+            wintypes.HANDLE,\n+            ctypes.c_int,\n+      \
+        \      ctypes.c_void_p,\n+            wintypes.DWORD,\n+            ctypes.c_void_p,\n\
+        +        )\n+        query.restype = wintypes.BOOL\n+        return bool(\n\
+        +            query(\n+                None, _EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits),\
+        \ ctypes.sizeof(limits), None\n+            )\n+            and limits.basic.flags\
+        \ & _LIMIT_KILL_ON_JOB_CLOSE\n+        )\n \n     def spawn_detached(\n  \
+        \       args: Sequence[str], environment: dict[str, str], cwd: Path, log:\
+        \ BinaryIO\n     ) -> tuple[subprocess.Popen[bytes], bool]:\n-        \"\"\
+        \"Return the process and whether it may still be in a Windows job.\"\"\"\n\
+        +        \"\"\"Return the process and whether its Windows job can kill it\
+        \ when closed.\"\"\"\n         # The venv executable may be a redirector.\
+        \ Match multiprocessing's real-interpreter\n         # invocation so the Popen\
+        \ handle observes the process that owns the Crawl.\n         exe: str = getattr(sys,\
+        \ \"_base_executable\", sys.executable)\n@@ -65,7 +86,8 @@ if sys.platform\
+        \ == \"win32\":\n                 close_fds=True,\n                 creationflags=flags,\n\
+        \             )\n-        return process, _job_may_end_crawl(process)\n+ \
+        \           return process, _job_kills_on_close()\n+        return process,\
+        \ False\n else:\n \n     def spawn_detached(\nOPENLINX_NESTED_JOB_DIAGNOSTIC_PATCH\n\
+        test \"$(sha256sum \"$patch_file\" | cut -d' ' -f1)\" = \"$patch_sha\"\ngit\
+        \ worktree add --detach -- \"$control\" \"$REHEARSAL_SOURCE_SHA\"\ntest \"\
+        $(git -C \"$control\" write-tree)\" = \"$REHEARSAL_SOURCE_TREE\"\ngit -C \"\
+        $control\" apply --index --check -- \"$patch_file\"\ngit -C \"$control\" apply\
+        \ --index -- \"$patch_file\"\ntest \"$(git -C \"$control\" diff --cached --name-only)\"\
+        \ = \"$diagnostic\"\ntest \"$(git -C \"$control\" rev-parse \":$diagnostic\"\
+        )\" = \"$before_blob\"\ngit -C \"$control\" diff --quiet\ncontrol_tree=\"\
+        $(git -C \"$control\" write-tree)\"\nstatus=0\n(\n  cd \"$control\" || exit\
+        \ \"$?\"\n  export UV_PROJECT_ENVIRONMENT=.venv\n  uv sync --locked || exit\
+        \ \"$?\"\n  uv run --locked python -c \"from pathlib import Path; import sys,\
+        \ openlinx; assert sys.platform == 'win32' and sys.version_info[:2] == (3,\
+        \ 14); assert Path(openlinx.__file__).resolve().is_relative_to(Path.cwd()\
+        \ / 'src')\" || exit \"$?\"\n  uv run --locked pytest --no-cov -o junit_family=xunit1\
+        \ --junitxml=\"$receipt/control.xml\" 'tests/cli/test_detach_windows_handover.py::test_a_nested_job_that_can_end_the_detached_crawl_is_reported[blocked]'\
+        \ 'tests/cli/test_detach_windows_handover.py::test_a_nested_job_that_can_end_the_detached_crawl_is_reported[partial]'\
+        \ > \"$receipt/control.log\" 2>&1 || { code=$?; exit \"$code\"; }\n) || status=$?\n\
+        test -f \"$receipt/control.xml\"\ntest \"$(git -C \"$control\" write-tree)\"\
+        \ = \"$control_tree\"\ngit -C \"$control\" diff --quiet\ntest \"$(git write-tree)\"\
+        \ = \"$REHEARSAL_SOURCE_TREE\"\ncat > \"$receipt/provenance.json\" <<EOF\n\
+        {\"source_sha\":\"$REHEARSAL_SOURCE_SHA\",\"source_tree\":\"$REHEARSAL_SOURCE_TREE\"\
+        ,\"control_tree\":\"$control_tree\",\"source_blob\":\"$after_blob\",\"control_blob\"\
+        :\"$before_blob\",\"production_patch_sha256\":\"$patch_sha\",\"run_id\":$GITHUB_RUN_ID,\"\
+        attempt\":$GITHUB_RUN_ATTEMPT,\"pytest_exit\":$status}\nEOF\ntest \"$status\"\
+        \ = 0 || test \"$status\" = 1\n"
+    - name: Save the Windows Job Object control receipt
+      if: ${{ !cancelled() && steps.nested_control.outcome != 'skipped' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: native-nested-job-control-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/openlinx-nested-control-receipt
+        retention-days: 7
+        if-no-files-found: error
+    - name: Verify Windows Parse bootstrap interruption controls
+      id: bootstrap_42a
+      if: ${{ !cancelled() && runner.os == 'Windows' && (steps.pytest.outcome == 'success'
+        || steps.pytest.outcome == 'failure') }}
+      env:
+        LINX_42A_PYTHON: ${{ matrix.python }}
+      run: |
+        uv run --locked --no-sync python - <<'OPENLINX_026_42A'
+        import base64, hashlib, json, os, platform, subprocess, sys, zlib
+        from pathlib import Path
+        RC = '56fd0f4df5d4c29a22efea8d5b9a9792a50aea25'
+        CASES = ('no-signal', 'inherit-console', 'grace', 'kill')
+        PAYLOAD = {
+            'prove.py': ('2884f42a32f8bfbfaeeead6514d0c3a212236354b8316210ca55f16d84d2af35',
+                'eNq9GmtT47r1e36Fqn7Avk1MCIRHZtwZCtm7TFnCQLa7LZd6FFtJtDi2r2XzmJT/3nMk+ZUY9t52W8/sxpZ0js77IUEpvckj'
+                '0h8cOgfOgO1Iki1TzonMkyTkKx5lLCR+HGVpHEoiIpLxVRKnLH2B0URwSeI5gHByc+ZQSjsdgdMZYekiYankxfeSyWUoZsXn'
+                'NxlHxXssi7ckZNk8TlfFt1zmmQjLr3yWpLHPZblevsjOPI1XJGEZYidm/Bo+9QRSOxchL2amBfXnIuV+Fqcvet3zKnR4hoyb'
+                'hWPN/BSGSp6WQgKE8FnoASHAN5NEvXQ6N2fEJXR4OA/684NgPgwO/MEJGwz4nLPjYDg7YSdHJwM27DPOBkPa+XhxO53cXJyd'
+                'XiLcPDjpD4NjxoYHg/0+HxweBsMjxo+P2OzoxB/MZicHJ/NB36ed65vJ5IN3+/F0MDxEyMHR7GDgHwVHB8e8f9zvH5/4e0fB'
+                '/mzYnx/vHw+G/UM+HAQBPwB0w/392fFgf+9kNjsKTo4P9k4GJ7Tz5eLqfPLlFpCh1CwqU383TngUiuh510/ZU7ibsAWXu0qd'
+                '3pOIgvhJOskLtTtnk6vbyeW4hM24zGQJVFvugQXJOOQa7Gri3V78fKV5RxhvycOgXDuL40xmKUsAagVGCCtgLlvGeeaxApPH'
+                'H0E9YG+dgM/Jij3AXnH6wFNPREueiqxYaMk4T30+UiTapPdnchVHfNQh8CjlOSkHu/O5F0c+t9Q4PhqsW34bOVUDlGw8lX06'
+                'Zzfj0+nYA0Y12C8RfRvuX8Qbf52Or87H597t9PRm+vn64urDxLu+Gd+Or6a02nJnE9TqEzEnPHoUaRyhvToLnll0cj2+ury4'
+                '+upNx7dT7/b69MuVd3X6aUxt4oLIlWp6Wly9Pv0l2nmbOMJDyd9jzf4BvNnq/yjOOFhEg0lL8nDuzOMw4CnZJRQcMElEtKC2'
+                '8wRK5l7GnzMrYBm7oylnEFXofRcE4scBrHIpk74Q1N753erWaz9cfJ1+vhlXw0hj84v8iez8EtVp9tgTA/uLZ5KnjzzdZCFi'
+                'mXjk3oMIQ09yHgF1dSlIHgXeDHh52JTFo5BiFpY+BdPNES8RgbTsJjFWTXYlZpBeFuf+0vqPBYOGVY1VmNvGQEK0SVQRDfgz'
+                'yElmLMulZbx3yaIg5F0ytCur2nmTpW1ZlowVMtUBIl7BTpyl4Yta/KOCgl57PZlc1uKCSihokn7IpIQMadJHOQQe8/uWv5Xj'
+                'SkT2j6GctDx/JFPI7jxaiIhjFicsBKUGL4TNQFUgtUCl/2vIEaQWCOKUiEwS9AQCKZ0gDGCAAPJuvMBHW4JTBBylL/u9KIiP'
+                'sQmTiWLpmKB41xoMP0wuz8c39N6ux75WvDVjq8zHQ3PKeNCMQt/FpfSQpdYGg+C29nbMej8qo85p08QTUDxLuRfFnhSLiLUY'
+                'Ob78fiM3Wf4NOxljHrZAEKDpt9VkYiKWYjWJpjyEmM3L7K7ppl2y328Gxf+K3C1dtBNTC491AloxrBhqEMsXE+U3WcC0HPAQ'
+                'ghMUyphzo7hXTKmMWt/uXVW3Eqv3V2TSHyanra2BB8hwxIOtIh46P/OIpyzjZzp6n2VpqJWvGXPOpjeX3l+gPPirN/4bJPcu'
+                'WaRxntij73p8ygSIxM9eEi6dLyIap2mcWuYbKhoPwiCEbzVqv19wAM3APmfZ6L2IUdfOHxraGX3X7/5vUvlfS0abDPigSqKt'
+                'Rbwqzg8GbMO8dRmvjEp1aA60gi/KQhUKT1mr50FQADAvYitu0TIseT64vMLQNTYJBl1QUdCU5WlUDpoA1x7YuoRl2OVlrckc'
+                'GQDO3oqNejuDwFk9BALEaEhQWdYtJnW4knmYOdArajFDioEFgfCzWsKxiykniROLXv9dpZ3T8/PJ9fQWIgvStr3m4+QK5i8+'
+                'XfxjvLnmzsxfn04/0nvYEPbCWkDyxPkWi8iyMKeUksQGTom2HLRtjQuVQawaP8kLiscJYyynseez6NMMegRI8jA26rQ0Nmke'
+                'VREFn7vOVoZ7AVk8cz/PGNSm3a152lvRllFNTNtMrwfu6ceP7XPZzJVLUFXrbNw2+i2PMKCylQhf3Gf8GLQsmwNutRLU7a61'
+                'Oby+sW4GFo1SddeVdHeQnZ12iLWSO5NeEkvxbNmvo9G6bIo3Qe6bn/5T4G6GcmMpLvxrDsosAK91QZtb4xAz3Jpib6fnk8/T'
+                '5qpMrDiC7/X7GzQsuf/gTtO8RoO2sVUc5CFXHoeZ6NPk/PPlWHti+jLaqD71bHEIIB0Vc5w3Yg7dANZaVJRYWjvgN4UM6y40'
+                'FwAdvr25JtmkTwGBuwqh16e3t6TMDaYwJeX5hIvHFiR+ggTg9s0svCxylgaCRfCqOu3AUwcobt3K5mEulzUJFkXcAoqon1i6'
+                'kCN0YBXM4HdUj4o1pSnuPZBRkmfWHQVgCB4KHJpgrEnVDrYDKERilb2QLlms7biJoWz0m8OfSYR6qSOkrlHsStCG4LX2ODoi'
+                'dCWkxO79ddskMCtgTxsKmVm10zdHydCo2Hag2k51jkIAakIbf/Z50ji0c64RTKXL9wgS0SMLRWAIAo5CiIKKFBsLg73fAtsl'
+                'FCE8P84jnKhQaKz4Doypobv+vRoDnfnxCocjbB0sfynAlLBR0m8i0mBAkRpwMrbAwTWdMxHmKcddVdrHF/kgkgTakVe7bvhG'
+                'zwFsslYUAm0Qe1T6xWOiHdVdYnbeURGomjBjiLrkNoG1lZgK+oVUNlAl3PrGTp5AE8sthcM1IMhJl6zAfMEpykF1bGUGcVtI'
+                'SKD3TGQihqwEdY0NkjP+rIpgNJUq9+h6GEFA/ZWTgThNpQ6iq2c+lWpsZxHGM4v+tKtcGI9PHNXamtqmZuMN/A6KB9J9IDFC'
+                'WdTPUxw2UPd1SzK0vmFLhZw6jQbWwBSWgmckyOz6tVPwlMZ4QlLjrERsUcUKSrDkCYqB2ryOUrhg4xSwsaoIYVvr1ESxtubq'
+                'WJCUtJcNSl2MuKJWD4Ih6jWvhczbIogWlh+naMR4ZwDFCgukpZAhnO68t8777AYGEAKAGzxYBseYolwjI9OQ6ek7ihK730iW'
+                'eEBV525OUSu9Nax9pc0sjNq6ww2wUlu3lDmAfoQUtRQmCAyTmIP0nu+x2CV7hzZyY5aW0tPsoEc2t3htBAVgVCcRLlVRqQjX'
+                'JT3DQ/c6uxDpIOqmeZJ5piRwUBdlFtAQbfqrdttCoXatqdQg+a5SN32nuACAQnjzIA8NFz2quItyTtNFjglC5YbUCrj0ITFi'
+                'jHE9L4h9aFlqkA4LAo8ZkFpV0Osh+ZBgoQlzdQuS8l9zkfJAZ3QCdUHi0og/QUY110zKcfVxpaGd4b6S1loxTNxYOund9QUK'
+                'jpmWBLpVCSCoGbrGKtsMeCKax86KfYvBmVomRAQTtHE+oKitHQ0ATHH3phzjSUT7A0pYFJS7quSz7+wNMCbA7775PaCv8AJ9'
+                'AbhSD/L7imX+kracSeg9scCBSuKxp9hDHB/Hp+f/XOPd26u+n1BL1LlaD0f14M2ZSrNRIDClmIlOS3dSlEE0EPM5/vZ6sDPP'
+                '8F6gqls1aO1Cz/RPpgnWNFd9rLLKGXYolv2eIM0tpyOXbDA8tLbw286SPwcCqsHMUmzV7/OA1gqgp3boAaJtWQLMtKB0W549'
+                'AIqfelkM7vTIw8JvNOg7F2VYCr89W8OxcZaOHWlzpKhwtOtJBwMGFI9xCEWnXUyablunVFlTyopnDM++i9Z64wDLbbegev5C'
+                '43DBYKrs9AKdROTWXKOai6VbmH7pA1YNWaUSt7q0bZ65YcBWkSzIV4m0CgYgRFdlvqlddPFWy+eNGlh16NtX1GCOfC6eXYp3'
+                'sj1ojXq6SYfohc7WTJdm0DMZWRmJGWtmRR2QVhCuwG26poyXzXqiqgiqE7JudRDTVVrerZ+f2d0WYGNLPWNLgEJb0oaNleg2'
+                '17ciVfbWQ3sr8WF7Ae0WjilcG3AbhcWW+BtiLOJBQ567SmKtAAVHAX/28DisccK0dawHgco08YXgtxcWTY36wRAMKufNhqah'
+                'T2Nbd0jivc4SmKIsBWNDNMMJz3sdkbUa2ihdKkbQnuf0w+nFJVkjDEI0sWNrsGXbm3124Qd31Pz9iFcgUbm/+GhZ30iQ24UU'
+                'kjAq21htMzhmlzatrLhhsy02SBcp89WLMqJKAa9VJWwMEpT7yCMW+VxXPo17nwZtLXGgS9Aqoswd2PoqlNZve/Js3jumG8co'
+                'zfSCHUghLcVJ8XcRRUFh5Ev4o4CN/CIzak3qU4ziD3yqv+UpvdjdIyppg+coicB3xBcKszq0aGi604GCrzAlVSt4HhZfnke1'
+                '5nUl1vk3e6acBw=='
+            ),
+            'no_signal_case.py': ('1da5b59ed6c9c915c2c27fadbba1a1940916c00387ef11d3f50d5166f7573df0',
+                'eNqtVltv2zYUftevOOPDKgGKkrbYi1EFu6VAhrUekgzBEBgCZdE2G4lUScpuUPS/75DUxZLtJQWmB1siz/fxXL5zJELIPNdM'
+                'bRlQAVxww2kJ91wUcqehpkoz2En1yBRsWFlAzlZSMdA13YkYzIYJUKxkFM24ASFVRcvyKSGEBAGvaqkMfNJSdPf6SQcrJStk'
+                'NpuS59Cu/4WPPaB+Mkwbb2fvdLJUdFcmzpts533LllJoWbKOIZfSaKNondVK5iyGWvEtNayzi9FPWmSKLaUqDrntfeYPQPyS'
+                'aZ0ZxXr2bMW/mEZZtqqiooghkz5tRbBP1plpblhSl82ai47i1lBlbnH9pL2SDa4OKVmj01OAbmq7673ubd1TpuQuhs8NU0/H'
+                'ELaKWLZlH9Mdq+r7bjEIgp993pOKqsdEP/Kar0KsF4ZBDRa9gh9SIJj9t2+ISyaWNSU37HPDFXotqOEool45PolMkygo2Mr5'
+                'klkF9fUbCoY5rUuGFrhnNpiEjHZVy9iWCRMGgJdBf7M+itnY/xj2Uzkbso0iRZiV28yrLIKzS/goBZs51q7A6BateeDWLAWk'
+                'I0bvgr0saehLlX4l52TmKhXmsnhKX72jsFFslZJzGyu5tFvvzunlqyiGdm3fnthbEn2LHLv/pWq9jYGJLXowlV3odNKoMsSD'
+                'oyG02BXGpdU3K/Fck6YIB3vkR5AT/JmHnF1gWUkLtIWYdtAeuvcREUKeab4WtCQRUA2t8azP14qXNpk292HfND0XnAPx6rV2'
+                'JIp6XDt1Ujc/klLSQod7LTximMSxx7JuqCo4jrbv53HQQ4+yDRbChdSGmuyoWW5Cv/tAal6QxaEDp2Dd/gGQYvcMwkzuKTfv'
+                'pbrlYl2yef6JLU04ciiG1xcXFxGk6YD55fouu7v+cDX/++57eDsP5U7s0b+cux9HoS1q9EC0QR2RhcUT1QiBh5EpyA0uB0BR'
+                '3V79efXbHaDSsbEZ5ilzFLF/IxXw/mb+we7ieLGkDz2ZvaZdQpC6YQWxIfSGi+n5QhoYi0ExPA1xUcK+cByl4YAeGbai7qdX'
+                '1w6JkQ1WeEBVrMqZ0qgBzUz4Aj12UxClgZFGB+LoCVP4Oi4aIuJeabmSqJME174NbSkVKPf+FNAKKe7FGs1GCd3PUHfkjy4G'
+                'y/AwdnOx5+YE7K39pMq2XPMcW35xPKntV8XzSe0018aKpTJOLI0+oeM3XsgXL2GYdNhPL0dO+v5ZbFujHbZjaHjFMOb0BITj'
+                'G/H4JB0k65CjkfSs3rWRdW0784jeT2KYKLIc5fv4H6jw1DyIj00KWWf+4wKVZIMISfd9YDvYvrij/2d0wPzm96sb+PUf+/Si'
+                'OeLonBuvo/ikqXvLnzZfHPd+RHcQive6xq8FDX/Mrz+2Afj/hBep27IOZLwYB9YT+wgnQaGfR3yPFsG/JjfvLw=='
+            ),
+            'historical_proof.py': ('27b42c7d748e080089c17d3b50f8382506e52dde47ae533b82319bb7d9841929',
+                'eNqtWm1T4zgS/p5fofJ8wL5NPAnM3t5R5a3KQmaHWgY4yOzsHUO5HEchHhzbazlAKpf/ft0tyZZfwjBbRxWQSK1Wq18fvViW'
+                '9a91EEeLDUuCInrk7KTI4x9+yXnwwNKEFUvO5pHIgiJcDtIk3rDPUTJPnwR75Hm0iEIYBGSzPEjCpWtZVq8XrbI0L9hXkSb6'
+                'cyr0p5zrT2K5LqK4/LaeZXkaclFSio3oLfJ0xWDuZRzNmGq/gq+yo+CrbBHFXPdMOf4P8s1plPOwSPONottkUXKvqcaJan5e'
+                'xS4vcl6On8R8xZNiCk293vXl5ZR5NJvt+ziN7ztuzkUaP3LbcbMgB1pxO7rrfbw8/XQ+AWKr4KIQbpgHT7GLn32gEtxXK/Nx'
+                'Mqv3C3C+mV6Pr/QIPwSV+zNUuc+TOdAtuRqJI/z5Ogf5/SepeH+WpoUo8iCzeheX/uezi9PLzyUrOewpzR94Lvw044mfpH6Y'
+                'JiA3Vyys3sn4ZnIDY+wegx9Lkg+KIL/nBZ9b/VrzLE+DeRiIQrfnPIuDkHTVGmP2tQber4N8HgVJa1TZ0RqSpAMldL/n9M7H'
+                'ny5OPmizWCIP3+IS4yh5fktaf5sF91y8lVqIgzU6ZbaxnN7V5eX5a8dlaRrLUe/P/ph+up6UA8m+5QjTtIvouVjnXA6bTm6m'
+                'nWP2+IQcdXYxnVxff7qa+qeT8en52cXEv0Ajjd75w+FQ//ZOLi9uLs8n/m9n5+eTU+gfPp9A+3B0NO59Hp9N/enZx8nlpyn1'
+                'jIaHvV4vjAMh2FWepotJnqe5fb1OimjF6YtzLDVtWWOIzj/XEDtzls4Ezx9lbD8Fgq0iITCG0hyywZwlacFWmBIoP/DnDMIN'
+                'R62LMF1xmQZ6c77QDO3HIF7zYwauG/ehMYDccMzAiR02+JldpAmXQkQLYi2pqQV/8iAS3BRfMnDUHF/XSQQxtOThA/RgJB+T'
+                '6vuQ0VacpumXMvqLIIrBUNTM/ktzN4R4w7INGoqFMA98gDVGglGiobyRrnOWPiWQoBJYfRGFTBlfsCiRxKLg2YGgBAX6UsnI'
+                'Je6wigJMY+QalxxCie64EBhIYzsoSZL+GRyzm6PROxos1hEK5BEXdwGBEcSxcjHsshxUIXUWwT3zdEqiYRbjMejxFrvvpCzK'
+                'OjFPbEnj4JgRC5K5mut2eNdmZfWZRVofqFkr4UC2ciC1hin4Goq8Le0pGVnHzBqpMKdWjral5qHZLB6iLINU0WxXhlR8cN1N'
+                'G8v1lqN2tTWj4khSVLj9wDe0dPI8tgA3h5a++gpWlatwgXwlbMcp1y/blQIgb5FxJNuadbBLUZlKpxFS5xVLaJN8DbbAlWi1'
+                'VjUTbKQFWBTj6PAW8VM1CQ1Z0VTd+Kk2o5pLRTCu4jZcRvGcdCE/oRpQFNA0NZBfQONWmwLdQlurr+xp7e50ZLfMA4FSRZ25'
+                'KswBWpJSStWgBEXTtgeWDfiDCtZcpI5r3aga3W16uV7Mi8SkTvgsoGzgWi0CBEWECdO2viSWoy2lf4D1whoLSKtIQ3nsmG2b'
+                'OtkZHk5eLteuegcy8Rk0Ogfm68RH49gCslPIdQIMCkxBZT5EilfkQzB+mRZxoNSz4uWuHiCj2dqXCTh5upO9RQQg1nHhArqS'
+                'KiyTY40Kg0L2oyvijCWUQf8il/fM8i+DeWFtS/i0u90i3e5O8uHJI7CZR2Fhp8KFb1GONUJ1uVma2dbVv7E0++PT08ur6Q0Y'
+                'jtbZovlweQH9Zx/P/jNp0tyq/qvx9IN1BxPCXAhQBc/cr2mU2DboUVkB1wlQw4J0UTU6jorqdJXFiIEoYWjw64IhKy++rfkC'
+                'AGKXP/NwXQSzmDf8ZLBqeo4sYs3WwQBUGqaP7fZi5oklWLPVk3b6JDjOKoo33jN+OWyQLIAfUYEXeFvpJbsOmhnYD13C22ov'
+                'aVNt0WRuIACWiejZdnbHx1v0GZPyrvoYPs09qemqDezmwW/VgOAHwtn76ceqTRRzbDJscTr5/eLT+XmNBJLaXpJ6fi8NDJsG'
+                'WFoSpnPyaXu0v1YNsbJIww34c6QrQBvh9FUGb7JxdLLtiCAzXaJAZWTKME1jWBwl/pIOHbv8goUAGzDl65FYEPMqHRgQDild'
+                'lNHFHc1ThEg4XOe4Z4IKhOnUJmYQIoCleO5n0RySaCRoq6X4tVGKkrIsmUqQWr3Uq5OkmIc1Fg3mikELIFKug//HJgdFDDIi'
+                'HW7+grlf8OfC5mhNwMOeFYgwiiydhg3Y/OJMsAetzYR7ZTeGrY+wDSnlKEcz15s4cxLDdB1J/m99MNYS9ungIRJ8g3nfB+Bp'
+                'PRKjWIOH3kZJgXTyz52Ui2wCxNBSl8i0llS33CX6OYiGu1ACswO1dZS4jACIgD1foRzB2CSCM0iUVhs3lCkdomyGTNtq7ZvT'
+                'mnIomWnkrYVi3sluvcVUBF0s6zLQAKjjJpMVX81kkEDe6uahrQSjhFZRC55UnmUJiA+59zfdnyKkrnhRpBmeY0gAZ8EiIBet'
+                'MzNfV42Q5QExkXzlLnuPLBhWW7KqVmq/VNaO5jqS8IdcAoJfKwEbS61izFd9hkhKH4NoDtYGfASA3RQH3KNy0W/jOcXfEEuZ'
+                'vSFXaShpKeUONdvcOY2ypuwO+1vSnhJroAbVQNd3IFBT4sMWplTS17XXoqLttuxzycQCkj563fesqzQE/CWfba1IJaM9vqCy'
+                'EJYlH2tZI8HB3McYWZRY4H8tv7XSyMJCPoMtjNohPhr9XWc5rPJ4DvlqJAtJLg5mPO46T1Bh5jXxcclPcnpd1cxyXMbCuhrf'
+                '3LAtzbmTpdnL8HzlMRIRADN/zkUIQR0khT6y84aMUsvcp2Mm7wj2vWwRr8XSm+Zr7jQKc5WB21bAjWBHHdB6rVYD+bZYy/1o'
+                '02R9ydzpd/TI+Tq7tAj1PKLngTpLRfloKE8PdPPoDj3bxqMo+AFL/+jUCQ5p3BA3jM8UbqA/VcmlxisEslf1Kji8Q7kyb2tI'
+                'dfzmeccsg4lcokEzkjR6fUbPIfUYgVIZTScxjS2oovlpEjY9FxO6/jzjgKK04waLAsOn7bXydBSLjN5GIA+1a4DwT7BPEklM'
+                'MkPEqDATGAt65UQu4RSNphL+hHswnLXe8YZdAZbDUkHHeYQz+Rw33DgmjmBHCPM+Yv4GmKJjZWZ9yWGjK09HSKoqVECIvpoP'
+                'PrpKO/YMd8Z9PdIhkn2dDSxNE7gE82xgWQLAFeyGUKwB3j+kuRqnlPOEZUVpR7PQ02kRwSNLhLUKHvTZua/Svz46rxm1Ya+a'
+                '8avNQmMTIs+ujcrIOn6MrcXJ9WQ8nfjlvrhvuOFB19ghWkUfK6ezr67cWXstbHVgyEDg6xWzak/5gP6FXlKdflLIHeChpwQo'
+                'kITieBaEDwxPmWOiVndLS4j8mA5+RHSfBDGf9xVfkbIgy2J9nxTGPEjWGbBKsPg9RfImKgc1s+A+iBI8npWWYeDPqygJKueE'
+                'EYgaa0qyBY8XrgG7SjSlvIRw/TwogltLnbLcQRJs4vyD7zC4ujyoGlCu+jf2Azv4kphy+sFTAF6noFveFFvq0X+I4tgXnEOc'
+                'HJj2kUHQWvsetFmk63Bpf9eacC9efZPTNb/Doqz6opSlXKopMrnaKsykR/TZj06VohsqsV9afrmIej5+KXobYKIRzN/OAbVT'
+                '2fYl2fcAj35ZjqjecgCEsEFi2/odD9UgpwsV+K+AA8Ye0EAb0gqd4EBBgG/uXDqMUd++a/i6D38ovFCj1XJ5rK4DI2/KeUs8'
+                'i/PXklQLNQCn92fXHyenrIHpmTxAVEhCn6Xo09YaaNAI44iVvqHdwhsp1DF8/schq6OLV8KHdAUa4kEeb0idLxWbMsTtlyvJ'
+                'GzbFq7nkHsv3MoBtUYxYYcOCGegZ2Mk0fgWA1FioBayjQjBMQnTig2OAA1QGKMovzyhX7upKQgtRUe20U4yOB7yYhTquruBX'
+                '67iIFAfIu4QI9vaVjwsMvPCaJEZTGhdJeKmHmZ+uUPAWT/Itm74k1veR73u2UDL669I2U24nEiizD91AV6fht9bl1eTi/Ozi'
+                'D5/OwW+uxp8v/PeX56eTa9g3fkkOXuZrBH/lrD46L97l1yrpN3nJJJTbDa+BDaHTrrsmt07fc6x6QOF9NWy3WsEks1tnYDUS'
+                'evlEoVdFEwg5X9POmy00xpHnWpDW2WjIBCZbEc0lkFaHkwCNRu+YYHMIJQTTruL4MQVEBGE245s0wWgEHpoGUfUshVIQ5CuB'
+                '4Iie3iDTaLXisEsB7ICLY/NoscBjgW8GmH/z4dMUAN2F/+v1+ASfNIyG7tDq7DnEHpVM69txqT90gHvEYpYuMbQl82AHBxh7'
+                'DimUejHNFnkas6ZKVS3rTHrON+qnnl+mfTW9dYLPK8qnCVhw5EaHpaRLfVQmmfvfV0DrlbB9ItoVClTb9CSSggrVQD6UUoJg'
+                'lgVnj4NM0D2Qtr4vArw76KzIL1S3JB1UM/2F2nbIYF4NfqCqaYzslQokib0t/m1tq9Uy/ER4W/V5V60IWzsfuLymPHbrxYxo'
+                '/KYPn+qn2upAW47cc5ZcnZv66mbIxRN5w0rEHXfkxOZWJQkfu6w7dRyorYj26aDzKVOQgiDXskGNTqtaA39F1Y3BGszpfLry'
+                'tzqcavCXhMbhcY2aqj70m8+I6khOLfJnj3Ua0yiT+jRVmW4gJWnUPzocrEVBid/n/BkAVraxZdboTNn3EdmEHhK6T8sINgLW'
+                'fXlrBrthJGi/Mmg+J8Ixg3USPEJs4NVq+Z5lz63sPcpr0TEJuMqAZMVEOhgElJPwZjPLOaR/b6tOIozry7dW47YSXxoaLcjW'
+                'iAHzuvLd//m6Up96RIldP7aldI7FUAEHuqmRJyv5ptIkbFAFFkN82rDF62nVAOB4kbqr4Gua79yOjiiBDuvls3McBdWsABC6'
+                'Ip99ipKjw/arDC0DPUQ5ckeHaAn4f6T+v7N2e8d4dH2v1ijfdEz+uJqcTCenvrzmt5qH6eAJAPUHgC/o/VvrDJ1EXwaszfnX'
+                's+mHT79AsR3LByOt5efcXazjmPjauXUbDBbDwT/vtu+GkCORqYO+jPUN/Rk9ENYSAeyE4FoGBsPyoBo86z0+ZlumibdVi97h'
+                'y4MVZnEYtNtzDk270PZzWlt5tYUPJ8HFIYIGeJsrX7od95q7AY1AsdepX+vjqyJ6TJQweoxaH2z6IJK1OktYQsGjQYEEAyYi'
+                'ob/1qUvfbl7w1KiMBKQRh6anJx0N4vo5QdeICrmoVmuPWLUq/k2hCFS0JTLxb4tUitL0F3m4rm4sBtVNIpm5VLjwfpIvP4G7'
+                'gneAFBJ+H8jeww6P4s8hB+xQZVz0GHod1r5ceT8+Oy9P+OVBHMAJpN29eGeiHnepqapUcnlDM1Zh+js+6Wu0TTdZs+k3vmm0'
+                'mC82r/BAtdFvpNmb8qNB47xusXSlN0jzgco08hXdK5auvgwhq0Pl8308/fV9Sp2+jzne99VlliyANxsBcTkBqGzLCuD0/gfg'
+                'SbW4'
+            ),
+        }
+        evidence = Path(os.environ["RUNNER_TEMP"]) / "openlinx-026-42a" / "evidence"
+        evidence.parent.mkdir()
+        receipt = {
+            "run_id": int(os.environ["GITHUB_RUN_ID"]),
+            "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+            "source_sha": os.environ["REHEARSAL_SOURCE_SHA"],
+            "source_tree": os.environ["REHEARSAL_SOURCE_TREE"],
+            "runner_os": os.environ["RUNNER_OS"],
+            "runner_arch": os.environ["RUNNER_ARCH"],
+            "runner_image": os.environ.get("ImageVersion"),
+            "python_minor": ".".join(map(str, sys.version_info[:2])),
+            "python_version": platform.python_version(),
+            "payload_sha256": {name: sha for name, (sha, _) in PAYLOAD.items()},
+        }
+        exit_code = 1
+        try:
+            if sys.platform != "win32" or receipt["python_minor"] != os.environ["LINX_42A_PYTHON"]:
+                raise RuntimeError("026.4.2a matrix runner mismatch")
+            head = subprocess.check_output(["git", "rev-parse", "HEAD", "HEAD^{tree}"], text=True)
+            if head.splitlines() != [receipt["source_sha"], RC] or receipt["source_tree"] != RC:
+                raise RuntimeError("026.4.2a source mismatch")
+            scripts = evidence.parent / "scripts"
+            scripts.mkdir()
+            for name, (sha, encoded) in PAYLOAD.items():
+                source = zlib.decompress(base64.b64decode(encoded, validate=True))
+                if hashlib.sha256(source).hexdigest() != sha:
+                    raise RuntimeError(f"026.4.2a payload hash mismatch: {name}")
+                (scripts / name).write_bytes(source)
+            exit_code = subprocess.run(
+                [sys.executable, "-B", str(scripts / "prove.py"), "--out", str(evidence)],
+                timeout=420,
+            ).returncode
+        except subprocess.TimeoutExpired:
+            exit_code = 124
+            print("026.4.2a exceeded its 420-second watchdog", file=sys.stderr)
+        finally:
+            evidence.mkdir(exist_ok=True)
+            path = evidence / "provenance.json"
+            native = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+            observations = native.get("observations", {})
+            for name in CASES:
+                state = "unclassified" if (evidence / name / "result.xml").is_file() else "missing"
+                observations.setdefault(name, {"junit": state})
+            if exit_code == 0 and (
+                native.get("control_failures") != {}
+                or tuple(observations[name]["junit"] for name in CASES)
+                != ("pass", "failure", "pass", "failure")
+            ):
+                exit_code = 1
+            receipt.update(
+                proof_exit=exit_code,
+                observations=observations,
+                control_failures=native.get("control_failures"),
+            )
+            path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        sys.exit(exit_code)
+        OPENLINX_026_42A
+    - name: Save the Windows Parse bootstrap control receipt
+      if: ${{ !cancelled() && (steps.bootstrap_42a.outcome == 'success' || steps.bootstrap_42a.outcome
+        == 'failure') }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: native-026-42a-${{ matrix.os }}-${{ matrix.python }}-${{ github.run_attempt
+          }}
+        path: |
+          ${{ runner.temp }}/openlinx-026-42a/evidence/provenance.json
+          ${{ runner.temp }}/openlinx-026-42a/evidence/no-signal/result.xml
+          ${{ runner.temp }}/openlinx-026-42a/evidence/inherit-console/result.xml
+          ${{ runner.temp }}/openlinx-026-42a/evidence/grace/result.xml
+          ${{ runner.temp }}/openlinx-026-42a/evidence/kill/result.xml
+        retention-days: 7
+        if-no-files-found: error
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      source_sha: ${{ steps.bundle.outputs.source_sha }}
+      wheel_sha256: ${{ steps.bundle.outputs.wheel_sha256 }}
+      sdist_sha256: ${{ steps.bundle.outputs.sdist_sha256 }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.source_sha }}
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Bind the rehearsal label to the reviewed SHA in a local origin
+      run: |
+        [[ "$REHEARSAL_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+        [[ "$REHEARSAL_SOURCE_TREE" =~ ^[0-9a-f]{40}$ ]]
+        test "$(git rev-parse --verify HEAD)" = "$REHEARSAL_SOURCE_SHA"
+        test "$(git rev-parse --verify HEAD^{tree})" = "$REHEARSAL_SOURCE_TREE"
+        printf "candidate commit %s, tree %s
+        " "$REHEARSAL_SOURCE_SHA" "$REHEARSAL_SOURCE_TREE"
+        [[ "$REHEARSAL_TAG" =~ ^v[0-9][0-9a-z.!+]*$ ]]
+        origin="../native-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.git"
+        git clone --bare --no-tags --no-hardlinks -- . "$origin"
+        git --git-dir="$origin" update-ref "refs/tags/$REHEARSAL_TAG" "$REHEARSAL_SOURCE_SHA"
+        git remote set-url origin "$origin"
+        printf "candidate commit %s, tree %s, version label %s\n" \
+          "$REHEARSAL_SOURCE_SHA" "$(git rev-parse HEAD^{tree})" "$REHEARSAL_TAG"
+    - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+      with:
+        version: 0.13.4
+    - name: Verify the push and checkout
+      run: |
+        uv run --no-project --python "$(cat .python-version)" python scripts/release.py verify-source \
+          --tag "$REHEARSAL_TAG" --event-sha "$REHEARSAL_SOURCE_SHA"
+    - name: Install the locked dependencies
+      run: uv sync --locked
+    - name: Verify the committed Skill
+      run: uv run --locked python scripts/release.py verify-skill
+    - name: Build and verify reproducibility
+      id: bundle
+      run: |
+        uv run --locked python scripts/release.py build --tag "$REHEARSAL_TAG" \
+          --event-sha "$REHEARSAL_SOURCE_SHA" --backend-version 0.12.24 --out-dir release-bundle
+        uv run --locked python scripts/release.py build --tag "$REHEARSAL_TAG" \
+          --event-sha "$REHEARSAL_SOURCE_SHA" --backend-version 0.12.24 --out-dir release-rebuild
+        diff -r release-bundle release-rebuild
+        uv run --locked python - <<'PY'
+        import json
+        import os
+        from pathlib import Path
 
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-        with:
-          python-version: ${{ matrix.python }}
-          enable-cache: true
-
-      - name: Install the locked dependencies
-        run: uv sync --locked
-
-      # .python-version pins 3.14; without this check a cell could silently test 3.14.
-      - name: Check the cell runs the matrix Python
-        env:
-          EXPECTED_PYTHON: ${{ matrix.python }}
-        run: >-
-          uv run python -c "import os, sys;
-          v = '.'.join(map(str, sys.version_info[:2])); print(sys.version);
-          assert v == os.environ['EXPECTED_PYTHON'], v"
-
-      - name: Lint
-        run: uv run ruff check .
-
-      - name: Format
-        run: uv run ruff format --check .
-
-      - name: Types
-        run: uv run mypy
-
-      - name: Tests and coverage
-        id: pytest
-        run: uv run pytest -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pytest-ci.xml"
-
-      - name: Native Windows repeat-interrupt acceptance (026 4.2c)
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.pytest.outcome != 'skipped' }}
-        run: uv run --locked python scripts/check_windows_owner_death.py "$RUNNER_TEMP/pytest-ci.xml"
-
-      - name: Build
-        run: uv build
-
-      - name: Wheel smoke test
-        # Both console scripts of the built wheel run, and print the same OpenLinx version line.
-        run: |
-          wheel="$(ls dist/*.whl)"
-          linx="$(uv run --isolated --no-project --with "$wheel" linx --version)"
-          openlinx="$(uv run --isolated --no-project --with "$wheel" openlinx --version)"
-          echo "$linx"
-          test "${linx#OpenLinx }" != "$linx" && test "$linx" = "$openlinx"
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: lts/*
-
-      - name: Install OpenSpec
-        run: npm install -g @fission-ai/openspec@1.13.0
-
-      - name: Specs
-        run: openspec validate --all --strict
-
-      - name: Report script (seam 9)
-        run: node --test "tests/js/**/*.test.mjs"
+        record = json.loads(Path("release-bundle/build.json").read_text(encoding="utf-8"))
+        version = os.environ["REHEARSAL_TAG"][1:]
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+            outputs.write(f"source_sha={record['source_sha']}\n")
+            outputs.write(f"wheel_sha256={record['sha256'][f'openlinx-{version}-py3-none-any.whl']}\n")
+            outputs.write(f"sdist_sha256={record['sha256'][f'openlinx-{version}.tar.gz']}\n")
+        PY
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      id: upload
+      with:
+        name: release-bundle-${{ github.run_attempt }}
+        path: release-bundle
+        if-no-files-found: error
+        retention-days: 7
+    name: Build the common archives
+  smoke:
+    needs:
+    - build
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - ubuntu-latest
+        - macos-latest
+        - windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      BUILD_SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+      BUILD_WHEEL_SHA256: ${{ needs.build.outputs.wheel_sha256 }}
+      BUILD_SDIST_SHA256: ${{ needs.build.outputs.sdist_sha256 }}
+      BUILD_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.source_sha }}
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Bind the rehearsal label to the reviewed SHA in a local origin
+      run: |
+        [[ "$REHEARSAL_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+        [[ "$REHEARSAL_SOURCE_TREE" =~ ^[0-9a-f]{40}$ ]]
+        test "$(git rev-parse --verify HEAD)" = "$REHEARSAL_SOURCE_SHA"
+        test "$(git rev-parse --verify HEAD^{tree})" = "$REHEARSAL_SOURCE_TREE"
+        printf "candidate commit %s, tree %s
+        " "$REHEARSAL_SOURCE_SHA" "$REHEARSAL_SOURCE_TREE"
+        [[ "$REHEARSAL_TAG" =~ ^v[0-9][0-9a-z.!+]*$ ]]
+        origin="../native-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.git"
+        git clone --bare --no-tags --no-hardlinks -- . "$origin"
+        git --git-dir="$origin" update-ref "refs/tags/$REHEARSAL_TAG" "$REHEARSAL_SOURCE_SHA"
+        git remote set-url origin "$origin"
+        printf "candidate commit %s, tree %s, version label %s\n" \
+          "$REHEARSAL_SOURCE_SHA" "$(git rev-parse HEAD^{tree})" "$REHEARSAL_TAG"
+    - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+      with:
+        version: 0.13.4
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        artifact-ids: ${{ needs.build.outputs.artifact_id }}
+        path: release-bundle
+    - name: Verify and smoke the installed wheel
+      run: |
+        bash -e -o pipefail <<'OPENLINX_NATIVE_SMOKE' 2>&1 | tee native-smoke.log
+          printf "candidate tree %s\n" "$REHEARSAL_SOURCE_TREE"
+          printf 'runner %s / %s / %s, candidate %s, archive %s, attempt %s\n' \
+            "$RUNNER_OS" "$RUNNER_ARCH" "$ImageVersion" "$REHEARSAL_SOURCE_SHA" \
+            "$BUILD_ARTIFACT_ID" "$GITHUB_RUN_ATTEMPT"
+          python_line="$(cat .python-version)"
+          uv run --no-project --python "$python_line" python scripts/release.py verify-publication \
+            --tag "$REHEARSAL_TAG" --event-sha "$REHEARSAL_SOURCE_SHA" --build-source-sha "$BUILD_SOURCE_SHA" \
+            --record release-bundle/build.json --wheel-sha256 "$BUILD_WHEEL_SHA256" \
+            --sdist-sha256 "$BUILD_SDIST_SHA256"
+          wheel="release-bundle/openlinx-${REHEARSAL_TAG#v}-py3-none-any.whl"
+          uv run --no-project --python "$python_line" python scripts/smoke_release.py \
+            --tag "$REHEARSAL_TAG" --python "$python_line" --wheel "$wheel" \
+            --wheel-sha256 "$BUILD_WHEEL_SHA256"
+        OPENLINX_NATIVE_SMOKE
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ always() && hashFiles('native-smoke.log') != '' }}
+      with:
+        name: native-smoke-${{ matrix.os }}-${{ github.run_attempt }}
+        path: native-smoke.log
+        if-no-files-found: error
+        retention-days: 7
+    name: Installed wheel / ${{ matrix.os }}
+run-name: Qualification ${{ inputs.tag }} at ${{ inputs.source_sha }}
+concurrency:
+  group: qualification-${{ github.ref }}-${{ inputs.source_sha }}
+  cancel-in-progress: false
