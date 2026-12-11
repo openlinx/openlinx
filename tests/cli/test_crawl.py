@@ -1,15 +1,19 @@
 """Verify the crawl Command's inputs, output and recorded results."""
 
 import json
+import os
 import re
+import sys
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 
+import psutil
 import pytest
 
 from openlinx.crawl.settings import CrawlSettings
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
-from tests.support.cli import run_cli
+from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli, run_cli_process
 from tests.support.crawling import crawled
 from tests.support.crawls import crawl_row, query
 from tests.support.settings import (
@@ -375,12 +379,13 @@ def test_the_crawl_command_prints_one_document() -> None:
     assert entry["output"] == "document"
 
 
-def test_the_first_event_line_is_the_start_event(
+def test_in_process_crawl_reports_no_parse_workers(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
     server = fixture_site(SMALL_SITE)
 
-    result = run_cli("crawl", server.url("/"))
+    result = run_cli("crawl", server.url("/"), "--in-process")
+    assert result.exit_code == 0, result.stderr
     first = next(line for line in result.stderr_json_lines() if "event" in line)
 
     assert (first["event"], first["data"]) == (
@@ -393,6 +398,87 @@ def test_the_first_event_line_is_the_start_event(
             "parse_workers": 0,
         },
     )
+    file = Path(result.json()["crawl_file"])
+    assert query(file, "SELECT url_path FROM pages ORDER BY url_path") == [("/",), ("/a",), ("/b",)]
+
+
+@pytest.mark.parametrize(
+    ("physical", "expected"), [(5, 3), (None, 2), (2, 1)], ids=["physical", "fallback", "minimum"]
+)
+def test_the_number_of_parse_workers_is_reported(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    monkeypatch: pytest.MonkeyPatch,
+    physical: int | None,
+    expected: int,
+) -> None:
+    site = fixture_site(SMALL_SITE)
+    requests: list[bool] = []
+    worker_pids: set[int] = set()
+    start = BaseProcess.start
+
+    def cpu_count(logical: bool = True) -> int | None:
+        requests.append(logical)
+        return 12 if logical else physical
+
+    def observe_start(process: BaseProcess) -> None:
+        start(process)
+        if re.fullmatch(r"parse-worker-[0-9]+", process.name):
+            assert process.pid is not None
+            worker_pids.add(process.pid)
+
+    monkeypatch.setattr(psutil, "cpu_count", cpu_count)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    if sys.version_info >= (3, 13):
+        monkeypatch.setattr(os, "process_cpu_count", lambda: 8)
+    monkeypatch.setattr(BaseProcess, "start", observe_start)
+
+    result = run_cli("crawl", site.url("/"))
+
+    assert result.exit_code == 0, result.stderr
+    counts = [
+        line["data"]["parse_workers"]
+        for line in result.stderr_json_lines()
+        if line.get("event") == "crawl_started"
+    ]
+    assert requests == [False]
+    assert counts == [expected]
+    assert len(worker_pids) == expected
+    file = Path(result.json()["crawl_file"])
+    assert query(file, "SELECT url_path FROM pages ORDER BY url_path") == [("/",), ("/a",), ("/b",)]
+
+
+def test_pages_are_parsed_in_worker_processes_on_windows(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(
+        Site(
+            routes={
+                "/": Page(body='<a href="/about">About</a>'),
+                "/about": Page(body="<p>About</p>"),
+            }
+        )
+    )
+
+    result = run_cli_process(
+        "crawl",
+        server.url("/"),
+        "--workspace",
+        str(temp_workspace.root),
+        timeout=CRAWL_PROCESS_TIMEOUT,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    started = next(line for line in result.stderr_json_lines() if "event" in line)
+    assert started["event"] == "crawl_started"
+    assert started["data"]["parse_workers"] >= 1
+    file = Path(result.json()["crawl_file"])
+    assert crawl_row(file)["state"] == "completed"
+    assert query(
+        file,
+        "SELECT urls.url, urls.parsed, urls.parse_error FROM pages "
+        "JOIN urls ON urls.id = pages.url_id ORDER BY urls.url",
+    ) == [(server.url("/"), 1, None), (server.url("/about"), 1, None)]
 
 
 def test_every_stderr_line_is_an_event_or_a_diagnostic(

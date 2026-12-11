@@ -160,7 +160,7 @@ def opening(
     if not read_only:
         event.listen(engine, "connect", _own_transactions)
         event.listen(engine, "connect", _synchronous_for_the_journal)
-        event.listen(engine, "begin", _begin_immediate)
+        event.listen(engine, "begin", _begin_write)
     # Only the writer's: creating the file and reading it keep SQLite's defaults
     # (017-speed-up-crawl-writer D8).
     if role == "write":
@@ -201,9 +201,44 @@ def _writer_settings(connection: sqlite3.Connection, _: Any, *, disk_temp_store:
     connection.execute(f"PRAGMA mmap_size = {mmap_size}")
 
 
-def _begin_immediate(connection: Connection) -> None:
-    # IMMEDIATE takes the write lock at once, so a busy file fails at BEGIN, not mid-unit.
-    connection.exec_driver_sql("BEGIN IMMEDIATE")
+@contextmanager
+def without_main_mmap(connection: Connection) -> Iterator[None]:
+    """Use the page cache for a scan and restore the Writer's effective limit in its unit."""
+    previous: int = connection.exec_driver_sql("PRAGMA main.mmap_size").scalar_one()
+    if not previous:
+        yield
+        return
+
+    failure: BaseException | None = None
+    try:
+        _set_main_mmap(connection, 0)
+        yield
+    except BaseException as error:
+        failure = error
+        raise
+    finally:
+        try:
+            _set_main_mmap(connection, previous)
+        except Exception as error:
+            if failure is None:
+                raise
+            failure.add_note(f"Restoring Writer mmap also failed: {error}")
+
+
+def _set_main_mmap(connection: Connection, limit_bytes: int) -> None:
+    actual: int = connection.exec_driver_sql(f"PRAGMA main.mmap_size = {limit_bytes}").scalar_one()
+    if actual != limit_bytes:
+        raise RuntimeError(f"Writer mmap limit is {actual} bytes, expected {limit_bytes}.")
+
+
+def _begin_write(connection: Connection) -> None:
+    # A TEMP unit can read main while leaving its write lock available to Stop.
+    # Other units take the write lock at BEGIN, so a busy file fails before the unit.
+    connection.exec_driver_sql(
+        "BEGIN DEFERRED"
+        if connection.get_execution_options().get("temp_unit")
+        else "BEGIN IMMEDIATE"
+    )
 
 
 def _control_writes_only(connection: sqlite3.Connection, _: Any) -> None:

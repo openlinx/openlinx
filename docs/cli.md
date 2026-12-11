@@ -17,6 +17,8 @@ Disabled Rules stay in the list. [Rule settings](rules.md#override-a-threshold)
 Both Commands include the Rule's read-only query as `reproduce_sql`. [Reproducing queries](rules.md#reproducing-queries)
 An unknown id returns `rule_not_found` and directs you to `linx rules list`.
 
+`linx doctor` checks the installation, Workspace and reachability of a Crawl target. See the [Doctor guide](doctor.md) for all check results and suggested fixes.
+
 ## stdout and stderr
 
 | Stream | Carries |
@@ -119,8 +121,8 @@ With `jsonl` and `table` there is no envelope. When more items exist than were p
 When an optional argument changes the list's items, the entry in `linx commands`
 also has `fields_by_argument`. Each key is the argument name and maps to
 `{available, default}`. For `issues`, `fields` describes the Issue list.
-`fields_by_argument.rule_id` describes the Affected URLs and defaults to
-`["url", "detail"]`.
+`fields_by_argument.rule_id` lists `url`, `detail` and the Page columns
+available for Affected URLs. It defaults to `["url", "detail"]`.
 
 ## Diagnostics
 
@@ -210,6 +212,7 @@ after selection when continuing a Crawl, see [Writer ownership](crawl-store.md#w
 `--headers` adds
 recorded response headers with cookie values redacted. `url_not_found` and
 `headers_not_stored` use exit code 4.
+Malformed recorded URL normalisation settings use `crawl_file_invalid` (exit 6).
 
 `linx summary [--top N] [--format json|table]` summarises the selected Crawl.
 JSON is the default. `--top` accepts 0 to 100 and defaults to 10. See
@@ -241,7 +244,7 @@ An empty or malformed key, such as the empty key in `--sort address,`, reports `
 A well-formed name that is absent from `linx schema pages` reports `unknown_column` with
 suggestions for the closest available column names.
 
-When sorting by `inlinks`, `unique_inlinks` or `linking_pages_pct`, a committed post-Crawl batch
+When sorting by `inlinks`, `unique_inlinks` or `linking_pages_pct`, the inlink pass's publication
 can change values used by the cursor. In that case `linx pages` returns `invalid_cursor`. Repeat
 the same query without `--cursor`. An older cursor for one of these sorts also needs a restart.
 You can keep following a cursor while the Crawl inserts ordinary Pages.
@@ -253,8 +256,11 @@ You can keep following a cursor while the Crawl inserts ordinary Pages.
 Use `--type`, `--priority` and `--category` to select Issues. Values can be comma-separated, repeated or given in mixed case. Each flag accepts any of its values, and an Issue must match every supplied flag. For example, `linx issues --type issue,warning --priority high` lists the high Priority Issues and Warnings. Use `linx issues --category headings` to list Issues in the headings category. To see the category IDs, run `linx schema rules` and look at the values for `category`. A [cursor](#lists-paging-fields-and-cursors) belongs to the selected Crawl ID and the filter values. If `latest` resolves to another Crawl, start again without a cursor or select the original Crawl.
 
 `linx issues <rule-id>` returns the recorded Rule in the JSON header and pages
-its Affected URLs in URL order. Use `--fields`, `--limit` and `--cursor` with
-either form. Omit the Rule ID to use `--type`, `--priority` or `--category`.
+its Affected URLs by decreasing Unique Inlinks, with `url` breaking ties.
+Use `--where` and `--sort` with a Rule ID and select Page columns with
+`--fields`. Both forms support `--fields`, `--limit` and `--cursor`.
+Omit the Rule ID to use `--type`, `--priority` or `--category`. See
+[querying Affected URLs](querying.md#list-affected-urls-of-a-rule).
 
 ## Reading Crawl status
 
@@ -262,6 +268,8 @@ either form. Omit the Rule ID to use `--type`, `--priority` or `--category`.
 to read the latest Crawl. You can also pass a Crawl ID or a crawl file path.
 For a Crawl that has ended, the result includes URL counts and HTTP status classes
 from the Store. [Crawl control](crawl-control.md#read-crawl-status) describes the result.
+An invalid recorded run timestamp, including one without a timezone, uses
+`crawl_file_invalid` (exit 6).
 
 ## Requesting a graceful stop
 
@@ -271,7 +279,23 @@ by default. Set `--wait 0` to return as soon as the request commits. The result 
 `state`, `stop_reason` and `stop_requested`. If the wait ends while the Crawl is still running,
 the request remains recorded and the result has `stop_requested: true`. If the selected Crawl
 has already ended, the Command returns its state without recording a request. See
-[Crawl control](crawl-control.md#stop-a-foreground-crawl).
+[Crawl control](crawl-control.md#stop-a-crawl).
+
+## Resuming a Crawl
+
+`linx resume [--crawl <ref>] [--detach]` continues a stopped, failed or interrupted Crawl.
+The result includes the new run number. See the [Resume options](crawl-control.md#resume-a-crawl)
+and [background process result](crawl-control.md#run-a-crawl-in-the-background).
+
+## Skill installation
+
+`linx skill install [--target claude|codex|all] [--project] [--force]` writes
+the generated Skill. A skipped or failed target produces a partial JSON
+result and exits 1 with `skill_install_incomplete`. A failed target embeds
+a `skill_write_failed` diagnostic. If cleanup fails after a successful swap,
+the target retains `installed` or `updated` and stderr gets a
+`skill_cleanup_failed` warning with the path to the remaining staging folder.
+The warning leaves the exit code unchanged. [Skill guide](skill.md)
 
 ## Exit codes
 
@@ -311,6 +335,7 @@ Every code is declared once, with its level, its exit code and a description, an
 | `unknown_column` | error | 2 | a `--where` or `--sort` column the queried view does not have. `details.suggestions` lists up to five closest names. Use `linx schema` to see available columns. |
 | `unknown_field` | error | 2 | a `--fields` name the Command does not have |
 | `invalid_cursor` | error | 2 | a `--cursor` made by a different request, altered, or invalidated by an [inlink sort change](#sorting-pages) |
+| `doctor_checks_failed` | error | 1 | one or more Doctor checks failed. The report is still on stdout |
 | `settings_invalid` | error | 3 | `openlinx.toml` cannot be read or breaks the settings rules |
 | `workspace_not_found` | error | 4 | the `--workspace` folder does not exist |
 | `rule_not_found` | error | 4 | no Rule has the requested id. Use `linx rules list` to find Rule ids |
@@ -319,3 +344,7 @@ Every code is declared once, with its level, its exit code and a description, an
 | `interrupted` | error | 130 | stopped by an interrupt: Ctrl+C, Ctrl+Break or a termination signal |
 | `workspace_nested` | warning | | the new Workspace is inside another Workspace |
 | `more_items` | info | | more items exist than were printed |
+| `skill_install_incomplete` | error | 1 | one or more Skill targets were skipped or failed |
+| `skill_write_failed` | error | 7 | one target could not be written. The install result carries this diagnostic in the target entry |
+| `skill_cleanup_failed` | warning | | the Skill was written. Review and remove the remaining staging folder in `details.path` |
+| `skill_outdated` | warning | | an installed Skill is older than the running CLI |

@@ -1,0 +1,8 @@
+# Page columns
+
+{% for column in columns %}
+## `{{ column.name }}`
+
+`{{ column.type }}`{% if column.format %} (`{{ column.format }}`){% endif %}. {{ column.description }}
+
+{% endfor %}

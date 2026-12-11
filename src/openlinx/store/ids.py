@@ -29,3 +29,7 @@ def start_second(crawl_id: str) -> str:
 def new_crawl_id(started_at: datetime, choice: Choice) -> str:
     suffix = "".join(choice(SUFFIX_ALPHABET) for _ in range(SUFFIX_LENGTH))
     return f"{started_at.astimezone(UTC):%Y%m%d-%H%M%S}-{suffix}"
+
+
+def crawl_log_path(file: Path, crawl_id: str) -> Path:
+    return file.with_name(f"{crawl_id}.log")

@@ -2,8 +2,12 @@
 
 from contextlib import closing
 from dataclasses import replace
+from typing import Any
+
+from sqlalchemy import Connection, Engine, event
 
 from openlinx.crawl.engine.hooks import Pass, PassContext
+from openlinx.output.reporter import Collected
 from openlinx.services.hooks import default_hooks
 from openlinx.store.connections import connect
 from tests.support.clock import FakeClock
@@ -11,6 +15,66 @@ from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import query
 from tests.support.fetcher import FakeFetcher, FakePage
 from tests.support.workspace import TempWorkspace
+
+
+def test_a_new_crawl_publishes_its_seed_before_the_first_heartbeat(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock = FakeClock()
+    seed = "http://127.0.0.1:8080/"
+
+    class ReadAdmission(Collected):
+        def event(self, name: str, **data: object) -> None:
+            super().event(name, **data)
+            if name == "crawl_started":
+                (file,) = temp_workspace.home.rglob("*.sqlite")
+                assert query(file, "SELECT state FROM crawl") == [("running",)]
+                assert query(
+                    file,
+                    "SELECT heartbeat_at, discovered_count, queued_count, processed_count, "
+                    "urls_per_second FROM crawl_runs WHERE id = 1",
+                ) == [(None, 1, 1, 0, None)]
+                assert query(file, "SELECT url, fetch_state, discovered_via FROM urls") == [
+                    (seed, "queued", "seed")
+                ]
+
+    reporter = ReadAdmission()
+    result = crawl_result(
+        seed, clock=clock, fetcher=FakeFetcher(clock, {"/": FakePage("Seed")}), reporter=reporter
+    )
+
+    assert any(event == "crawl_started" for event, _ in reporter.events)
+    assert result.summary.state == "completed", result.failure
+
+
+def test_a_new_run_counts_the_frontier_once_before_requesting_the_seed(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock = FakeClock()
+    seed = "http://127.0.0.1:8080/"
+    counts_before_seed = []
+    counts_seen = 0
+
+    def observe_counts(
+        connection: Connection, cursor: Any, sql: str, params: Any, context: Any, many: bool
+    ) -> None:
+        nonlocal counts_seen
+        if "count(*) AS discovered" in sql and "FROM urls" in sql:
+            counts_seen += 1
+
+    fetcher = FakeFetcher(
+        clock,
+        {"/": FakePage("Seed")},
+        on_start={seed: lambda: counts_before_seed.append(counts_seen)},
+    )
+    event.listen(Engine, "before_cursor_execute", observe_counts)
+    try:
+        result = crawl_result(seed, clock=clock, fetcher=fetcher)
+    finally:
+        event.remove(Engine, "before_cursor_execute", observe_counts)
+
+    assert result.summary.state == "completed", result.failure
+    assert counts_before_seed == [1]
 
 
 def test_the_heartbeat_records_the_progress_counters(temp_workspace: TempWorkspace) -> None:
@@ -59,6 +123,33 @@ def test_the_heartbeat_records_the_progress_counters(temp_workspace: TempWorkspa
         "2026-01-01T00:00:15.000Z",
     ]
     assert heartbeats[-1] == ("2026-01-01T00:00:15.000Z", 30, 30, 30, 2.0)
+
+
+def test_a_heartbeat_counts_a_request_that_is_still_in_flight(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock = FakeClock()
+    seed = "http://127.0.0.1:8080/"
+    pending = f"{seed}pending"
+
+    def observe() -> None:
+        (file,) = temp_workspace.home.rglob("*.sqlite")
+        assert query(
+            file, "SELECT fetched_count, queued_count, requested_count FROM crawl_runs"
+        ) == [(1, 1, 2)]
+
+    fetcher = FakeFetcher(
+        clock,
+        {"/": FakePage('<a href="/pending">Next</a>'), pending: FakePage("Next", delay=6)},
+        on_answer={pending: observe},
+    )
+    result = crawl_result(seed, clock=clock, fetcher=fetcher, max_urls=3)
+
+    assert result.summary.state == "completed", result.failure
+    assert query(result.crawl_file, "SELECT fetch_state FROM urls ORDER BY id") == [
+        ("fetched",),
+        ("fetched",),
+    ]
 
 
 def test_continue_seeds_the_snapshot_and_keeps_the_retried_url_distinct(

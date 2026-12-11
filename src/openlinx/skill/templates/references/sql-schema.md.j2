@@ -1,0 +1,42 @@
+# Crawl file schema
+
+Schema version: {{ schema_version }}
+
+Use SQLite 3.37 or later because every table is `STRICT`.
+{% if "sql" in options %}
+`{{ command }} sql` reads the Crawl and takes only `SELECT` and `WITH` statements.
+{% endif %}
+
+## URL and address
+
+`urls.url` and `pages.url_encoded_address` store the normalised URL. The host uses IDNA and
+non-ASCII characters use UTF-8 percent encoding with uppercase hex. `pages.address` decodes
+non-ASCII characters and keeps ASCII escapes. `url_path` and `url_query` come from `address`.
+{% if "page" in options %}
+To look up a URL as typed by a user, use `{{ command }} page <url>`, which normalises it.
+{% endif %}
+
+## Pages and Resources
+
+A Page has a row in `pages`. A Resource has a row in `urls` and is the target of an `image`,
+`css`, `javascript`, `video`, `audio` or `media` Link, without a corresponding Page row.
+
+## Cost of queries
+
+- `issues` and `affected_urls` hold the materialised result for a completed or stopped Crawl.
+  During a Crawl, `{{ command }} issues` reads live results using its recorded Rule settings.
+{% if "status" in options and "summary" in options %}
+- Poll `{{ command }} status` while a Crawl runs. `{{ command }} summary` counts stored rows on each call.
+{% endif %}
+- A filter or sort on a column that no index starts with can scan the whole table. On a
+  large Crawl that can take seconds. The table sections list the available indexes.
+
+## Joins
+
+{% for table in tables %}
+{% for column in table.columns if column.references %}
+- `{{ table.name }}.{{ column.name }}` -> `{{ column.references }}`
+{% endfor %}
+{% endfor %}
+
+{{ schema_markdown }}

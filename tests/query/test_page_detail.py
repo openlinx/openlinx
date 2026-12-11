@@ -1,8 +1,16 @@
 """Read a single Page through the Query Service."""
 
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
 import pytest
 
+from openlinx.output.diagnostics import OpenLinxError
+from openlinx.rules.registry import RULES
 from openlinx.services.query import QueryRequest, page
+from openlinx.store.query_page import page_in
+from openlinx.store.reading import reading
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Redirect, Site
 from tests.fixture_site.server import ServerHandle
@@ -77,14 +85,53 @@ def test_page_lookup_uses_the_selected_crawl_s_strip_params(
     assert missing.errors()[-1]["code"] == "url_not_found"
 
 
-def test_page_keeps_query_params_without_recorded_settings(temp_workspace: TempWorkspace) -> None:
+@pytest.mark.parametrize("config", ["{}", '{"crawl": {}}', '{"crawl": {"strip_params": []}}'])
+def test_page_keeps_query_params_without_recorded_patterns(
+    temp_workspace: TempWorkspace, config: str
+) -> None:
     address = "https://example.com/p?id=7&utm_source=mail"
-    crawl_store(temp_workspace, pages={address: "<title>Kettle</title>"})
+    crawl = crawl_store(temp_workspace, pages={address: "<title>Kettle</title>"})
+    with closing(sqlite3.connect(crawl)) as connection, connection:
+        connection.execute("UPDATE crawl SET config = ?", (config,))
 
     result = run_cli("page", address)
 
     assert result.exit_code == 0, result.stderr
     assert result.json()["url"] == address
+
+
+@pytest.fixture(params=['{"crawl": null}', '{"crawl": {"strip_params": null}}'])
+def crawl_with_invalid_page_settings(
+    temp_workspace: TempWorkspace, request: pytest.FixtureRequest
+) -> Path:
+    crawl = crawl_store(temp_workspace, pages={"https://example.com/p": "<title>Kettle</title>"})
+    with closing(sqlite3.connect(crawl)) as connection, connection:
+        connection.execute("UPDATE crawl SET config = ?", (request.param,))
+    return crawl
+
+
+def test_page_reports_invalid_recorded_settings(crawl_with_invalid_page_settings: Path) -> None:
+    crawl = crawl_with_invalid_page_settings
+    before = sha256_of(crawl)
+
+    result = run_cli("page", "https://example.com/p", "--crawl", str(crawl))
+
+    assert (result.exit_code, result.stdout) == (6, b""), result.stderr
+    (error,) = result.errors()
+    assert (error["code"], error["details"]["file"]) == ("crawl_file_invalid", str(crawl))
+    assert sha256_of(crawl) == before
+
+
+def test_store_rejects_invalid_recorded_page_settings(
+    crawl_with_invalid_page_settings: Path,
+) -> None:
+    crawl = crawl_with_invalid_page_settings
+    with reading(crawl) as connection, pytest.raises(OpenLinxError) as caught:
+        page_in(connection, crawl, "https://example.com/p", RULES, headers=False)
+    assert (caught.value.code, caught.value.diagnostic.details) == (
+        "crawl_file_invalid",
+        {"file": str(crawl)},
+    )
 
 
 @pytest.fixture

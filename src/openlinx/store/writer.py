@@ -47,6 +47,16 @@ SYNC_IN_A_CRAWL = "inside a Crawl use submit_async / run_async"
 type Unit[T] = Callable[[Connection], T]
 
 
+@dataclass(frozen=True, slots=True)
+class TempUnit[T]:
+    """Run a unit that reads the Crawl and writes only to this connection's TEMP database."""
+
+    work: Unit[T]
+
+    def __call__(self, connection: Connection) -> T:
+        return self.work(connection)
+
+
 class CrawlWriterClosedError(RuntimeError):
     """A unit or a flush reached a writer that was closed, or whose thread ended."""
 
@@ -60,12 +70,13 @@ class _Control(Enum):
     CLOSE = "close"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _Job:
     work: Unit[Any] | _Control
     done: Future[Any]
     # Resolved at its commit rather than when it has run.
     submitted: bool = False
+    commit: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,12 +138,13 @@ class CrawlWriter:
     def run[T](self, unit: Unit[T]) -> T:
         self._refuse_under_the_loop_deadline()
         done: Future[T] = Future()
-        self._submit(_Job(unit, done))
+        self._submit(_Job(work=unit, done=done))
         return self._wait(done)
 
-    async def run_async[T](self, unit: Unit[T]) -> T:
+    async def run_async[T](self, unit: Unit[T], *, commit: bool = False) -> T:
+        """With commit=True, commit in the same job before running another unit or returning."""
         done: Future[T] = Future()
-        await self._submit_without_blocking(_Job(unit, done))
+        await self._submit_without_blocking(_Job(work=unit, done=done, commit=commit))
         with self._clock.off_loop():
             waiting = asyncio.wrap_future(done)
             try:
@@ -171,12 +183,12 @@ class CrawlWriter:
     def submit[T](self, unit: Unit[T]) -> Future[T]:
         self._refuse_under_the_loop_deadline()
         done: Future[T] = _uncancellable()
-        self._submit(_Job(unit, done, submitted=True))
+        self._submit(_Job(work=unit, done=done, submitted=True))
         return done
 
     async def submit_async[T](self, unit: Unit[T]) -> asyncio.Future[T]:
         done: Future[T] = _uncancellable()
-        await self._submit_without_blocking(_Job(unit, done, submitted=True))
+        await self._submit_without_blocking(_Job(work=unit, done=done, submitted=True))
         # Bind callbacks to this loop. An off_loop hold here could freeze the virtual clock
         # while a submitted unit waits for the loop's commit deadline.
         return asyncio.wrap_future(done)
@@ -220,7 +232,7 @@ class CrawlWriter:
 
     def flush(self) -> None:
         done: Future[None] = Future()
-        self._submit(_Job(_Control.FLUSH, done))
+        self._submit(_Job(work=_Control.FLUSH, done=done))
         self._wait(done)
 
     def close(self) -> None:
@@ -229,7 +241,7 @@ class CrawlWriter:
             already, self._closed = self._closed, True
         if not already and self._thread.is_alive():
             done: Future[None] = Future()
-            self._queue.put(_Job(_Control.CLOSE, done))
+            self._queue.put(_Job(work=_Control.CLOSE, done=done))
             # A writer that ends meanwhile fails this job; why it ended is raised below.
             with suppress(CrawlWriterClosedError):
                 self._wait(done)
@@ -382,7 +394,16 @@ class CrawlWriter:
                 _driver(connection).execute("PRAGMA wal_checkpoint(TRUNCATE)")
             job.done.set_result(None)
             return job.work is _Control.FLUSH
-        if not connection.in_transaction():
+        temp_only = isinstance(job.work, TempUnit)
+        if temp_only:
+            # Keep ordinary Writer units out of the deferred transaction on either side.
+            self._commit(connection)
+            connection.execution_options(temp_unit=True)
+            try:
+                self._begin(connection)
+            finally:
+                connection.execution_options(temp_unit=False)
+        elif not connection.in_transaction():
             self._begin(connection)
         # No savepoint: one per unit costs more than replaying the batch when a unit fails.
         begun = connection.get_transaction()
@@ -406,7 +427,10 @@ class CrawlWriter:
             return True
         # Only units that succeeded run again, so a failing unit never does.
         self._batch.append(_Ran(job.work, result, changes, job.done if job.submitted else None))
-        self._commit_if_due(connection)
+        if job.commit or temp_only:
+            self._commit(connection)
+        else:
+            self._commit_if_due(connection)
         if not job.submitted:
             # A run can return while its batch is still open.
             job.done.set_result(result)

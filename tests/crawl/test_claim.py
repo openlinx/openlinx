@@ -504,7 +504,7 @@ def test_a_continuing_crawl_keeps_its_writer_claim(
     ]
 
 
-def test_continue_refuses_a_replaced_selection_even_with_the_same_crawl_id(
+def test_continuing_a_replaced_selection_is_refused(
     temp_workspace: TempWorkspace, fixture_site: StartSite, tmp_path: Path
 ) -> None:
     server = fixture_site(
@@ -635,7 +635,7 @@ def test_continue_refuses_a_selected_symlink_that_becomes_a_loop(
 
 
 @pytest.mark.parametrize("use_alias", [False, True], ids=["original", "alias"])
-def test_continue_refuses_a_crawl_with_hard_links_before_opening_it(
+def test_both_names_of_a_hard_linked_crawl_file_are_refused(
     temp_workspace: TempWorkspace, fixture_site: StartSite, use_alias: bool
 ) -> None:
     server = fixture_site(Site(routes={"/": Page(body='<a href="/next">Next</a>')}))

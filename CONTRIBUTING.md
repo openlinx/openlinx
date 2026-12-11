@@ -139,6 +139,11 @@ Every cell runs these steps in order, all in bash, including on Windows. It stop
 
 `uv run scripts/check.py` runs the gate commands of steps 4–6, 9 and 10 locally. It runs mypy for Windows, Linux and macOS (`--platform win32`, `linux` and `darwin`, each with its own cache) on every host, because some standard-library types differ per platform and CI's other cells would catch what a single OS misses. Pytest runs with the `dev` hypothesis profile. Steps 9 and 10 are skipped when `openspec` or `node` is not on `PATH`.
 
+## Qualifying a release
+
+Use [the release checklist](docs/releasing.md) for the tag, Skill, distribution and
+installed-wheel checks. Keep release acceptance evidence with the candidate revision.
+
 ## Adding a dependency
 
 - **Runtime:** `uv add <name>`. In the same commit, add the new package and everything it pulls in to `tests/dependency_allowlist.txt`, one name per line with a short reason. `uv run pytest tests/test_dependencies.py --no-cov` names whatever is missing. Telemetry and LLM SDKs are refused even when allowlisted.

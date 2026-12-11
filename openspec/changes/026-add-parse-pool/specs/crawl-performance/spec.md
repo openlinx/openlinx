@@ -61,11 +61,11 @@ When preparing one Page takes longer than 30 seconds from the moment a worker to
 - **THEN** `{site}/ok` has `parsed` = 1, and the Crawl ends with the Crawl State `completed`
 
 #### Scenario: Other Pages are not charged for a preparation timeout
-- **WHEN** an extractor added for the test never returns on `{site}/slow` and takes a third of the deadline on each other Page, and `/` links to `/slow` and to `/p1` to `/p10`
+- **WHEN** `/` links to `/slow` and to `/p1` to `/p10`, and `/slow` reaches its preparation deadline while a different worker is still preparing `/p1`
 - **THEN** each of `{site}/p1` to `{site}/p10` has `parsed` = 1 and no `parse_error`
 
 ### Requirement: Parse workers end with the Crawl
-Every worker process SHALL have ended within 10 seconds after the crawl process ends, whether the Crawl completed or was stopped by an interrupt. Workers SHALL ignore interrupts themselves, so that the crawl process shuts them down in order.
+The guardian and every worker SHALL have ended within 10 seconds after the Crawl owner exits, including during startup or replacement. The foreground Crawl SHALL handle the first keyboard interrupt through the normal stop path and leave unfinished URLs `queued`. On Windows, the guardian and workers SHALL be isolated from the owner's console events from creation. A Ctrl+Break addressed to the owner's process group or broadcast on its console SHALL take the same stop path without waiting for any child to become ready.
 
 #### Scenario: No parse worker outlives a completed Crawl
 - **WHEN** a `linx crawl {site}/` subprocess ends with the Crawl State `completed`
@@ -75,9 +75,13 @@ Every worker process SHALL have ended within 10 seconds after the crawl process 
 - **WHEN** a `linx crawl {site}/` subprocess is stopped by SIGINT (CTRL_BREAK_EVENT on Windows) while `/` links to 30 pages
 - **THEN** 10 seconds after it exits, none of its child processes is still running
 
+#### Scenario: Ctrl+Break ends the parse tree during Windows bootstrap
+- **WHEN** a foreground Crawl on Windows receives Ctrl+Break addressed to its process group or broadcast on its console during bootstrap of the guardian, an initial worker or a replacement
+- **THEN** the Crawl takes the interrupt stop path with exit code 130, keeps unfinished URLs `queued`, and no parse child remains within 10 seconds after the Crawl exits
+
 ### Requirement: No console windows on Windows
-On Windows, worker processes SHALL be created without a console window of their own, inheriting their parent's console. A Crawl running in a process that has no visible console, as `060-add-crawl-control`'s background process has, SHALL therefore open no window.
+On Windows, the guardian and workers SHALL start without visible console windows whether or not the Crawl is attached to a console. Redirected file and pipe standard streams SHALL remain usable in the children during bootstrap and afterwards.
 
 #### Scenario: Parse workers open no console window (Windows)
 - **WHEN** `linx crawl {site}/` runs on Windows in a process created with CREATE_NO_WINDOW, and `/` links to 30 pages
-- **THEN** no visible top-level window belongs to any of its child processes while it runs
+- **THEN** no visible top-level window belongs to any of its child processes while it runs, and the Store contains all 31 parsed Pages after completion

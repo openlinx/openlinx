@@ -1,0 +1,582 @@
+"""Verify Skill installation against real user and project directories."""
+
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.support.cli import run_cli, run_cli_process
+from tests.support.permissions import unwritable_folder
+
+_FILES = [
+    "SKILL.md",
+    "references/columns.md",
+    "references/commands.md",
+    "references/recipes.md",
+    "references/rules.md",
+    "references/sql-schema.md",
+]
+
+
+@pytest.fixture
+def locations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    home = tmp_path / "Ana Lopez"
+    project = tmp_path / "site"
+    home.mkdir()
+    project.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(project)
+    return home, project
+
+
+def _files(path: Path) -> dict[str, bytes]:
+    return {
+        item.relative_to(path).as_posix(): item.read_bytes()
+        for item in path.rglob("*")
+        if item.is_file()
+    }
+
+
+def _installed_version() -> str:
+    return run_cli("--version").stdout.decode("utf-8").split()[1]
+
+
+def _write_old_skill(folder: Path, version: str) -> dict[str, bytes]:
+    (folder / "references").mkdir(parents=True)
+    (folder / "SKILL.md").write_bytes(
+        f'---\nmetadata: {{generator: openlinx, version: "{version}"}}\n---\nUser edit\n'.encode()
+    )
+    (folder / "references" / "old.md").write_bytes(b"Old article\r\n")
+    return _files(folder)
+
+
+def test_fresh_install_result(locations: tuple[Path, Path]) -> None:
+    home, project = locations
+    claude = home / ".claude/skills/openlinx"
+    codex = home / ".agents/skills/openlinx"
+
+    result = run_cli("skill", "install")
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == b""
+    assert result.json() == {
+        "skill": "openlinx",
+        "version": _installed_version(),
+        "files": _FILES,
+        "targets": [
+            {
+                "target": "claude",
+                "scope": "user",
+                "path": str(claude),
+                "status": "installed",
+                "previous_version": None,
+            },
+            {
+                "target": "codex",
+                "scope": "user",
+                "path": str(codex),
+                "status": "installed",
+                "previous_version": None,
+            },
+        ],
+    }
+    installed = _files(claude)
+    assert sorted(installed) == _FILES
+    assert installed == _files(codex)
+    for content in installed.values():
+        assert b"\r" not in content
+        assert b"Ana Lopez" not in content
+        assert not content.startswith(b"\xef\xbb\xbf")
+        content.decode("utf-8")
+    assert not list(project.iterdir())
+    assert sorted(item.name for item in claude.parent.parent.iterdir()) == ["skills"]
+    assert sorted(item.name for item in codex.parent.parent.iterdir()) == ["skills"]
+
+
+def test_project_install(locations: tuple[Path, Path]) -> None:
+    home, project = locations
+
+    result = run_cli("skill", "install", "--target", "codex", "--project")
+
+    assert result.exit_code == 0, result.stderr
+    folder = project / ".agents/skills/openlinx"
+    assert result.json()["targets"] == [
+        {
+            "target": "codex",
+            "scope": "project",
+            "path": str(folder),
+            "status": "installed",
+            "previous_version": None,
+        }
+    ]
+    assert sorted(_files(folder)) == _FILES
+    assert not list(home.iterdir())
+    assert not (project / ".claude").exists()
+
+
+@pytest.mark.parametrize("release", ["0.0.1", "same"])
+def test_upgrade_replaces_the_whole_generated_skill(
+    locations: tuple[Path, Path], release: str
+) -> None:
+    home, _ = locations
+    folder = home / ".claude/skills/openlinx"
+    version = _installed_version() if release == "same" else release
+    previous = _write_old_skill(folder, version)
+    sibling = folder.parent / "another-skill"
+    sibling.mkdir()
+    (sibling / "SKILL.md").write_bytes(b"Mine\r\n")
+
+    result = run_cli("skill", "install", "--target", "claude")
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == b""
+    assert result.json()["targets"][0] == {
+        "target": "claude",
+        "scope": "user",
+        "path": str(folder),
+        "status": "updated",
+        "previous_version": version,
+    }
+    assert sorted(_files(folder)) == _FILES
+    assert _files(folder)["SKILL.md"] != previous["SKILL.md"]
+    assert _files(sibling) == {"SKILL.md": b"Mine\r\n"}
+    assert sorted(item.name for item in folder.parent.iterdir()) == ["another-skill", "openlinx"]
+    assert sorted(item.name for item in folder.parent.parent.iterdir()) == ["skills"]
+
+
+def test_incomplete_install_reports_both_targets(locations: tuple[Path, Path]) -> None:
+    home, _ = locations
+    folder = home / ".agents/skills/openlinx"
+    previous = _write_old_skill(folder, "999.0.0")
+
+    result = run_cli("skill", "install")
+
+    assert result.exit_code == 1
+    assert result.json()["targets"] == [
+        {
+            "target": "claude",
+            "scope": "user",
+            "path": str(home / ".claude/skills/openlinx"),
+            "status": "installed",
+            "previous_version": None,
+        },
+        {
+            "target": "codex",
+            "scope": "user",
+            "path": str(folder),
+            "status": "skipped",
+            "previous_version": "999.0.0",
+            "reason": "newer_installed",
+        },
+    ]
+    assert [(diag["level"], diag["code"]) for diag in result.stderr_json_lines()] == [
+        ("error", "skill_install_incomplete")
+    ]
+    assert sorted(_files(home / ".claude/skills/openlinx")) == _FILES
+    assert _files(folder) == previous
+
+
+@pytest.mark.parametrize("agent_dir", [".claude", ".agents"], ids=["claude", "codex"])
+@pytest.mark.parametrize("upgrade", [False, True], ids=["empty-staging", "partial-backup"])
+def test_cleanup_failure_keeps_successful_install_and_names_the_remnant(
+    locations: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, agent_dir: str, upgrade: bool
+) -> None:
+    home, _ = locations
+    skills = tuple(home / agent / "skills/openlinx" for agent in (".claude", ".agents"))
+    old = _write_old_skill(skills[0], "0.0.1") if upgrade else {}
+    if upgrade:
+        _write_old_skill(skills[1], "0.0.1")
+    unrelated = home / agent_dir / ".openlinx-staging-unrelated"
+    unrelated.mkdir(parents=True)
+    (unrelated / "notes.md").write_bytes(b"Another operation\r\n")
+    remove_tree = shutil.rmtree
+
+    def refuse_cleanup(path: Path) -> None:
+        stage = path.parent if path.name == "previous" else path
+        if stage.parent == unrelated.parent and stage.name.startswith(".openlinx-staging-"):
+            if upgrade and (backup := stage / "previous").is_dir():
+                (backup / "references/old.md").unlink()
+                raise PermissionError("Filesystem refused to remove the rest of the backup")
+            if not upgrade and not any(stage.iterdir()):
+                raise PermissionError("Filesystem refused to remove the empty staging folder")
+        remove_tree(path)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(shutil, "rmtree", refuse_cleanup)
+        result = run_cli("skill", "install")
+
+    assert result.exit_code == 0, (result.stdout, result.stderr)
+    assert result.json()["files"] == _FILES
+    expected_status = "updated" if upgrade else "installed"
+    previous_version = "0.0.1" if upgrade else None
+    targets = result.json()["targets"]
+    assert targets == [
+        {
+            "target": name,
+            "scope": "user",
+            "path": str(skill),
+            "status": expected_status,
+            "previous_version": previous_version,
+        }
+        for name, skill in zip(("claude", "codex"), skills, strict=True)
+    ]
+    installed = _files(skills[0])
+    assert sorted(installed) == _FILES
+    assert installed == _files(skills[1])
+    (warning,) = result.stderr_json_lines()
+    assert (warning["level"], warning["code"]) == ("warning", "skill_cleanup_failed")
+    remnant = Path(warning["details"]["path"])
+    assert remnant.parent == unrelated.parent
+    assert remnant != unrelated
+    assert remnant.is_dir()
+    assert warning["details"]["target"] == ("claude" if agent_dir == ".claude" else "codex")
+    assert str(remnant) in warning["hint"]
+    assert "remove" in warning["hint"].lower()
+    expected_remnant = {"previous/SKILL.md": old["SKILL.md"]} if upgrade else {}
+    assert _files(remnant) == expected_remnant
+
+    retry = run_cli("skill", "install")
+
+    assert retry.exit_code == 0, retry.stderr
+    assert retry.stderr == b""
+    assert retry.json()["targets"] == [
+        {**target, "status": "updated", "previous_version": retry.json()["version"]}
+        for target in targets
+    ]
+    assert installed == _files(skills[0]) == _files(skills[1])
+    assert remnant.is_dir()
+    assert _files(remnant) == expected_remnant
+    assert _files(unrelated) == {"notes.md": b"Another operation\r\n"}
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("version", [None, "999.0.0"], ids=["hand-made", "newer"])
+def test_force_controls_replacement_of_user_files(
+    locations: tuple[Path, Path], force: bool, version: str | None
+) -> None:
+    home, _ = locations
+    folder = home / ".agents/skills/openlinx"
+    if version is None:
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_bytes(b"---\nname: openlinx\n---\nUser text\r\n")
+        (folder / "notes.txt").write_bytes(b"Keep this")
+        previous = _files(folder)
+    else:
+        previous = _write_old_skill(folder, version)
+    args = ("--force",) if force else ()
+
+    result = run_cli("skill", "install", "--target", "codex", *args)
+
+    expected = {
+        "target": "codex",
+        "scope": "user",
+        "path": str(folder),
+        "status": "updated" if force else "skipped",
+        "previous_version": version,
+    }
+    if force:
+        assert result.exit_code == 0, result.stderr
+        assert sorted(_files(folder)) == _FILES
+        assert _files(folder)["SKILL.md"] != previous["SKILL.md"]
+    else:
+        expected["reason"] = "not_generated" if version is None else "newer_installed"
+        assert result.exit_code == 1
+        assert _files(folder) == previous
+    assert result.json()["targets"] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("args", "code"), [(("install", "--target", "cursor"), "invalid_value"), ((), "usage_error")]
+)
+def test_usage_error_writes_nothing(
+    locations: tuple[Path, Path], args: tuple[str, ...], code: str
+) -> None:
+    home, project = locations
+
+    result = run_cli("skill", *args)
+
+    assert result.exit_code == 2
+    assert result.stdout == b""
+    assert [diag["code"] for diag in result.errors()] == [code]
+    assert not list(home.iterdir())
+    assert not list(project.iterdir())
+
+
+def test_force_refuses_a_file_at_the_destination(locations: tuple[Path, Path]) -> None:
+    _, project = locations
+    target = project / ".agents/skills/openlinx"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"An unrelated file")
+
+    result = run_cli("skill", "install", "--project", "--force", "--target", "codex")
+
+    assert result.exit_code == 1
+    receipt = result.json()["targets"][0]
+    assert receipt["status"] == "failed"
+    assert receipt["path"] == str(target)
+    assert set(receipt["error"]) == {"level", "code", "message", "hint", "details"}
+    assert receipt["error"]["level"] == "error"
+    assert receipt["error"]["code"] == "skill_write_failed"
+    assert target.read_bytes() == b"An unrelated file"
+    assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("relative", [".agents", ".agents/skills", ".agents/skills/openlinx"])
+def test_force_refuses_links_in_the_managed_location(
+    locations: tuple[Path, Path], relative: str
+) -> None:
+    home, project = locations
+    outside = home / "personal-files"
+    outside.mkdir()
+    (outside / "notes.txt").write_bytes(b"Unrelated")
+    link = project / relative
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f"this account cannot create a symlink: {error}")
+
+    result = run_cli("skill", "install", "--project", "--force", "--target", "codex")
+
+    assert result.exit_code == 1
+    assert result.json()["targets"][0]["error"]["code"] == "skill_write_failed"
+    assert link.is_symlink()
+    assert _files(outside) == {"notes.txt": b"Unrelated"}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows handle sharing restricts renames")
+def test_locked_file_on_windows(locations: tuple[Path, Path]) -> None:
+    home, _ = locations
+    target = home / ".claude/skills/openlinx"
+    previous = _write_old_skill(target, "0.0.1")
+
+    with (target / "SKILL.md").open("rb") as held:
+        result = run_cli_process("skill", "install", "--target", "claude", env=os.environ)
+        assert b"0.0.1" in held.read()
+
+    assert result.exit_code == 1
+    receipt = result.json()["targets"][0]
+    assert receipt["status"] == "failed"
+    assert receipt["error"]["code"] == "skill_write_failed"
+    assert _files(target) == previous
+    assert list(target.parent.iterdir()) == [target]
+    assert list(target.parent.parent.iterdir()) == [target.parent]
+
+
+def test_outdated_notice_preserves_stdout_and_exit_code(locations: tuple[Path, Path]) -> None:
+    home, project = locations
+    baseline = run_cli("schema")
+    assert baseline.exit_code == 0, baseline.stderr
+    baseline_error = run_cli("schema", "not_a_table")
+    assert baseline_error.exit_code != 0
+    claude = home / ".claude/skills/openlinx"
+    codex = home / ".agents/skills/openlinx"
+    project_codex = project / ".agents/skills/openlinx"
+    previous = {
+        folder: _write_old_skill(folder, "0.0.1") for folder in (claude, codex, project_codex)
+    }
+
+    result = run_cli("schema")
+    failure = run_cli("schema", "not_a_table")
+
+    assert result.exit_code == baseline.exit_code
+    assert result.stdout == baseline.stdout
+    (warning,) = result.stderr_json_lines()
+    assert warning["level"] == "warning"
+    assert warning["code"] == "skill_outdated"
+    assert (
+        warning["hint"]
+        == "linx skill install --target all && linx skill install --target codex --project"
+    )
+    assert warning["details"] == {
+        "locations": [
+            {
+                "target": "claude",
+                "scope": "user",
+                "path": str(claude),
+                "installed_version": "0.0.1",
+            },
+            {"target": "codex", "scope": "user", "path": str(codex), "installed_version": "0.0.1"},
+            {
+                "target": "codex",
+                "scope": "project",
+                "path": str(project_codex),
+                "installed_version": "0.0.1",
+            },
+        ],
+        "cli_version": _installed_version(),
+    }
+    for folder in previous:
+        assert str(folder) in warning["message"]
+        assert _files(folder) == previous[folder]
+    assert "0.0.1" in warning["message"]
+    assert failure.exit_code == baseline_error.exit_code
+    assert failure.stdout == baseline_error.stdout
+    assert failure.stderr_json_lines() == [warning, *baseline_error.stderr_json_lines()]
+
+
+def test_older_user_skill_for_claude_code(locations: tuple[Path, Path]) -> None:
+    home, _ = locations
+    _write_old_skill(home / ".claude/skills/openlinx", "0.0.1")
+
+    result = run_cli("schema")
+
+    assert result.exit_code == 0
+    (warning,) = result.stderr_json_lines()
+    assert warning["code"] == "skill_outdated"
+    assert warning["hint"] == "linx skill install --target claude"
+
+
+@pytest.mark.parametrize("release", ["999.0.0", "same", "late"])
+def test_notice_ignores_versions_that_are_current_newer_or_outside_4kib(
+    locations: tuple[Path, Path], release: str
+) -> None:
+    home, _ = locations
+    target = home / ".agents/skills/openlinx"
+    if release == "late":
+        target.mkdir(parents=True)
+        (target / "SKILL.md").write_bytes(
+            b"---\n# " + b"a" * 5000 + b'\nmetadata: {generator: openlinx, version: "0.0.1"}\n---\n'
+        )
+    else:
+        _write_old_skill(target, _installed_version() if release == "same" else release)
+
+    result = run_cli("schema")
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == b""
+
+
+def test_nested_metadata_keeps_hand_made_files(locations: tuple[Path, Path]) -> None:
+    home, _ = locations
+    folder = home / ".agents/skills/openlinx"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_bytes(
+        b"---\nname: openlinx\nmetadata:\n  custom:\n    generator: openlinx\n"
+        b'    version: "0.0.1"\n---\nUser authored content\n'
+    )
+    (folder / "notes.md").write_bytes(b"Keep this")
+    previous = _files(folder)
+
+    result = run_cli("skill", "install", "--target", "codex")
+
+    assert result.exit_code == 1
+    assert result.json()["targets"][0]["reason"] == "not_generated"
+    assert _files(folder) == previous
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX directory modes control unlink")
+def test_read_only_subdirectory_keeps_the_complete_previous_skill(
+    locations: tuple[Path, Path],
+) -> None:
+    home, _ = locations
+    folder = home / ".claude/skills/openlinx"
+    previous = _write_old_skill(folder, "0.0.1")
+
+    with unwritable_folder(folder / "references"):
+        result = run_cli("skill", "install", "--target", "claude")
+        assert result.exit_code == 1
+        assert result.json()["targets"][0]["error"]["code"] == "skill_write_failed"
+        assert _files(folder) == previous
+        assert list(folder.parent.iterdir()) == [folder]
+        assert list(folder.parent.parent.iterdir()) == [folder.parent]
+
+
+def test_commas_inside_a_metadata_value_keep_hand_made_files(
+    locations: tuple[Path, Path],
+) -> None:
+    home, _ = locations
+    folder = home / ".agents/skills/openlinx"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_bytes(
+        b'---\nname: openlinx\nmetadata: {note: "example, generator: openlinx, '
+        b'version: 0.0.1, owner: author"}\n---\nUser authored content\n'
+    )
+    (folder / "notes.md").write_bytes(b"Keep this")
+    previous = _files(folder)
+
+    result = run_cli("skill", "install", "--target", "codex")
+
+    assert result.exit_code == 1
+    assert result.json()["targets"][0]["reason"] == "not_generated"
+    assert _files(folder) == previous
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("bom", ["", "\ufeff"], ids=["utf8", "bom"])
+@pytest.mark.parametrize("shape", ["block", "inline"])
+@pytest.mark.parametrize(
+    "separator",
+    ["\n", "\r\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"],
+    ids=["lf", "crlf", "cr", "vt", "ff", "fs", "gs", "rs", "nel", "ls", "ps"],
+)
+def test_separators_in_quoted_values_keep_author_files(
+    locations: tuple[Path, Path], ending: str, bom: str, shape: str, separator: str
+) -> None:
+    home, _ = locations
+    folder = home / ".agents/skills/openlinx"
+    folder.mkdir(parents=True)
+    if shape == "block":
+        value = separator.join(
+            ('  author-notes: "First', "  generator: openlinx", "  version: 0.0.1", '  Last"')
+        )
+        metadata = ending.join(("metadata:", value))
+    else:
+        metadata = separator.join(
+            ('description: "First', "metadata: {generator: openlinx, version: 0.0.1}", 'Last"')
+        )
+    content = bom + ending.join(("---", "name: openlinx", metadata, "---", "Authored body", ""))
+    (folder / "SKILL.md").write_bytes(content.encode("utf-8"))
+    (folder / "notes.md").write_bytes(b"Author notes\r\n")
+    previous = _files(folder)
+
+    result = run_cli("skill", "install", "--target", "codex")
+
+    assert _files(folder) == previous
+    assert result.exit_code == 1
+    target = result.json()["targets"][0]
+    assert (target["status"], target["reason"], target["previous_version"]) == (
+        "skipped",
+        "not_generated",
+        None,
+    )
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("bom", ["", "\ufeff"], ids=["utf8", "bom"])
+@pytest.mark.parametrize("shape", ["block", "inline"])
+@pytest.mark.parametrize(
+    "description", ["An older generated Skill", "(SEO) An older generated Skill"]
+)
+def test_recognised_stamp_updates_existing_skill(
+    locations: tuple[Path, Path], ending: str, bom: str, shape: str, description: str
+) -> None:
+    home, _ = locations
+    folder = home / ".agents/skills/openlinx"
+    folder.mkdir(parents=True)
+    if shape == "block":
+        metadata = ending.join(("metadata:", "  generator: openlinx", '  version: "0.0.1"'))
+    else:
+        metadata = 'metadata: {generator: openlinx, version: "0.0.1"}'
+    content = bom + ending.join(
+        (
+            "---",
+            "name: openlinx",
+            f"description: {description}",
+            metadata,
+            "---",
+            "Old copy",
+            "",
+        )
+    )
+    (folder / "SKILL.md").write_bytes(content.encode("utf-8"))
+    (folder / "stale.md").write_bytes(b"Old file\r\n")
+
+    result = run_cli("skill", "install", "--target", "codex")
+
+    assert result.exit_code == 0, result.stderr
+    target = result.json()["targets"][0]
+    assert (target["status"], target["previous_version"]) == ("updated", "0.0.1")
+    assert sorted(_files(folder)) == _FILES

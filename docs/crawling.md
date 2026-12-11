@@ -5,6 +5,7 @@ How `linx crawl` decides what a URL is, which URLs it requests and how it record
 ## The `linx crawl` Command
 
 `linx crawl <url>` crawls a site in Follow links mode from one Seed, in the foreground, and records every URL in a new crawl file of the Workspace (`.openlinx/crawls/<crawl id>.sqlite`). The Seed is an http or https URL, or a host such as `site.test`, which gets `https://` (see [Seeds](#seeds)); it is written to `seeds` as given.
+Use `--detach` to start the same Crawl in a [background process](crawl-control.md#run-a-crawl-in-the-background).
 
 ```
 linx crawl site.test
@@ -14,6 +15,10 @@ linx crawl https://site.test/shop/ --concurrency 2
 The Crawl requests the Seed, reads the Links of each response it parses, follows the hyperlinks in its Scope and checks the others, unless they are skipped (see [External URLs](#external-urls)), Crawl Depth by Crawl Depth (see [Crawl Depth](#crawl-depth)): every followed URL at one depth is done before any followed URL one deeper starts, and the URLs of a depth start in the order they were first recorded (`urls.id`), several at a time (see [Requests in flight](#requests-in-flight)). The `urls` table is the queue: a URL waits there as `queued` until its response is recorded, and a URL found twice is recorded once. A response is parsed for Links when its URL is in the Scope, its status is 2xx and its `Content-Type` is HTML (`text/html` or `application/xhtml+xml`); a PDF, an image, a response without a `Content-Type` or the response of an External URL is recorded but not parsed.
 
 ### Options and `[crawl]` settings
+
+The Crawl prepares Pages in separate worker processes. Use `--in-process` to prepare Pages in
+the Crawl process for a reference run. The `crawl_started` event reports the worker count as
+`parse_workers`, with `0` for preparation in the Crawl process.
 
 Every crawl setting is an option of `linx crawl` and a key of the `[crawl]` table of `openlinx.toml`, named after the option's long name without its dashes and with `-` as `_`. A flag beats `openlinx.toml`, which beats the built-in default. `crawl.config` records the resolved value of every setting of every table, secrets as `***`.
 
@@ -176,7 +181,7 @@ An interrupt stops a foreground Crawl gracefully: Ctrl+C, and on Windows also Ct
 
 Every stop takes the same grace, the URL limit's and a failure's too.
 
-[Stop a foreground Crawl](crawl-control.md#stop-a-foreground-crawl) in another terminal with
+[Stop a Crawl](crawl-control.md#stop-a-crawl) in another terminal with
 `linx stop --crawl <id>` for a graceful end through the crawl file.
 
 A second interrupt ends the process at once, with no result and no error. The crawl file keeps every unit committed before it, which is about a second of work behind, and stays `running`; it can be continued like a stopped Crawl.

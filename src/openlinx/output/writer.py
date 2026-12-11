@@ -2,7 +2,7 @@
 
 import shutil
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, BinaryIO, Literal
@@ -23,13 +23,14 @@ class Format(StrEnum):
     TABLE = "table"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Document:
     value: Any
     format: Format
     kind: Literal["document", "list"]
     notice: Diagnostic | None = None
     error: OpenLinxError | None = None
+    table_rows: Sequence[Mapping[str, Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,9 @@ class Output:
                 self._stdout.write(encode_json(item) + b"\n")
         elif document.format is Format.TABLE:
             width = shutil.get_terminal_size().columns if self._stdout.isatty() else TABLE_WIDTH
-            if document.kind == "list":
+            if document.table_rows is not None:
+                text = render_items_table(document.table_rows, width)
+            elif document.kind == "list":
                 text = render_items_table(document.value["items"], width)
             elif isinstance(document.value, TitledTables):
                 text = document.value.render(width)

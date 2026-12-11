@@ -560,6 +560,54 @@ def test_a_page_whose_page_extractor_failed_keeps_its_response_data_and_links(
     ) == [(server.url("/a"), "hyperlink", None)]
 
 
+@pytest.mark.parametrize("fail_page_extractor", [False, True], ids=["reload", "extractor-error"])
+def test_a_meta_refresh_link_supplies_the_redirect_when_the_page_extractor_fails(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, fail_page_extractor: bool
+) -> None:
+    server = fixture_site(
+        Site(
+            routes={
+                "/old": Page(
+                    body='<head><meta http-equiv="refresh" content="300">'
+                    '<meta http-equiv="refresh" content="0; url=/next"></head>'
+                ),
+                "/next": Page(body="<title>Next</title>"),
+            }
+        )
+    )
+    hooks = default_hooks()
+    if fail_page_extractor:
+        failing = extractor(PAGE_DATA.name, _failing_page_data, None)
+        hooks = replace(
+            hooks,
+            extractors=tuple(
+                failing if current.name == PAGE_DATA.name else current
+                for current in hooks.extractors
+            ),
+        )
+
+    crawl_file = crawl_result(server.url("/old"), hooks).crawl_file
+
+    assert [(request.method, request.path) for request in server.requests] == [
+        ("GET", "/robots.txt"),
+        ("GET", "/old"),
+        ("GET", "/next"),
+    ]
+    next_url = server.url("/next")
+    expected = (
+        (1, "extractor_error", None, "meta_refresh", next_url, "non_indexable", "redirected")
+        if fail_page_extractor
+        else (1, None, "300", None, None, "indexable", None)
+    )
+    assert query(
+        crawl_file,
+        "SELECT urls.parsed, urls.parse_error, meta_refresh, redirect_type, redirect_url, "
+        "indexability, indexability_status FROM pages JOIN urls ON urls.id = pages.url_id "
+        "WHERE pages.address = ?",
+        [server.url("/old")],
+    ) == [expected]
+
+
 def test_deferred_columns_are_null_after_a_completed_crawl(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:

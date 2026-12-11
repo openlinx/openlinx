@@ -1,10 +1,12 @@
 """Emit progress from committed URL tallies without scanning the frontier for each event."""
 
 from collections.abc import Callable
+from datetime import datetime
 from itertools import count
 
 from openlinx.clock import Clock
 from openlinx.crawl.engine.warning_log import WarningLog
+from openlinx.crawl.fetch.politeness import RequestLimits
 from openlinx.store.records import UrlCounts, UrlTally
 
 PROGRESS_SECONDS = 10
@@ -34,6 +36,17 @@ class UrlCounters:
             "skipped": tally.skipped,
             "queued": tally.queued,
         }
+
+
+class RunActivity:
+    """The live request budget and network pause observed by the heartbeat."""
+
+    def __init__(self, limits: RequestLimits) -> None:
+        self.limits = limits
+        self.paused_since: datetime | None = None
+
+    def report_pause(self, began: datetime | None) -> None:
+        self.paused_since = began
 
 
 async def report_progress(

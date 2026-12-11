@@ -85,29 +85,36 @@ def test_meta_description_is_normalised() -> None:
     ("description", "pixels"),
     [
         ("αЖé—", 43),
-        ("iW+", 25),
         ("☰", 14),
         ("日Ａ", 28),
         ("𐌀", 8),
         ("א", 8),
         ("\u1ab0\u20e3\u2060", 0),
-        ("か\u3099", 14),
     ],
     ids=[
         "font-advances",
-        "half-up-after-summing",
         "unicode-16-wide",
         "wide-fullwidth",
         "default",
         "outside-covered-blocks",
         "zero",
-        "wide-combining-mark",
     ],
 )
 def test_meta_description_pixel_width(description: str, pixels: int) -> None:
-    row = page_row(f'<meta name="description" content="{description}">')
+    assert _meta_description_width(description) == pixels
 
-    assert row.meta_description_1_width_px == pixels
+
+def test_unlisted_combining_marks_add_no_width() -> None:
+    assert _meta_description_width("か\u3099") == 14
+
+
+def test_meta_description_pixel_width_rounds_halves_up() -> None:
+    assert _meta_description_width("iW+") == 25
+
+
+def _meta_description_width(description: str) -> int | None:
+    row = page_row(f'<meta name="description" content="{description}">')
+    return row.meta_description_1_width_px
 
 
 def test_absent_meta_description_has_no_pixel_width() -> None:

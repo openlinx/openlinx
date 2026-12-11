@@ -347,8 +347,7 @@ One row for each Link the Crawl discovered in a response: in an analysed Page's 
 
 | Name | Columns | Unique | Where | Description |
 |---|---|---|---|---|
-| `links_target` | `target_url_id` | no | | The inlinks of a URL: every Link that points at it. |
-| `links_type_target` | `type`, `target_url_id` | no | | The inlinks of a URL of one Link type, such as its hyperlink inlinks. |
+| `links_target_type` | `target_url_id`, `type` | no | | The inlinks of a URL, optionally restricted to one Link type. |
 
 ## Table `page_sources`
 
@@ -431,7 +430,12 @@ One row per run of the Crawl.
 | `status_5xx_count` | INTEGER | no | |  | | Responses with a 5xx status. |
 | `status_other_count` | INTEGER | no | |  | | Responses outside the 2xx to 5xx status classes. |
 | `urls_per_second` | REAL | yes | |  | | URL requests per second in the run's most recent 60 seconds. |
+| `requested_count` | INTEGER | yes | |  | | URL requests charged to the Crawl's limit, including requests in flight. |
+| `paused_since` | TEXT | yes | | `timestamp` | | When the last heartbeat's network pause began. |
+| `stop_after` | INTEGER | yes | |  | | The last Stop request id before this run, or 0. |
 | `end_state` | TEXT | yes | | | `completed`, `stopped`, `failed`, `interrupted` | The Crawl State at the end of the run, or NULL while it runs. |
+| `stop_reason` | TEXT | yes | | | `max_urls`, `interrupt`, `requested`, `seed_unreachable`, `site_unreachable`, `write_failed` | Why the run stopped or failed. |
+| `error` | TEXT | yes | | `json` | | The diagnostic of a failed run. |
 
 ## Table `control_requests`
 

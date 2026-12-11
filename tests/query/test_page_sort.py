@@ -24,6 +24,7 @@ from tests.support.crawl_store import crawl_store, store_queued_response
 from tests.support.crawling import crawl_result
 from tests.support.crawls import STARTED_AT, create_any_crawl, create_crawl_at
 from tests.support.page_data import page_row
+from tests.support.query_diagnostics import assert_cursor_restart_hint
 from tests.support.workspace import TempWorkspace
 
 
@@ -361,10 +362,8 @@ def test_legacy_derived_sort_cursors_require_a_restart(
     # Both previous token formats lack the data needed to check the inlink pass.
     with pytest.raises(OpenLinxError) as caught:
         query.pages(request, sort=(SortKey("inlinks"),), cursor=cursor)
-    assert (caught.value.code, caught.value.diagnostic.hint) == (
-        "invalid_cursor",
-        "Repeat the same query without --cursor.",
-    )
+    assert (caught.value.code, caught.value.exit_code) == ("invalid_cursor", 2)
+    assert_cursor_restart_hint(caught.value.diagnostic.hint)
 
 
 @pytest.mark.parametrize("key", ["url_id", "inlinks"])

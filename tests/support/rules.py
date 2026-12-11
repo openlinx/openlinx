@@ -1,4 +1,16 @@
-"""The v0.1 Rule IDs promised in the release roadmap."""
+"""Historical Rules preview fixtures and Rule IDs promised in the release roadmap."""
+
+import gzip
+from pathlib import Path
+
+_PREVIEW_FIXTURES = Path(__file__).resolve().parents[1] / "rules" / "fixtures"
+
+
+def copy_rules_preview(file: Path, journal: str) -> None:
+    """Unpack the shipped preview Crawl into a test-owned path."""
+    preview = _PREVIEW_FIXTURES / f"preview-{journal}.sqlite.gz"
+    file.write_bytes(gzip.decompress(preview.read_bytes()))
+
 
 PREVIEW_NO_ROWS = "SELECT id AS url_id, NULL AS detail FROM urls WHERE 0"
 PREVIEW_RULE_IDS = {"h2-missing", "low-word-count", "url-parameters"}

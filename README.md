@@ -15,9 +15,32 @@ A Skill teaches the agent when and how to use each Command. The tool itself neve
 
 ## Status
 
-Pre-release: there is no release yet.
-- **Progress:** done and archived: the scaffold (`000`), Workspaces and the CLI contract (`010`), the crawl store (`015`), the faster crawl writer (`017`), the schema conventions (`018`), the crawl core (`020`) and the rename to OpenLinx (`021`). That is `linx init`, `linx commands`, `linx schema`, `--crawl`, one SQLite file per Crawl with a documented schema, and `linx crawl <url>`, which runs a foreground Crawl in Follow links mode. A new Crawl evaluates 42 built-in Rules. Run `linx issues` to see which Rules fired and `linx issues <rule-id>` to list their Affected URLs. See the [Rule catalogue](docs/rules.md) and the [release roadmap](ROADMAP.md).
-- **Name:** OpenLinx: the command `linx`, the PyPI and import package `openlinx`, the GitHub organisation `openlinx`, `openlinx.toml` and the `.openlinx/` directory of each Workspace.
+OpenLinx v0.1 is in release qualification.
+
+- `linx crawl <url>` follows Links from one Seed and prepares Pages in a process pool. Use `--detach` to run a Crawl in the background. `linx status`, `linx stop` and `linx resume` work with the same crawl file. [Crawl control](docs/crawl-control.md)
+- A new Crawl evaluates 42 built-in Rules. Use `linx issues` to find which Rules fired and `linx issues <rule-id>` to page through their Affected URLs. The `summary`, `pages`, `page` and `sql` Commands read the recorded data. [Rules](docs/rules.md) · [Querying](docs/querying.md) · [Summary JSON contract](docs/contracts/summary.md)
+- `linx doctor` checks the installation, Workspace and reachability of a URL. `linx skill install` installs the generated Skill for Claude Code or Codex. [Doctor](docs/doctor.md) · [Skill](docs/skill.md)
+
+The v0.1 qualification plan uses a 10,000-Page HTTP fixture and a separate 20,000-Page Writer check. A Crawl has no default URL limit. The full 500,000-URL measurements follow publication. [Release roadmap](ROADMAP.md)
+
+The `openlinx` project on PyPI and GitHub uses `openlinx.toml` for settings and `.openlinx/` for Workspace data. Merged changes and their checks are recorded in the [development history](docs/development-state.md).
+
+## Install
+
+When the v0.1 pre-release is available on PyPI, install the OpenLinx CLI on
+Python 3.14 with either of these commands. The examples select release candidate
+`0.1.0rc1` explicitly. For pipx, have Python 3.14 installed first.
+
+```sh
+uv tool install --python 3.14 'openlinx==0.1.0rc1'
+```
+
+```sh
+pipx install --python 3.14 'openlinx==0.1.0rc1'
+```
+
+Use double quotes around the package specifier in Windows Command Prompt.
+Run `linx --version` to check the installation.
 
 ## Development quick start
 
@@ -62,6 +85,12 @@ linx commands
 It prints one JSON document with every Command, its options and output, the exit codes, every diagnostic code and the environment variables it honours. See [docs/cli.md](docs/cli.md) for the contract every Command follows and [docs/workspace.md](docs/workspace.md) for Workspaces and `openlinx.toml`.
 
 Crawl only sites you own or have permission to crawl; the defaults are polite, see [docs/crawler.md](docs/crawler.md).
+
+## Install the Skill
+
+With OpenLinx installed, run `linx skill install` to install its generated
+Skill for Claude Code and Codex. Use `--target` to select one agent and
+`--project` to install in the current project. [Skill guide](docs/skill.md)
 
 ## Learn more
 

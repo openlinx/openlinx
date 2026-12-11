@@ -1,18 +1,13 @@
 """Retain each Crawl warning according to its code's deduplication policy."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
 from openlinx.crawl.urls import NormalizedUrl
-from openlinx.output.codes import DECLARED, Kept
+from openlinx.output.codes import warning_policy_for
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.output.reporter import Reporter
-
-_KEPT: Mapping[str, Kept] = {code.code: code.kept for code in DECLARED}
-_ONCE_PER: Mapping[str, str] = {
-    code.code: code.once_per for code in DECLARED if code.once_per is not None
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,20 +37,21 @@ class WarningLog:
             self._restore(diagnostic)
 
     def _restore(self, diagnostic: Diagnostic) -> None:
-        # A code that a later version no longer declares is kept as it was stored.
-        kept = _KEPT.get(diagnostic.code, "each")
+        policy = warning_policy_for(diagnostic.code)
         # How one run ended, not what the site did: a run that ends so again writes it anew.
-        if kept == "run":
+        if policy is not None and policy.kept == "run":
             return
         index = len(self._warnings)
         self._warnings.append(diagnostic)
+        if policy is None:
+            return  # Keep older warning codes as they were stored.
         details = diagnostic.details
-        if kept == "pauses":
+        if policy.kept == "pauses":
             self._pauses = _Pauses(index, details["count"], details["total_seconds"])
-        elif kept == "counted":
+        elif policy.kept == "counted":
             self._counted[diagnostic.code] = (index, details["count"])
-        elif kept == "once":
-            self._written[diagnostic.code, details.get(_ONCE_PER[diagnostic.code])] = index
+        elif policy.once_per is not None:
+            self._written[diagnostic.code, details.get(policy.once_per)] = index
 
     @property
     def warnings(self) -> tuple[Diagnostic, ...]:
@@ -104,10 +100,10 @@ class WarningLog:
     def _write(self, diagnostic: Diagnostic) -> int:
         """Where the warning is kept: one already written for the detail its code names is
         kept once."""
-        detail = _ONCE_PER.get(diagnostic.code)
-        if detail is None:
+        policy = warning_policy_for(diagnostic.code)
+        if policy is None or policy.once_per is None:
             return self._keep(diagnostic)
-        key = (diagnostic.code, diagnostic.details.get(detail))
+        key = (diagnostic.code, diagnostic.details.get(policy.once_per))
         index = self._written.get(key)
         if index is None:
             index = self._written[key] = self._keep(diagnostic)

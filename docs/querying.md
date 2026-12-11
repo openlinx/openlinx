@@ -35,6 +35,124 @@ for the JSON members and their meanings.
 The summary counts rows already committed to the crawl file. Use `linx status` to
 poll the progress of a running Crawl.
 
+## List Pages
+
+`linx pages` lists the Pages of the selected Crawl. By default, it returns
+`address`, `status_code`, `indexability`, `indexability_status`, `title_1`
+and `crawl_depth`. Use `--fields address,title_1` for two fields, or
+`--fields all` for the columns in `linx schema pages` order.
+
+Use `--sort crawl_depth,-word_count` to sort by Crawl Depth, then decreasing
+word count. `--sort crawl_depth --sort=-word_count` does the same. Equal
+sort keys are ordered by `address` unless it already appears in the sort.
+`NULL` sorts last in either direction.
+
+`--limit` sets the window size and `--limit 0` returns the count alone.
+Pass `next_cursor` as `--cursor` with the same Crawl, filter and sort to read
+the next window. Use `--crawl` or `--workspace` to select the Crawl and
+`--format jsonl` or `--format table` to change the default JSON output.
+
+The default unfiltered order seeks on the `pages_address` index. A filter
+or a non-default sort can scan the Pages for each window. An Inlink sort
+also checks the selected Inlink values when producing or following a cursor.
+If those values change, restart the same query without `--cursor`.
+
+### Filter with `--where`
+
+Use column names from `linx schema pages`. Keywords and column names are
+case-insensitive. Compare text case-sensitively or use `contains` to match
+a substring with Unicode case folding. Use `true` and `false` on boolean
+columns. Text and numeric comparisons, including not-equal, match only
+non-null values. Use `is null` or `is not null` to test for a missing value.
+Join predicates with `and` to require every predicate to match.
+
+| Operator | Example expression |
+|---|---|
+| `=` | `is_internal = true` |
+| `!=` or `<>` | `status_code != 200` or `status_code <> 200` |
+| `<` | `word_count < 300` |
+| `<=` | `crawl_depth <= 2` |
+| `>` | `title_1_length > 60` |
+| `>=` | `status_code >= 400` |
+| `contains` | `title_1 contains 'café'` |
+| `is null` | `title_1 is null` |
+| `is not null` | `title_1 is not null` |
+| `and` | `status_code = 200 and title_1 is not null` |
+
+In PowerShell and cmd, put double quotes around the expression and single
+quotes around text. Double a single quote inside a text value.
+
+```sh
+linx pages --where "title_1 = 'It''s here'" --fields address,title_1
+```
+
+`invalid_where` points to the character position of a syntax error or
+explains an incompatible literal type. `unknown_column` names a column
+the filter cannot use and suggests close matches.
+
+## List Issues
+
+`linx issues` lists one item per Rule that fired. It orders Issues by Issue
+Type (issue, warning, opportunity), then Priority (high, medium, low), then
+decreasing `affected_count` and ascending `rule_id`. `affected_count` is the
+number of Affected URLs of that Rule. The item also includes the recorded
+category and Rule description.
+
+Use `--type`, `--priority` and `--category` to filter the list. Values are
+case-insensitive. Repeat a flag or separate its values with commas to match
+any of them. When several different flags are given, an Issue must match
+each flag. Use `--fields` to select fields, `--limit` to set the window size
+and `--cursor` to continue with the same filters and Crawl. `--crawl`
+and `--workspace` select the Crawl. The default format is JSON, with
+`--format jsonl` and `--format table` also available.
+
+Completed or stopped Crawls read the recorded Issues. Running, failed and
+interrupted Crawls evaluate Issues against the committed rows on each call.
+
+## List Affected URLs of a Rule
+
+`linx issues <rule-id>` returns the recorded Rule and the URLs it affects. The
+Rule's `reproduce_sql` shows how to reproduce its result with `linx sql`.
+Completed and stopped Crawls read the Affected URLs recorded by the Issues Pass.
+Running, failed and interrupted Crawls evaluate the Rule against the committed
+rows each time.
+
+Affected URLs are ordered by decreasing Unique Inlinks, with `NULL` last and
+ties broken by `url`. Use `--where` with the same
+[filter syntax](#filter-with---where) as `linx pages`.
+Use `--sort` with comma-separated or repeated Page columns. Prefix a name with
+`-` for descending order. For an explicit sort, `address` breaks ties unless
+it is already a key, then `url` breaks any remaining ties. `NULL` sorts last
+in either direction.
+
+```sh
+linx issues title-too-long --where 'title_1_length >= 81' --sort=-title_1_length --fields url,title_1_length
+```
+
+By default, each item contains `url` and `detail`. Use `--fields` to add any
+column from `linx schema pages`, or `--fields all` for every field. An
+Affected URL without a Page has `NULL` in every Page column. For example,
+`--where 'address is null'` selects those URLs.
+
+Use `--limit` to set the window size or `--limit 0` to get only the filtered
+total and Rule. To continue, pass `next_cursor` as `--cursor` with the same
+Crawl, Rule ID, filter and sort. The default sort and explicit inlink sorts can
+return `invalid_cursor` after the post-Crawl inlink pass changes a sort value.
+Repeat the query without `--cursor` in that case, or when continuing from an
+older cursor that predates the default Unique Inlinks sort.
+
+For a completed or stopped Crawl, the Store reads the Rule's portion of
+`affected_urls` by index and looks up the corresponding Pages by key.
+On a live Crawl it runs the Rule's query on each request. When an inlink
+sort produces or follows a cursor, the Store also scans the Crawl's Page
+inlink sort values. A URL entering or leaving the Issue can change the
+results without invalidating the cursor.
+
+The default format is JSON. `--format jsonl` streams the items as JSON Lines and
+`--format table` displays the Rule and its Affected URLs. Use `--crawl` and
+`--workspace` to select the Crawl. The `--type`, `--priority` and `--category`
+filters apply to [`linx issues` without a Rule ID](#list-issues).
+
 ## Read-only SQL
 
 Use `linx sql` to read one snapshot of a Crawl. Run `linx schema` to list tables

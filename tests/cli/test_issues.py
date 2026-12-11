@@ -12,6 +12,8 @@ import pytest
 from openlinx.store.crawls import record_state
 from openlinx.store.records import CrawlState, RuleRow, StopReason
 from openlinx.store.writer import CrawlWriter
+from tests.fixture_site.plugin import StartSite
+from tests.fixture_site.routes import Page, Site
 from tests.support.cli import run_cli, run_cli_process
 from tests.support.clock import FakeClock
 from tests.support.crawl_store import IssueExample, crawl_store
@@ -306,8 +308,14 @@ def test_issues_is_described_as_a_list_command() -> None:
     }
     (argument,) = entry["arguments"]
     assert (argument["name"], argument["required"], argument["default"]) == ("rule_id", False, None)
+    schema = run_cli("schema", "pages")
+    assert schema.exit_code == 0, schema.stderr
+    (table,) = schema.json()["items"]
     assert entry["fields_by_argument"] == {
-        "rule_id": {"available": ["url", "detail"], "default": ["url", "detail"]},
+        "rule_id": {
+            "available": ["url", "detail", *(column["name"] for column in table["columns"])],
+            "default": ["url", "detail"],
+        },
     }
     assert all("fields_by_argument" not in command for command in commands if command is not entry)
     assert all(command["name"] != "issue" for command in commands)
@@ -322,8 +330,66 @@ def test_issues_is_described_as_a_list_command() -> None:
         "--limit",
         "--cursor",
         "--fields",
+        "--where",
+        "--sort",
     }
     assert (options["--crawl"]["global"], options["--crawl"]["default"]) == (True, "latest")
+    assert options["--sort"]["multiple"]
+
+
+def test_issues_sort_and_filter_affected_urls_with_and_without_pages(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(
+                    body='<title>Home</title><a href="/d">D</a><a href="/c">C</a>'
+                    '<a href="/b">B</a><a href="/a">A</a>'
+                ),
+                "/a": Page(body="<title>Beta</title>"),
+                "/b": Page(body="<title>Alpha</title>"),
+                "/c": Page(body="Resource", content_type="text/plain"),
+                "/d": Page(body="Resource", content_type="text/plain"),
+            }
+        )
+    )
+    created = run_cli("crawl", site.url("/"))
+    assert created.exit_code == 0, created.stderr
+    args = ("issues", "http-url", "--fields", "url,title_1", "--sort=-status_code")
+    cursor_args: tuple[str, ...] = ()
+    for path, title in (("/b", "Alpha"), ("/a", "Beta"), ("/", "Home"), ("/c", None), ("/d", None)):
+        found = run_cli(*args, "--sort", "title_1", "--limit", "1", *cursor_args)
+        assert found.exit_code == 0, found.stderr
+        result = found.json()
+        assert (result["total"], result["items"]) == (
+            5,
+            [{"url": site.url(path), "title_1": title}],
+        )
+        if path != "/d":
+            assert result["next_cursor"]
+            cursor_args = ("--cursor", result["next_cursor"])
+        else:
+            assert result["next_cursor"] is None
+
+    missing = run_cli(*args, "--where", "title_1 is null")
+    assert missing.exit_code == 0, missing.stderr
+    assert (missing.json()["total"], missing.json()["items"]) == (
+        2,
+        [{"url": site.url(path), "title_1": None} for path in ("/c", "/d")],
+    )
+
+
+@pytest.mark.parametrize(("flag", "value"), [("--sort", "address"), ("--where", "title_1 is null")])
+def test_affected_url_options_require_a_rule(
+    temp_workspace: TempWorkspace, flag: str, value: str
+) -> None:
+    missing = temp_workspace.root / "missing.sqlite"
+    result = run_cli("issues", "--crawl", str(missing), flag, value)
+
+    assert (result.exit_code, result.stdout) == (2, b"")
+    (error,) = result.errors()
+    assert (error["code"], error["details"]) == ("invalid_value", {"flag": flag})
 
 
 @pytest.mark.parametrize("rule_id", ["title-mising", "h2-missing"])

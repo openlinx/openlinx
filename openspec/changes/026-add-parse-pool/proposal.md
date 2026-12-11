@@ -9,7 +9,7 @@
 
 ## What Changes
 
-- **The ~500k-URL benchmark comes first:** a script and a synthetic fixture site, run by hand on a stated machine and never in CI. Its first run is the baseline, against `020`'s in-process executor. It is also the soak test of the robustness rule: the site injects a share of the hostile fixtures' faults. Its results are recorded in `docs/benchmarks.md`.
+- **Release qualification** uses the seeded 10,000-Page HTTP fixture. Run the in-process baseline and the pool, verify the recorded outcomes, Store integrity and memory bounds, and record the machine and commit in `docs/benchmarks.md`. Both full ~500k-URL Crawls follow v0.1.
 - **Page preparation moves into `spawn` worker processes of our own** behind `020`'s executor seam, one Page per worker at a time, with one worker per physical core minus 2, at least 1, on every OS. `020`'s extractors run unchanged in the workers; the per-response handlers stay in the crawl process and get the records back.
 - **The settings snapshot reaches each worker once,** as an argument the worker starts with, together with the registered extractors. A work item carries only the fetched response.
 - **`crawl_started` event:** its `data` gains `parse_workers`.
@@ -17,8 +17,8 @@
 - **A crashed worker is replaced.** The URL it was preparing gets `parse_error` = `worker_crashed`, a value `020` already lists, and the Crawl goes on.
 - **A deadline of 30 seconds per Page,** from the moment a worker takes it: a worker over it is killed and replaced, the URL gets `parse_error` = `parse_timeout`, a value `020` lists, and no other Page is charged. It is a constant, with no flag (the user's decision of 2026-10-14, over a depth pre-scan in `020`).
 - **Workers end with their Crawl,** after a normal end, a stop or an interrupt.
-- **Windows:** workers inherit their parent's console, so a Crawl started without a visible console, such as `060`'s CREATE_NO_WINDOW background process, opens no windows.
-- **The benchmark is run again** with the pool, and its results are recorded next to the baseline. The re-run on the full v0.1 pipeline after `080` (ROADMAP, Build order) uses the same script to size the pool.
+- **Windows:** the guardian, initial workers and replacements start outside the Crawl's console without visible windows. The foreground Crawl handles Ctrl+Break, including console broadcasts during child bootstrap. The Crawl owner owns the children through Job Objects from process creation.
+- **The benchmark is run again** with the pool, and its results are recorded next to the baseline. The ~500k-URL comparison after publication uses the same script to tune the worker count.
 - **Flags:** none new. **MCP tools:** none.
 
 ## Capabilities
@@ -43,7 +43,7 @@
 - **Used by:**
   - `030-add-page-data`, whose Page extractor runs in the pool, and whose `links` layout this change's benchmark may settle (ROADMAP, 026).
   - `040-add-rules`, whose live Issues latency the 500k run measures (`040` D16).
-  - `060-add-crawl-control`, whose background process uses CREATE_NO_WINDOW so the workers inherit a hidden console.
+  - `060-add-crawl-control`, whose background process uses `CREATE_NO_WINDOW` for the Crawl itself.
 - **Code:** `scripts/crawl_500k.py` and its synthetic site, and `openlinx.crawl.parse_pool` with the pool executor and its workers behind `020`'s seam.
 - **New dependencies:** `psutil` becomes a runtime dependency (it is a test dependency today), to count physical cores; `openlinx.crawl.parse_pool` imports it, never the startup path.
 - **Docs:** the benchmark results in `docs/benchmarks.md`, and the parse pool in `docs/architecture.md`.

@@ -12,6 +12,24 @@ From group 1 on, the tests use the `crawl_store` factory (design.md, Test seams)
 
 Every group ends with a docs task and a review task.
 
+## v0.1 release acceptance
+
+The checked items below record local contract coverage and documentation. Run the focused commands from the repository root with `uv run --locked pytest <paths> --no-cov`. Record native results against the integrated revision in the CI matrix. Historical three-OS evidence for the Issues smoke test and the SQL BOM test is recorded in [Development state](../../../docs/development-state.md#release-checkpoint).
+
+Independent Standards and Spec reviews on tree `f4dec300` closed 1.15, 2.12, 3.25, 4.12, 5.27 and 7.16. The Spec review checked 41 public CLI invocations against a saved Crawl, including SQL parity and an unchanged SQLite dump. The Standards follow-up updated the Store documentation and added the `pages --help` startup guard.
+
+| Open task | Verification on the integrated candidate | Recorded result |
+|---|---|---|
+| 1.13 | Run `tests/cli/test_issue_crawl.py::test_issues_of_a_fixture_crawl_on_every_os` on Windows, macOS and Linux. | Linux focused pass. Windows and macOS results pending. |
+| 3.22 | Run `tests/cli/test_encoding.py::test_non_ascii_title_on_a_windows_console` in the Windows job. It sets CP1251 and decodes `pages` stdout as UTF-8. | Skipped as expected on Linux. Windows result pending. |
+| 3.23 | Run `tests/cli/test_encoding.py::test_non_ascii_where_literal_passes_through_the_command_line` in the Windows job. | Linux subprocess pass. Windows result pending. |
+| 5.25 | Run `tests/query/test_summary.py::test_summary_of_reference_crawl` on Windows, macOS and Linux. It compares the CLI output with hand-written expected values. | Linux focused pass. Windows and macOS results pending. |
+| 6.4 | Run `tests/cli/test_issue_crawl.py::test_issues_cursor_distinguishes_membership_from_inlink_key_changes` and `tests/query/test_issue_detail.py`. Attach the group 6 full gate receipt. | Linux focused pass. Independent group 6 review accepted. Full gate queued. |
+| 7.14 | Run `tests/cli/test_sql.py::test_query_file_with_a_byte_order_mark_on_windows` in the Windows job. | Linux subprocess pass. Windows result pending. |
+| 8.6 | Review all v0.1 Query requirements, including `tests/cli/test_query_contract.py` and the command list in `tests/cli/test_commands.py`. Run `uv run --locked scripts/check.py` with Node and OpenSpec available, and record the full CI matrix on the integrated revision. | Linux focused pass. Independent Standards and Spec reviews complete. Full gate and native matrix on the integrated revision pending. |
+
+Release qualification also requires the integrated 10,000-Page HTTP comparison, including live Issues reads, and the separate 20,000-Page Writer check. Those results are tracked by [026](../026-add-parse-pool/tasks.md) and [030](../030-add-page-data/tasks.md). The full 500,000-URL runs and worker-count tuning follow v0.1.
+
 ## 1. `issues` and `issues <rule-id>` for the thin slice (slice; seams 2: Services, 1: CLI, 3+6)
 
 - [x] 1.1 Drive `Issue list › Order` (Services), after `040`'s group 3. Start the `crawl_store` factory with the documented `crawl`, `seeds`, `urls`, `pages`, `rules` and `affected_urls` tables, each written by its owner's store code (design, Test seams), and a `completed` Crawl carrying its `affected_urls` rows. The Query Service's `issue_list` in `openlinx.services.query` resolves the Crawl with `015`'s `resolve_crawl` and returns a `Page` in contract order. It reads through `040`'s `issues_in` and joins the Crawl's own `rules` table for `description`. Pass the selected file identity to `reading` and request one snapshot in WAL and rollback-journal mode (design D14). Verify: red → green; one commit.
@@ -27,8 +45,8 @@ Every group ends with a docs task and a review task.
 - [x] 1.11 Drive `Issue detail › Detail of an Affected URL` (Services). Verify: red → green; one commit.
 - [x] 1.12 Drive `Issue detail › Unknown rule id` (CLI): 040's `rule_not_found`, checked against the Crawl's `rules` table, with `details.suggestions` from it (design D14). Verify: red → green; one commit.
 - [ ] 1.13 Drive `Issue list › Issues of a fixture Crawl on every OS` (CLI and 3, real subprocesses on the Windows, macOS and Linux CI jobs, through `run_cli_process`), after `040`'s group 4 (`internal-4xx` and `title-missing` with their queries) and `030`'s group 2 (the title columns): add the `/e2e/` fixture pages, with `/e2e/gone` a `Status(404)` route; `linx crawl` then `linx issues`. This is the thin slice's end-to-end test. Verify: red → green on all three OSes; one commit.
-- [ ] 1.14 Docs: in `docs/querying.md`, document `linx issues` and `linx issues <rule-id>`: the order, the filters, `affected_count`, `detail`, `reproduce_sql`, and that a `running`, `failed` or `interrupted` Crawl's Issues are computed live on every call. Until group 6, Affected URLs come in `url` order. Verify: every flag is documented.
-- [ ] 1.15 Review: run the code-review skill on group 1's commits, then refactor with the whole suite green. Verify: suite green; one commit.
+- [x] 1.14 Docs: in `docs/querying.md`, document `linx issues` and `linx issues <rule-id>`: the order, the filters, `affected_count`, `detail`, `reproduce_sql`, and that a `running`, `failed` or `interrupted` Crawl's Issues are computed live on every call. Until group 6, Affected URLs come in `url` order. Verify: every flag is documented.
+- [x] 1.15 Review: run the code-review skill on group 1's commits, then refactor with the whole suite green. Verify: suite green; one commit.
 
 ## 2. The basic `--where` language (seam 4: Pure-logic)
 
@@ -37,30 +55,30 @@ Every group ends with a docs task and a review task.
 - [x] 2.2 Drive `Where filter language › and requires both`. Verify: red → green; one commit.
 - [x] 2.3 Drive `Where filter language › Column names are case-insensitive`. Verify: red → green; one commit.
 - [x] 2.4 Drive `Where filter language › contains ignores case in any script` (Services): the `openlinx_contains` casefold function on the connection that runs the Pages filter. Verify: red → green; one commit.
-- [ ] 2.5 Drive `Where filter language › is null and is not null`. Verify: red → green; one commit.
-- [ ] 2.6 Drive the pair `Where filter language › Doubled quotes inside a string` and `› Double-quoted string`. Verify: red → green; one commit.
-- [ ] 2.7 Drive `Where filter language › Boolean literal`. Verify: red → green; one commit.
-- [ ] 2.8 Drive `Null values in filters › A comparison excludes null values`: wrap predicates in `IS NOT NULL AND`. Verify: red → green; one commit.
-- [ ] 2.9 Drive `Null values in filters › Not-equal excludes null values`. Verify: red → green; one commit.
-- [ ] 2.10 Drive `Filter syntax errors › Any input either parses or fails cleanly` with a hypothesis text strategy. Verify: the property passes; one commit.
-- [ ] 2.11 Docs: write the where-language reference in `docs/querying.md`: the v0.1 grammar (comparisons, `contains`, `is [not] null` and `and`), the null rule, quoting in PowerShell and cmd (double quotes outside, single quotes inside), and the error codes. Verify: every v0.1 operator has an example.
-- [ ] 2.12 Review: run the code-review skill on group 2's commits, then refactor with the whole suite green. Verify: suite green; one commit.
+- [x] 2.5 Drive `Where filter language › is null and is not null`. Verify: red → green; one commit.
+- [x] 2.6 Drive the pair `Where filter language › Doubled quotes inside a string` and `› Double-quoted string`. Verify: red → green; one commit.
+- [x] 2.7 Drive `Where filter language › Boolean literal`. Verify: red → green; one commit.
+- [x] 2.8 Drive `Null values in filters › A comparison excludes null values`: wrap predicates in `IS NOT NULL AND`. Verify: red → green; one commit.
+- [x] 2.9 Drive `Null values in filters › Not-equal excludes null values`. Verify: red → green; one commit.
+- [x] 2.10 Drive `Filter syntax errors › Any input either parses or fails cleanly` with a hypothesis text strategy. Verify: the property passes; one commit.
+- [x] 2.11 Docs: write the where-language reference in `docs/querying.md`: the v0.1 grammar (comparisons, `contains`, `is [not] null` and `and`), the null rule, quoting in PowerShell and cmd (double quotes outside, single quotes inside), and the error codes. Verify: every v0.1 operator has an example.
+- [x] 2.12 Review: run the code-review skill on group 2's commits, then refactor with the whole suite green. Verify: suite green; one commit.
 
 ## 3. Query foundation and `pages` (seams 2: Services, 1: CLI)
 
-- [ ] 3.1 Drive `Query Commands read the selected Crawl without changing it › A specific Crawl is selected` (Services). Add the Query Service `pages` entry point, using 015's `--crawl` resolution and returning `total`. Verify: red → green; one commit.
-- [ ] 3.2 Drive `Page listing › Default Page fields` (Services): the six default fields in 010's envelope. Verify: red → green; one commit.
-- [ ] 3.3 Drive the pair `Page listing › Selected fields` and `› All Page fields` (Services): the available fields are the `pages` columns in `linx schema` order. Verify: red → green; one commit.
-- [ ] 3.4 Drive `Unknown names in --where, --sort and --fields › Unknown field in --fields` (CLI): the `linx pages` Typer command, raising 010's `unknown_field`. Verify: red → green; one commit.
-- [ ] 3.5 Drive `Page listing › Filtered listing` (CLI): wire `--where` into `pages`. Verify: red → green; one commit.
-- [ ] 3.6 Drive `Query error codes › Error shape` (CLI). Verify: red → green; one commit.
-- [ ] 3.7 Drive `Unknown names in --where, --sort and --fields › Unknown column in --where` (CLI): `unknown_column` with `details.suggestions` from `difflib`. Verify: red → green; one commit.
-- [ ] 3.8 Drive the pair `Filter values fit the column type › String compared with a number column` and `› Number compared with a text column` (CLI). Verify: red → green; one commit.
+- [x] 3.1 Drive `Query Commands read the selected Crawl without changing it › A specific Crawl is selected` (Services). Add the Query Service `pages` entry point, using 015's `--crawl` resolution and returning `total`. Verify: red → green; one commit.
+- [x] 3.2 Drive `Page listing › Default Page fields` (Services): the six default fields in 010's envelope. Verify: red → green; one commit.
+- [x] 3.3 Drive the pair `Page listing › Selected fields` and `› All Page fields` (Services): the available fields are the `pages` columns in `linx schema` order. Verify: red → green; one commit.
+- [x] 3.4 Drive `Unknown names in --where, --sort and --fields › Unknown field in --fields` (CLI): the `linx pages` Typer command, raising 010's `unknown_field`. Verify: red → green; one commit.
+- [x] 3.5 Drive `Page listing › Filtered listing` (CLI): wire `--where` into `pages`. Verify: red → green; one commit.
+- [x] 3.6 Drive `Query error codes › Error shape` (CLI). Verify: red → green; one commit.
+- [x] 3.7 Drive `Unknown names in --where, --sort and --fields › Unknown column in --where` (CLI): `unknown_column` with `details.suggestions` from `difflib`. Verify: red → green; one commit.
+- [x] 3.8 Drive the pair `Filter values fit the column type › String compared with a number column` and `› Number compared with a text column` (CLI). Verify: red → green; one commit.
 - [ ] 3.9 (v0.2) After 9.5, drive `Filter values fit the column type › Invalid regular expression` (CLI). Verify: red → green; one commit.
-- [ ] 3.10 Drive `Filter syntax errors › Position of a syntax error` (CLI). Verify: red → green; one commit.
-- [ ] 3.11 Drive `Filter syntax errors › SQL cannot be smuggled in` (CLI). Verify: red → green; one commit.
-- [ ] 3.12 Drive `Filter syntax errors › A smuggling attempt leaves the store unchanged` (CLI, SQL dump before and after). Verify: red → green; one commit.
-- [ ] 3.13 Drive `Sorting › Default order` (Services). Verify: red → green; one commit.
+- [x] 3.10 Drive `Filter syntax errors › Position of a syntax error` (CLI). Verify: red → green; one commit.
+- [x] 3.11 Drive `Filter syntax errors › SQL cannot be smuggled in` (CLI). Verify: red → green; one commit.
+- [x] 3.12 Drive `Filter syntax errors › A smuggling attempt leaves the store unchanged` (CLI, SQL dump before and after). Verify: red → green; one commit.
+- [x] 3.13 Drive `Sorting › Default order` (Services). Verify: red → green; one commit.
 - [x] 3.14 Drive `Sorting › Several keys, one descending` (Services). Verify: red → green; one commit.
 - [x] 3.15 Drive the pair `Sorting › Nulls sort last when descending` and `› Nulls sort last when ascending` (Services): `(col IS NULL), col`. Verify: red → green; one commit.
 - [x] 3.16 Drive `Sorting › Repeated flag` (CLI). Verify: red → green; one commit.
@@ -69,92 +87,92 @@ Every group ends with a docs task and a review task.
 - [x] 3.19 Drive `Page listing › Total counts every match` (Services): the keyset payload inside 010's cursor. Verify: red → green; one commit.
 - [x] 3.20 Drive `Sorting › Paging is stable while the Crawl writes` (Services, with rows added through the store API between pages). Verify: red → green; one commit.
 - [x] 3.20a Drive `Sorting › Inlink recalculation requires restarting a derived sort` (Services and CLI). Verify: red → green across a committed batch and the real post-Crawl pass, with insert-only and historical-file coverage; one commit.
-- [ ] 3.21 Drive `Cursors are bound to the query › A cursor is reused with another filter` (CLI): pass the Crawl, `--where` and `--sort` to 010's cursor binding. Verify: red → green; one commit.
+- [x] 3.21 Drive `Cursors are bound to the query › A cursor is reused with another filter` (CLI): pass the Crawl, `--where` and `--sort` to 010's cursor binding. Verify: red → green; one commit.
 - [ ] 3.22 Drive `Page listing › Non-ASCII titles on the Windows console` (CLI, real subprocess, Windows-only). Verify: red → green on the Windows CI job; one commit.
 - [ ] 3.23 Drive `Where filter language › Non-ASCII literal passed on the Windows command line` (CLI, real subprocess, Windows-only). Verify: red → green on the Windows CI job; one commit.
-- [ ] 3.24 Docs: in `docs/querying.md`, document `linx pages`: the default fields, `--fields all`, the `--sort` syntax (with `--sort=-col` for shells that read a leading `-` as a flag), and paging, with what is served by `pages_address` and what scans (design D15). Verify: every flag of `pages` is documented.
-- [ ] 3.25 Review: run the code-review skill on group 3's commits, then refactor with the whole suite green. Verify: suite green; one commit.
+- [x] 3.24 Docs: in `docs/querying.md`, document `linx pages`: the default fields, `--fields all`, the `--sort` syntax (with `--sort=-col` for shells that read a leading `-` as a flag), and paging, with what is served by `pages_address` and what scans (design D15). Verify: every flag of `pages` is documented.
+- [x] 3.25 Review: run the code-review skill on group 3's commits, then refactor with the whole suite green. Verify: suite green; one commit.
 
 ## 4. `page <url>` (seams 2: Services, 1: CLI, 3+6)
 
-- [ ] 4.1 Drive `Single URL detail › No redirect` (Services): the `page` entry point, finding the URL through `020`'s normaliser and `urls_url` (design D18), with `url`, `columns`, an empty `redirect_chain` and `html_stored`. Verify: red → green; one commit.
-- [ ] 4.2 Drive `Single URL detail › Redirect Chain` (Services): follow the hops that 022 records, using the documented `urls` redirect columns in the factory. Verify: red → green; one commit.
-- [ ] 4.3 Drive `Single URL detail › Issues of the URL` (Services). The Issues of the URL come through `040`'s Issues reader (design D14). Verify: red → green; one commit.
-- [ ] 4.4 Drive `Single URL detail › Link counts in a Section Crawl` (Services). Verify: red → green; one commit.
-- [ ] 4.5 Drive `Single URL detail › Fragment and host case are ignored` (Services). Verify: red → green; one commit.
+- [x] 4.1 Drive `Single URL detail › No redirect` (Services): the `page` entry point, finding the URL through `020`'s normaliser and `urls_url` (design D18), with `url`, `columns`, an empty `redirect_chain` and `html_stored`. Verify: red → green; one commit.
+- [x] 4.2 Drive `Single URL detail › Redirect Chain` (Services): follow the hops that 022 records, using the documented `urls` redirect columns in the factory. Verify: red → green; one commit.
+- [x] 4.3 Drive `Single URL detail › Issues of the URL` (Services). The Issues of the URL come through `040`'s Issues reader (design D14). Verify: red → green; one commit.
+- [x] 4.4 Drive `Single URL detail › Link counts in a Section Crawl` (Services). Verify: red → green; one commit.
+- [x] 4.5 Drive `Single URL detail › Fragment and host case are ignored` (Services). Verify: red → green; one commit.
 - [x] 4.5a Drive `Single URL detail › Page lookup uses the selected Crawl's strip_params` (CLI and fixture site).
-- [ ] 4.6 Drive the pair `Single URL detail › Unknown URL` and `Query error codes › Not-found class` (CLI): `url_not_found` with `details.suggestions` ranked from the `pages_address` neighbours of the argument's display form, `030`'s `display_address` (design D18). Verify: red → green; one commit.
-- [ ] 4.7 Drive `Response headers of a URL › Repeated headers are kept` (Services). Extend the factory with the documented `response_headers` table. Verify: red → green; one commit.
-- [ ] 4.8 Drive `Response headers of a URL › No headers member by default` (Services). Verify: red → green; one commit.
-- [ ] 4.9 Drive `Response headers of a URL › Headers not recorded` (CLI). Verify: red → green; one commit.
-- [ ] 4.10 Drive `Response headers of a URL › Cookie values are not shown` (3+6: crawl the fixture page `/cookie`, then run `page --headers`). Verify: red → green; one commit.
-- [ ] 4.11 Docs: in `docs/querying.md`, document `linx page`: its members, `--headers` with redacted cookies, and `headers_not_stored`. Verify: every member of the `page` output is documented.
-- [ ] 4.12 Review: run the code-review skill on group 4's commits, then refactor with the whole suite green. Verify: suite green; one commit.
+- [x] 4.6 Drive the pair `Single URL detail › Unknown URL` and `Query error codes › Not-found class` (CLI): `url_not_found` with `details.suggestions` ranked from the `pages_address` neighbours of the argument's display form, `030`'s `display_address` (design D18). Verify: red → green; one commit.
+- [x] 4.7 Drive `Response headers of a URL › Repeated headers are kept` (Services). Extend the factory with the documented `response_headers` table. Verify: red → green; one commit.
+- [x] 4.8 Drive `Response headers of a URL › No headers member by default` (Services). Verify: red → green; one commit.
+- [x] 4.9 Drive `Response headers of a URL › Headers not recorded` (CLI). Verify: red → green; one commit.
+- [x] 4.10 Drive `Response headers of a URL › Cookie values are not shown` (3+6: crawl the fixture page `/cookie`, then run `page --headers`). Verify: red → green; one commit.
+- [x] 4.11 Docs: in `docs/querying.md`, document `linx page`: its members, `--headers` with redacted cookies, and `headers_not_stored`. Verify: every member of the `page` output is documented.
+- [x] 4.12 Review: run the code-review skill on group 4's commits, then refactor with the whole suite green. Verify: suite green; one commit.
 
 ## 5. `summary` (seams 2: Services, 1: CLI, 3+6)
 
-- [ ] 5.1 Drive `Summary Crawl metadata › Whole-site Crawl` (Services): the msgspec `SummaryModel` and its `crawl` member. Verify: red → green; one commit.
-- [ ] 5.2 Drive `Query Commands read the selected Crawl without changing it › The latest Crawl is used by default` (Services). Verify: red → green; one commit.
-- [ ] 5.3 Drive `Summary Crawl metadata › Section Crawl flag` (Services). Verify: red → green; one commit.
-- [ ] 5.4 Drive `Summary Crawl metadata › List Crawl with many Seeds` (Services). Verify: red → green; one commit.
-- [ ] 5.5 Drive `Summary Crawl metadata › Crawl stopped with Ctrl+C` (Services): `state`, `stop_reason` and `completed_at`. Verify: red → green; one commit.
-- [ ] 5.6 Drive `Query Commands read the selected Crawl without changing it › A running Crawl can be queried` (Services). Verify: red → green; one commit.
-- [ ] 5.7 Drive `Summary URL counts › Totals` (Services): `encountered`, `crawled` and the counts of design D16. Verify: red → green; one commit.
-- [ ] 5.8 Drive `Summary URL counts › Status classes` (Services), from the documented `fetch_state`, `skip_reason`, `fetch_error` and `status_code` columns, with `record_failed` apart from `no_response`. Verify: red → green; one commit.
-- [ ] 5.9 Drive `Summary URL counts › Indexability` (Services). Verify: red → green; one commit.
-- [ ] 5.10 Drive `Summary URL counts › Content types` (Services): media-type normalisation, `share_pct`, with `null` last. Verify: red → green; one commit.
-- [ ] 5.11 Drive `Summary URL counts › Crawl Depth distribution` (Services). Verify: red → green; one commit.
-- [ ] 5.12 Drive `Summary Crawl metadata › Crawl Depth of a Section Crawl is labelled partial` (Services). Verify: red → green; one commit.
-- [ ] 5.13 Drive `Summary response-time statistics › Statistics` (Services): nearest-rank percentiles from one sorted read (design D8). Verify: red → green; one commit.
-- [ ] 5.14 Drive `Summary response-time statistics › Histogram` (Services). Verify: red → green; one commit.
-- [ ] 5.15 Drive `Summary response-time statistics › No responses` (Services). Verify: red → green; one commit.
-- [ ] 5.16 Drive `Summary Health Score and Issues › Health Score components` (Services), a `running` Crawl, calling 040's Health Score function over the live Affected URLs (design D7). Verify: red → green; one commit.
-- [ ] 5.17 Drive `Summary Health Score and Issues › A finished Crawl's Health Score is the stored one` (Services): read the derived `health_*` fields of a `completed` Crawl (design D7). Verify: red → green; one commit.
-- [ ] 5.18 Drive `Summary Health Score and Issues › No Internal Pages` (Services). Verify: red → green; one commit.
-- [ ] 5.19 Drive `Summary Health Score and Issues › Issue counts by Issue Type and Priority` (Services). Verify: red → green; one commit.
-- [ ] 5.20 Drive `Summary Health Score and Issues › Top Issues` (Services). Verify: red → green; one commit.
-- [ ] 5.21 Drive `Summary Health Score and Issues › Top out of range` (CLI). Verify: red → green; one commit.
-- [ ] 5.22 Drive the pair `Summary JSON contract › Top-level members` and `› Summary version` (CLI). Verify: red → green; one commit.
-- [ ] 5.23 Drive `Summary for people › Table output` (CLI). Verify: red → green; one commit.
-- [ ] 5.24 Drive `Summary for people › CSV is refused` (CLI). Verify: red → green; one commit.
+- [x] 5.1 Drive `Summary Crawl metadata › Whole-site Crawl` (Services): the msgspec `SummaryModel` and its `crawl` member. Verify: red → green; one commit.
+- [x] 5.2 Drive `Query Commands read the selected Crawl without changing it › The latest Crawl is used by default` (Services). Verify: red → green; one commit.
+- [x] 5.3 Drive `Summary Crawl metadata › Section Crawl flag` (Services). Verify: red → green; one commit.
+- [x] 5.4 Drive `Summary Crawl metadata › List Crawl with many Seeds` (Services). Verify: red → green; one commit.
+- [x] 5.5 Drive `Summary Crawl metadata › Crawl stopped with Ctrl+C` (Services): `state`, `stop_reason` and `completed_at`. Verify: red → green; one commit.
+- [x] 5.6 Drive `Query Commands read the selected Crawl without changing it › A running Crawl can be queried` (Services). Verify: red → green; one commit.
+- [x] 5.7 Drive `Summary URL counts › Totals` (Services): `encountered`, `crawled` and the counts of design D16. Verify: red → green; one commit.
+- [x] 5.8 Drive `Summary URL counts › Status classes` (Services), from the documented `fetch_state`, `skip_reason`, `fetch_error` and `status_code` columns, with `record_failed` apart from `no_response`. Verify: red → green; one commit.
+- [x] 5.9 Drive `Summary URL counts › Indexability` (Services). Verify: red → green; one commit.
+- [x] 5.10 Drive `Summary URL counts › Content types` (Services): media-type normalisation, `share_pct`, with `null` last. Verify: red → green; one commit.
+- [x] 5.11 Drive `Summary URL counts › Crawl Depth distribution` (Services). Verify: red → green; one commit.
+- [x] 5.12 Drive `Summary Crawl metadata › Crawl Depth of a Section Crawl is labelled partial` (Services). Verify: red → green; one commit.
+- [x] 5.13 Drive `Summary response-time statistics › Statistics` (Services): nearest-rank percentiles from one sorted read (design D8). Verify: red → green; one commit.
+- [x] 5.14 Drive `Summary response-time statistics › Histogram` (Services). Verify: red → green; one commit.
+- [x] 5.15 Drive `Summary response-time statistics › No responses` (Services). Verify: red → green; one commit.
+- [x] 5.16 Drive `Summary Health Score and Issues › Health Score components` (Services), a `running` Crawl, calling 040's Health Score function over the live Affected URLs (design D7). Verify: red → green; one commit.
+- [x] 5.17 Drive `Summary Health Score and Issues › A finished Crawl's Health Score is the stored one` (Services): read the derived `health_*` fields of a `completed` Crawl (design D7). Verify: red → green; one commit.
+- [x] 5.18 Drive `Summary Health Score and Issues › No Internal Pages` (Services). Verify: red → green; one commit.
+- [x] 5.19 Drive `Summary Health Score and Issues › Issue counts by Issue Type and Priority` (Services). Verify: red → green; one commit.
+- [x] 5.20 Drive `Summary Health Score and Issues › Top Issues` (Services). Verify: red → green; one commit.
+- [x] 5.21 Drive `Summary Health Score and Issues › Top out of range` (CLI). Verify: red → green; one commit.
+- [x] 5.22 Drive the pair `Summary JSON contract › Top-level members` and `› Summary version` (CLI). Verify: red → green; one commit.
+- [x] 5.23 Drive `Summary for people › Table output` (CLI). Verify: red → green; one commit.
+- [x] 5.24 Drive `Summary for people › CSV is refused` (CLI). Verify: red → green; one commit.
 - [ ] 5.25 Drive `Summary JSON contract › Contract on the fixture site` (3+6 and CLI): add the reference pages to the fixture site and hand-write the expected summary JSON, with no generated snapshot. Verify: red → green on all three OSes; one commit.
-- [ ] 5.26 Docs: write `docs/contracts/summary.md`: every member, its type and meaning, the `summary_version` rule, a full example, the mapping to Screaming Frog's Overview (design D16), the note that `status` is the cheap progress reading of a running Crawl (design D17), and the note that the Report (070) uses this model. Verify: the example decodes into `SummaryModel` in a doc test.
-- [ ] 5.27 Review: run the code-review skill on group 5's commits, then refactor with the whole suite green. Verify: suite green; one commit.
+- [x] 5.26 Docs: write `docs/contracts/summary.md`: every member, its type and meaning, the `summary_version` rule, a full example, the mapping to Screaming Frog's Overview (design D16), the note that `status` is the cheap progress reading of a running Crawl (design D17), and the note that the Report (070) uses this model. Verify: the example decodes into `SummaryModel` in a doc test.
+- [x] 5.27 Review: run the code-review skill on group 5's commits, then refactor with the whole suite green. Verify: suite green; one commit.
 
 ## 6. `issues <rule-id>` widening (seams 2: Services)
 
-- [ ] 6.1 Drive `Issue detail › Most-linked Affected URLs first` (Services), once `030`'s inlink columns exist. Verify: red → green; one commit.
-- [ ] 6.2 Drive `Issue detail › Page columns for Affected URLs` (Services), reusing `--where` and `--sort` from groups 1 and 3. Verify: red → green; one commit.
-- [ ] 6.3 Docs: in `docs/querying.md`, document the default order by Unique Inlinks, and the page columns of Affected URLs. Verify: every flag of `issues <rule-id>` is documented.
+- [x] 6.1 Drive `Issue detail › Most-linked Affected URLs first` (Services), once `030`'s inlink columns exist. Verify: red → green; one commit.
+- [x] 6.2 Drive `Issue detail › Page columns for Affected URLs` (Services), reusing `--where` and `--sort` from groups 1 and 3. Verify: red → green; one commit.
+- [x] 6.3 Docs: in `docs/querying.md`, document the default order by Unique Inlinks, and the page columns of Affected URLs. Verify: every flag of `issues <rule-id>` is documented.
 - [ ] 6.4 Review: run the code-review skill on group 6's commits, then refactor with the whole suite green. Verify: suite green; one commit.
 
 ## 7. `sql` (seams 6: Store contract, 1: CLI)
 
-- [ ] 7.1 Drive `Read-only SQL › A SELECT runs` (Store contract): the result shape on 015's read-only connection. Verify: red → green; one commit.
-- [ ] 7.2 Drive `SQL results › Duplicate column names` (Store contract). Verify: red → green; one commit.
-- [ ] 7.3 Drive `SQL results › BLOB values` (Store contract). Verify: red → green; one commit.
-- [ ] 7.3a Drive "Infinite REAL values preserve sign and type" (CLI). Verify: red → green on a real SQL result with both signs, NULL, a finite REAL and both TEXT spellings; one commit.
-- [ ] 7.4 Drive `Read-only SQL › Writes are refused` (Store contract): the statement check. Verify: red → green; one commit.
-- [ ] 7.5 Drive `Read-only SQL › A refused write changes nothing` (Store contract). Verify: red → green; one commit.
-- [ ] 7.6 Drive the pair `Read-only SQL › Two statements are refused` and `› PRAGMA is refused` (Store contract). Verify: red → green; one commit.
-- [ ] 7.7 Drive `Read-only SQL › A WITH that writes is refused` (Store contract): the authorizer allowlist. Verify: red → green; one commit.
-- [ ] 7.8 Drive `Read-only SQL › ATTACH is refused` (Store contract). Verify: red → green; one commit.
-- [ ] 7.9 Drive `Read-only SQL › Loading an extension is refused` (Store contract). Verify: red → green; one commit.
-- [ ] 7.10 Drive the pair `SQL results › Default row limit` and `› Custom row limit` (CLI): `fetchmany(limit + 1)` and `truncated`. Verify: red → green; one commit.
-- [ ] 7.11 Drive `SQL errors, timeout and query files › Unknown column` (CLI): `details.suggestions` from schema metadata. Verify: red → green; one commit.
-- [ ] 7.12 Drive `SQL errors, timeout and query files › Timeout` (CLI): the progress-handler timeout. Verify: red → green; one commit.
-- [ ] 7.13 Drive `SQL errors, timeout and query files › Query given twice` (CLI). Verify: red → green; distinguish both sources from a missing source, accepting equivalent diagnostic wording; one commit.
+- [x] 7.1 Drive `Read-only SQL › A SELECT runs` (Store contract): the result shape on 015's read-only connection. Verify: red → green; one commit.
+- [x] 7.2 Drive `SQL results › Duplicate column names` (Store contract). Verify: red → green; one commit.
+- [x] 7.3 Drive `SQL results › BLOB values` (Store contract). Verify: red → green; one commit.
+- [x] 7.3a Drive "Infinite REAL values preserve sign and type" (CLI). Verify: red → green on a real SQL result with both signs, NULL, a finite REAL and both TEXT spellings; one commit.
+- [x] 7.4 Drive `Read-only SQL › Writes are refused` (Store contract): the statement check. Verify: red → green; one commit.
+- [x] 7.5 Drive `Read-only SQL › A refused write changes nothing` (Store contract). Verify: red → green; one commit.
+- [x] 7.6 Drive the pair `Read-only SQL › Two statements are refused` and `› PRAGMA is refused` (Store contract). Verify: red → green; one commit.
+- [x] 7.7 Drive `Read-only SQL › A WITH that writes is refused` (Store contract): the authorizer allowlist. Verify: red → green; one commit.
+- [x] 7.8 Drive `Read-only SQL › ATTACH is refused` (Store contract). Verify: red → green; one commit.
+- [x] 7.9 Drive `Read-only SQL › Loading an extension is refused` (Store contract). Verify: red → green; one commit.
+- [x] 7.10 Drive the pair `SQL results › Default row limit` and `› Custom row limit` (CLI): `fetchmany(limit + 1)` and `truncated`. Verify: red → green; one commit.
+- [x] 7.11 Drive `SQL errors, timeout and query files › Unknown column` (CLI): `details.suggestions` from schema metadata. Verify: red → green; one commit.
+- [x] 7.12 Drive `SQL errors, timeout and query files › Timeout` (CLI): the progress-handler timeout. Verify: red → green; one commit.
+- [x] 7.13 Drive `SQL errors, timeout and query files › Query given twice` (CLI). Verify: red → green; distinguish both sources from a missing source, accepting equivalent diagnostic wording; one commit.
 - [ ] 7.14 Drive `SQL errors, timeout and query files › Query file with a byte-order mark on Windows` (CLI, real subprocess, Windows-only). Verify: red → green on the Windows CI job; one commit.
-- [ ] 7.15 Docs: in `docs/querying.md`, document `linx sql`: what is refused and why, the result shape including BLOB and infinite REAL values, `--limit`, `--timeout`, `--file`, and a pointer to `linx schema`. Verify: every refused statement class is listed.
-- [ ] 7.16 Review: run the code-review skill on group 7's commits, then refactor with the whole suite green. Verify: suite green; one commit.
+- [x] 7.15 Docs: in `docs/querying.md`, document `linx sql`: what is refused and why, the result shape including BLOB and infinite REAL values, `--limit`, `--timeout`, `--file`, and a pointer to `linx schema`. Verify: every refused statement class is listed.
+- [x] 7.16 Review: run the code-review skill on group 7's commits, then refactor with the whole suite green. Verify: suite green; one commit.
 
 ## 8. Cross-cutting checks (seam 1: CLI)
 
-- [ ] 8.1 Drive `Query Commands read the selected Crawl without changing it › Queries leave the store unchanged` (CLI): a SQL dump before and after running every query Command. Verify: red → green; one commit.
-- [ ] 8.2 Drive `Query Commands are self-described › The flags of pages are listed` (CLI). Verify: red → green; one commit.
-- [ ] 8.3 Drive `Query Commands are self-described › Output kinds` (CLI). Verify: red → green; one commit.
-- [ ] 8.4 Drive `Query Commands are self-described › The diagnostic codes of sql are listed` (CLI). Verify: red → green; one commit.
-- [ ] 8.5 Docs: add the query Commands to the README command overview, and link `docs/querying.md`, `docs/segments.md` and `docs/contracts/summary.md`. Verify: links resolve.
+- [x] 8.1 Drive `Query Commands read the selected Crawl without changing it › Queries leave the store unchanged` (CLI): a SQL dump before and after running every query Command. Verify: red → green; one commit.
+- [x] 8.2 Drive `Query Commands are self-described › The flags of pages are listed` (CLI). Verify: red → green; one commit.
+- [x] 8.3 Drive `Query Commands are self-described › Output kinds` (CLI). Verify: red → green; one commit.
+- [x] 8.4 Drive `Query Commands are self-described › The diagnostic codes of sql are listed` (CLI). Verify: red → green; one commit.
+- [x] 8.5 Docs: add the query Commands to the README command overview, and link `docs/querying.md` and `docs/contracts/summary.md`. Verify: links resolve.
 - [ ] 8.6 Review: run the code-review skill on group 8's commits and on the v0.1 part of the change against its specs, then refactor with the whole suite green. Verify: suite green on Windows, macOS and Linux; one commit.
 
 ## 9. (v0.2) The rest of the `--where` language (seam 4: Pure-logic)
@@ -249,7 +267,7 @@ Every group ends with a docs task and a review task.
 - [ ] 12.32 (v0.2) Drive `Issues within a Segment › Issues without Affected URLs in the Segment are omitted` (Services). Verify: red → green; one commit.
 - [ ] 12.33 (v0.2) Drive `Issues within a Segment › Resources belong to no Segment` (Services). Verify: red → green; one commit.
 - [ ] 12.34 (v0.2) Drive `Issues within a Segment › Affected URLs of one Issue within a Segment` (Services). Verify: red → green; one commit.
-- [ ] 12.35 (v0.2) Docs: write `docs/segments.md`: the `[segments]` table, the naming rule, the check at load time, first match wins, query-time evaluation, the warning about key-sorting TOML formatters, and examples for blog, shop and locale folders. Verify: every requirement of the `segments` spec is covered.
+- [ ] 12.35 (v0.2) Docs: write `docs/segments.md`: the `[segments]` table, the naming rule, the check at load time, first match wins, query-time evaluation, the warning about key-sorting TOML formatters, and examples for blog, shop and locale folders. Link it from the README Command overview. Verify: every requirement of the `segments` spec is covered.
 - [ ] 12.36 (v0.2) Review: run the code-review skill on group 12's commits, then refactor with the whole suite green. Verify: suite green; one commit.
 
 ## 13. (v0.2) `export` (seams 1: CLI, 2: Services)

@@ -2,7 +2,9 @@
 
 import argparse
 import contextlib
+import hashlib
 import json
+import math
 import multiprocessing
 import os
 import platform
@@ -16,20 +18,14 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
+from itertools import batched
 from multiprocessing.synchronize import Event
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import psutil
 from sqlalchemy import (
-    Column,
     Connection,
-    ForeignKey,
-    Index,
-    Integer,
-    MetaData,
-    Table,
-    Text,
     bindparam,
     func,
     insert,
@@ -38,6 +34,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 
 from openlinx.clock import SystemClock
 from openlinx.crawl.scope import scope_rules
@@ -49,10 +46,15 @@ from openlinx.services.crawls import create_crawl
 from openlinx.store.reading import reading
 from openlinx.store.records import NewCrawl, SecretNames
 from openlinx.store.schema import links as declared_links
-from openlinx.store.schema import origins
-from openlinx.store.types import Flag, Timestamp
+from openlinx.store.schema import origins, urls
 from openlinx.store.writer import CrawlWriter, CrawlWriterClosedError
 from openlinx.workspace.discovery import resolve_workspace
+
+# A run by path needs the repository root to resolve the same package as a run by module.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.writer_link_layouts import LAYOUTS, LinkWriter, install_layout
 
 PAGES = 20_000
 RATE_WINDOW_PAGES = 5_000
@@ -75,6 +77,7 @@ LINK_ROWS_PER_PAGE = (
 )
 ANCHORS = tuple(f"Read about topic {n}" for n in range(50))
 
+# The measured 20,000-Page run on the declared layout passes these limits (docs/benchmarks.md).
 MIN_PAGES_PER_S = 12.0
 MIB = 2**20
 MAX_WAL_MIB = 300
@@ -82,44 +85,21 @@ MAX_RSS_MIB = 400
 SAMPLE_SECONDS = 0.2
 READ_PAUSE_SECONDS = 1.0
 
-# create_crawl declares urls and origins, so benchmark URL rows must include an origin_id
-# and only the columns declared by the Crawl schema.
-# links uses the declared key, layout and indexes, so the check writes
-# what a Crawl writes and follows the layout the links benchmark chooses.
-METADATA = MetaData()
-URLS = Table(
-    "urls",
-    METADATA,
-    Column("id", Integer, primary_key=True),
-    Column("url", Text, nullable=False, unique=True),
-    Column("host", Text, nullable=False),
-    Column("origin_id", Integer, nullable=False),
-    Column("is_internal", Flag, nullable=False),
-    Column("in_scope", Flag, nullable=False),
-    Column("crawl_depth", Integer, nullable=False),
-    Column("discovered_via", Text, nullable=False),
-    Column("found_on_url_id", Integer, ForeignKey("urls.id")),
-    Column("fetch_state", Text, nullable=False),
-    Column("skip_reason", Text),
-    Column("status_code", Integer),
-    Column("content_type", Text),
-    Column("response_time_ms", Integer),
-    Column("fetched_at", Timestamp),
-    Column("parsed", Flag, nullable=False),
-)
-Index("urls_frontier", URLS.c.crawl_depth, URLS.c.id, sqlite_where=URLS.c.fetch_state == "queued")
-
-UPSERT_URLS = sqlite_insert(URLS).on_conflict_do_nothing(index_elements=["url"])
-READ_IDS = select(URLS.c.url, URLS.c.id).where(URLS.c.url.in_(bindparam("urls", expanding=True)))
-UPDATE_URL = update(URLS).where(URLS.c.id == bindparam("page_id"))
+UPSERT_URLS = sqlite_insert(urls).on_conflict_do_nothing(index_elements=["url"])
+INSERT_URLS = insert(urls)
+READ_IDS = select(urls.c.url, urls.c.id).where(urls.c.url.in_(bindparam("urls", expanding=True)))
+UPDATE_URL = update(urls).where(urls.c.id == bindparam("page_id"))
 INSERT_LINKS = insert(declared_links)
+INLINKS = (
+    "SELECT source_url_id, anchor_text FROM links WHERE target_url_id = :target"
+    " AND type = 'hyperlink' ORDER BY source_url_id, ordinal LIMIT 50"
+)
 
 READS = (
+    INLINKS,
     "SELECT fetch_state, count(*) FROM urls GROUP BY fetch_state",
     "SELECT target_url_id, count(*) AS n FROM links GROUP BY target_url_id"
     " ORDER BY n DESC LIMIT 20",
-    "SELECT source_url_id, anchor_text FROM links WHERE target_url_id = :target"
-    " ORDER BY source_url_id LIMIT 50",
     "SELECT ordinal, target_url_id, type FROM links WHERE source_url_id = :source ORDER BY ordinal",
 )
 
@@ -144,7 +124,7 @@ class Site:
     fetched: dict[str, Any]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Page:
     url_id: int
     template: int
@@ -153,7 +133,7 @@ class Page:
     poisoned: bool
 
 
-def build_site(page_count: int) -> Site:
+def build_site(page_count: int, *, layout_trial: bool = False) -> Site:
     page_urls = [
         f"{HOST}/{('news', 'shop', 'docs', 'blog')[n % 4]}/page-{n}" for n in range(page_count)
     ]
@@ -179,22 +159,30 @@ def build_site(page_count: int) -> Site:
             via[target] = link.type
             links.append(link)
         # The footer repeats part of the navigation.
-        links += links[30 : 30 + TEMPLATE_REPEATS]
+        footer = links[30 : 30 + TEMPLATE_REPEATS]
+        links += (
+            [link._replace(link_position="footer") for link in footer] if layout_trial else footer
+        )
         templates.append(links)
-    discovered = [
-        {
-            "url": url,
-            "host": url.split("/")[2],
-            "origin_id": origin_ids[_origin(url)],
-            "is_internal": url.startswith(HOST),
-            "in_scope": url.startswith(HOST),
+    # All synthetic URLs of an origin and discovery type share these values.
+    discovery_kinds = dict.fromkeys(via)
+    discovery_defaults = {
+        (origin, kind): {
+            "host": origin.split("/")[2],
+            "origin_id": origin_ids[origin],
+            "is_internal": origin == HOST,
+            "in_scope": origin == HOST,
             "crawl_depth": 2,
-            "discovered_via": via[index],
+            "discovered_via": kind,
             "fetch_state": "queued",
             "skip_reason": None,
             "parsed": False,
         }
-        for index, url in enumerate(urls)
+        for origin in origins
+        for kind in discovery_kinds
+    }
+    discovered = [
+        discovery_defaults[(_origin(url), kind)] for url, kind in zip(urls, via, strict=True)
     ]
     fetched = {
         "fetch_state": "fetched",
@@ -214,16 +202,19 @@ def _origin(url: str) -> str:
 
 def prepare_pages(page_count: int) -> list[Page]:
     externals_start = page_count + TEMPLATES * TEMPLATE_TARGETS
+    typecode = "H" if externals_start + EXTERNALS <= 2**16 else "l"
     prepared = []
     for n in range(page_count):
         internal = [(n + 1 + k * INTERNAL_STRIDE) % page_count for k in range(INTERNAL_TARGETS)]
         external = [externals_start + (n * 13 + k) % EXTERNALS for k in range(EXTERNAL_TARGETS)]
-        targets = array("l", internal + external + internal[:OWN_REPEATS])
+        targets = array(typecode, internal + external + internal[:OWN_REPEATS])
         prepared.append(Page(n + 1, n % TEMPLATES, targets, (n + 1) % POISON_EVERY == 0))
     return prepared
 
 
-def write_page(site: Site, page: Page, connection: Connection) -> None:
+def write_page(
+    site: Site, page: Page, layout_writer: LinkWriter | None, connection: Connection
+) -> None:
     links = site.templates[page.template] + [
         Link(target, "hyperlink", "a", "href", ANCHORS[(page.url_id + n) % len(ANCHORS)], "content")
         for n, target in enumerate(page.targets)
@@ -231,22 +222,36 @@ def write_page(site: Site, page: Page, connection: Connection) -> None:
     targets = list(dict.fromkeys(link.target for link in links))
     connection.execute(
         UPSERT_URLS,
-        [{**site.discovered[target], "found_on_url_id": page.url_id} for target in targets],
+        [
+            {**site.discovered[target], "url": site.urls[target], "found_on_url_id": page.url_id}
+            for target in targets
+        ],
     )
-    read_back = connection.execute(READ_IDS, {"urls": [site.urls[target] for target in targets]})
-    ids: dict[str, int] = dict(read_back.all())
+    target_column = "target"
+    target_values: dict[str, int] | None = None
+    if layout_writer is None:
+        # Keep the capacity check's original workload for comparison with the historical run.
+        read_back = connection.execute(
+            READ_IDS, {"urls": [site.urls[target] for target in targets]}
+        )
+        target_values = dict(read_back.all())
+        target_column = "target_url_id"
     connection.execute(UPDATE_URL, {"page_id": page.url_id, **site.fetched})
     rows = [
         {
             "source_url_id": page.url_id,
             "ordinal": ordinal,
-            "target_url_id": ids[site.urls[target]],
+            target_column: site.urls[target]
+            if target_values is None
+            else target_values[site.urls[target]],
             "type": kind,
             "declared_in": "head" if position == "head" else "body",
             "element": element,
             "attribute": attribute,
             "anchor_text": anchor,
-            "alt_text": None,
+            "alt_text": f"Illustration for section {ordinal - 1}"
+            if layout_writer is not None and kind == "image"
+            else None,
             "rel": None,
             "rel_nofollow": False,
             "rel_ugc": False,
@@ -261,10 +266,22 @@ def write_page(site: Site, page: Page, connection: Connection) -> None:
             links, start=1
         )
     ]
-    connection.execute(INSERT_LINKS, rows)
+    if layout_writer is not None:
+        # Contextual Links include some changing text and a mix of rel/follow values.
+        for offset, row in enumerate(rows[-len(page.targets) :]):
+            if offset % 17 == 0:
+                row["anchor_text"] = f"Read more about Page {page.url_id}, item {offset}"
+            if offset % 23 == 0:
+                row.update(rel="nofollow ugc", rel_nofollow=True, rel_ugc=True, followed=False)
+    if layout_writer is None:
+        layout_writer = write_declared_links
+    layout_writer(connection, rows)
     if page.poisoned:
-        # Half-way: after its URLs, its URL update and its Links were written.
-        connection.execute(INSERT_LINKS, rows[:1])
+        layout_writer(connection, rows[:1])
+
+
+def write_declared_links(connection: Connection, rows: list[dict[str, Any]]) -> None:
+    connection.execute(INSERT_LINKS, rows)
 
 
 def seed_pages(site: Site, page_count: int, connection: Connection) -> None:
@@ -280,34 +297,64 @@ def seed_pages(site: Site, page_count: int, connection: Connection) -> None:
             for index, origin in enumerate(site.origins)
         ],
     )
-    connection.execute(
-        insert(URLS),
-        [
-            {**site.discovered[n], "id": n + 1, "crawl_depth": 1, "found_on_url_id": None}
-            for n in range(page_count)
-        ],
-    )
+    # A single transaction seeds the Pages, with a bounded list of SQL parameters.
+    for batch in batched(range(page_count), 1000):
+        connection.execute(
+            INSERT_URLS,
+            [
+                {
+                    **site.discovered[n],
+                    "id": n + 1,
+                    "url": site.urls[n],
+                    "crawl_depth": 1,
+                    "found_on_url_id": None,
+                }
+                for n in batch
+            ],
+        )
 
 
-def read_while_written(path: Path, page_count: int, stop: Event, result: Path) -> None:
+def read_while_written(
+    path: Path, page_count: int, ready: Event, stop: Event, result: Path, layout: str | None
+) -> None:
     reads = busy = rounds = 0
+    inlink_ms = []
     while not stop.is_set():
         params = {
-            "target": page_count + 1 + rounds % TEMPLATE_TARGETS,
+            # Cycle through hot navigation targets and ordinary targets in the first
+            # template. Both are present from the first committed Page.
+            "target": page_count + 31 + rounds % (TEMPLATE_TARGETS - 30),
             "source": 1 + rounds * 7_919 % page_count,
         }
-        for sql in READS:
+        for sql in READS if layout is None else (INLINKS,):
             try:
+                started = time.perf_counter()
                 with reading(path) as connection:
-                    connection.execute(text(sql), params).all()
+                    rows = connection.execute(text(sql), params).all()
+                if sql == INLINKS and rows and not stop.is_set():
+                    inlink_ms.append(1000 * (time.perf_counter() - started))
                 reads += 1
             except OpenLinxError as error:
                 if error.code != CRAWL_BUSY.code:
                     raise
                 busy += 1
         rounds += 1
+        ready.set()
         stop.wait(READ_PAUSE_SECONDS)
-    result.write_text(json.dumps({"reads": reads, "busy": busy}), encoding="utf-8")
+    inlink_ms.sort()
+    result.write_text(
+        json.dumps(
+            {
+                "reads": reads,
+                "busy": busy,
+                "inlink_samples": len(inlink_ms),
+                "inlink_p95_ms": inlink_ms[math.ceil(0.95 * len(inlink_ms)) - 1]
+                if inlink_ms
+                else None,
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 class Peaks:
@@ -336,7 +383,9 @@ class Peaks:
                 return
 
 
-def check_atomicity(path: Path, pages: list[Page], failed: set[int]) -> dict[str, Any]:
+def check_atomicity(
+    path: Path, pages: list[Page], failed: dict[int, str], layout: str | None
+) -> dict[str, Any]:
     poisoned = [page.url_id for page in pages if page.poisoned]
     with reading(path) as connection:
         rows_left: int = connection.execute(
@@ -345,29 +394,65 @@ def check_atomicity(path: Path, pages: list[Page], failed: set[int]) -> dict[str
                 .select_from(declared_links)
                 .where(declared_links.c.source_url_id.in_(poisoned))
                 .scalar_subquery()
-                + select(func.count()).where(URLS.c.found_on_url_id.in_(poisoned)).scalar_subquery()
+                + select(func.count()).where(urls.c.found_on_url_id.in_(poisoned)).scalar_subquery()
                 + select(func.count())
-                .where(URLS.c.id.in_(poisoned), URLS.c.fetch_state != "queued")
+                .where(urls.c.id.in_(poisoned), urls.c.fetch_state != "queued")
                 .scalar_subquery()
             )
         ).scalar_one()
         pages_stored = connection.execute(
-            select(func.count()).where(URLS.c.fetch_state == "fetched")
+            select(func.count()).where(urls.c.fetch_state == "fetched")
         ).scalar_one()
         link_rows = connection.execute(
             select(func.count()).select_from(declared_links)
         ).scalar_one()
+        integrity: list[str] = list(connection.exec_driver_sql("PRAGMA integrity_check").scalars())
+        foreign_key_violations = len(connection.exec_driver_sql("PRAGMA foreign_key_check").all())
+        stored_link = tuple(
+            connection.exec_driver_sql(
+                "SELECT urls.url, links.anchor_text, links.link_position FROM links"
+                " JOIN urls ON urls.id = links.target_url_id"
+                " WHERE links.source_url_id = 1 AND links.ordinal = 31"
+            ).one()
+        )
+        orphan_attributes = (
+            connection.exec_driver_sql(
+                "SELECT count(*) FROM link_attributes WHERE key NOT IN"
+                " (SELECT DISTINCT attribute_key FROM link_edges)"
+            ).scalar_one()
+            if layout == "D"
+            else 0
+        )
+        payload_sha256 = None
+        if len(pages) < POISON_EVERY:
+            digest = hashlib.sha256()
+            stable_rows = select(declared_links).order_by(
+                declared_links.c.source_url_id, declared_links.c.ordinal
+            )
+            for row in connection.execute(stable_rows):
+                digest.update(json.dumps(tuple(row), separators=(",", ":")).encode())
+                digest.update(b"\n")
+            payload_sha256 = digest.hexdigest()
     expected_pages = len(pages) - len(poisoned)
     return {
-        "ok": failed == set(poisoned)
+        "ok": failed == dict.fromkeys(poisoned, "SQLITE_CONSTRAINT_PRIMARYKEY")
         and rows_left == 0
         and pages_stored == expected_pages
-        and link_rows == expected_pages * LINK_ROWS_PER_PAGE,
+        and link_rows == expected_pages * LINK_ROWS_PER_PAGE
+        and integrity == ["ok"]
+        and foreign_key_violations == 0
+        and orphan_attributes == 0
+        and stored_link == (f"{HOST}/t0/nav-30", "Section 30", "navigation"),
         "failed_units": len(failed),
         "poisoned_units": len(poisoned),
         "rows_left_by_failed_units": rows_left,
         "pages_stored": pages_stored,
         "link_rows": link_rows,
+        "integrity_check": "; ".join(integrity),
+        "foreign_key_violations": foreign_key_violations,
+        "orphan_attributes": orphan_attributes,
+        "error_kinds": sorted(set(failed.values())),
+        "payload_sha256": payload_sha256,
     }
 
 
@@ -392,7 +477,44 @@ def machine() -> dict[str, Any]:
     }
 
 
-def measure(folder: Path, page_count: int) -> dict[str, Any]:
+def measure_disk(path: Path, layout: str | None) -> dict[str, Any]:
+    with reading(path) as connection:
+        page_size: int = connection.exec_driver_sql("PRAGMA page_size").scalar_one()
+        journal: str = connection.exec_driver_sql("PRAGMA journal_mode").scalar_one()
+        table, kind, without_rowid = connection.exec_driver_sql(
+            "SELECT name, type, wr FROM pragma_table_list WHERE name = ? AND schema = 'main'",
+            ("link_edges" if layout == "D" else "links",),
+        ).one()
+        indexes: dict[str, list[str]] = {}
+        for name, column in connection.exec_driver_sql(
+            "SELECT idx.name, col.name"
+            " FROM pragma_index_list(?) AS idx JOIN pragma_index_info(idx.name) AS col"
+            " WHERE idx.origin = 'c' ORDER BY idx.name, col.seqno",
+            (table,),
+        ):
+            indexes.setdefault(name, []).append(column)
+        link_bytes = (
+            connection.exec_driver_sql(
+                "SELECT coalesce(sum(pgsize), 0) FROM dbstat"
+                " WHERE name LIKE 'links%' OR name LIKE 'sqlite_autoindex_links_%'"
+                " OR name IN ('link_edges', 'link_attributes')"
+            ).scalar_one()
+            if layout
+            else None
+        )
+    stat = path.stat()
+    return {
+        "page_size": page_size,
+        "journal": journal,
+        "database_bytes": stat.st_size,
+        "allocated_bytes": getattr(stat, "st_blocks", 0) * 512 or None,
+        "link_bytes": link_bytes,
+        "link_storage": kind if kind == "view" else "without_rowid" if without_rowid else "rowid",
+        "link_indexes": indexes,
+    }
+
+
+def measure(folder: Path, page_count: int, layout: str | None = None) -> dict[str, Any]:
     workspace = resolve_workspace(cwd=folder, flag=folder, home=folder)
     with create_crawl(
         NewCrawl(
@@ -411,34 +533,45 @@ def measure(folder: Path, page_count: int) -> dict[str, Any]:
         SystemClock(),
         Collected(),
     ) as crawl:
-        site = build_site(page_count)
+        layout_writer = install_layout(crawl.path, layout) if layout else None
+        site = build_site(page_count, layout_trial=layout is not None)
         pages = prepare_pages(page_count)
         resolved_at = [0.0] * page_count
-        failed: set[int] = set()
+        failed: dict[int, str] = {}
 
         def resolved(page: Page, future: Future[None]) -> None:
             resolved_at[page.url_id - 1] = time.perf_counter()
-            if future.exception() is not None:
-                failed.add(page.url_id)
+            error = future.exception()
+            if isinstance(error, IntegrityError) and isinstance(error.orig, sqlite3.Error):
+                failed[page.url_id] = error.orig.sqlite_errorname
+            elif error is not None:
+                failed[page.url_id] = type(error).__name__
 
         spawn = multiprocessing.get_context("spawn")
+        ready = spawn.Event()
         stop = spawn.Event()
         reader_result = folder / "reader.json"
         reader = spawn.Process(
-            target=read_while_written, args=(crawl.path, page_count, stop, reader_result)
+            target=read_while_written,
+            args=(crawl.path, page_count, ready, stop, reader_result, layout),
         )
         try:
             with CrawlWriter(crawl.path, SystemClock()) as writer:
                 writer.run(partial(seed_pages, site, page_count))
                 writer.flush()
                 reader.start()
+                if not ready.wait(timeout=30):
+                    raise RuntimeError("the reader did not complete its first round")
                 with Peaks(crawl.path.with_name(crawl.path.name + "-wal")) as peaks:
                     started = time.perf_counter()
                     for page in pages:
-                        future: Future[None] = writer.submit(partial(write_page, site, page))
+                        future: Future[None] = writer.submit(
+                            partial(write_page, site, page, layout_writer)
+                        )
                         future.add_done_callback(partial(resolved, page))
                     writer.flush()
                     elapsed = time.perf_counter() - started
+                    stop.set()
         # A writer that ends is a failure the check exists to report: a later call raises that the
         # writer is closed, and a flush raises the failure itself.
         except Exception as error:
@@ -454,39 +587,47 @@ def measure(folder: Path, page_count: int) -> dict[str, Any]:
             stop.set()
             if reader.pid is not None:
                 reader.join()
-        atomicity = check_atomicity(crawl.path, pages, failed)
+        atomicity = check_atomicity(crawl.path, pages, failed, layout)
         reader_counts = (
             json.loads(reader_result.read_text(encoding="utf-8")) if reader_result.exists() else {}
         )
+        reader_ok = reader.exitcode == 0 and (
+            reader_counts.get("inlink_samples" if page_count == PAGES else "reads", 0) > 0
+        )
         return {
             "machine": machine(),
+            "layout": layout or "declared",
             "pages": page_count,
             "link_rows_per_page": LINK_ROWS_PER_PAGE,
             "seconds": round(elapsed, 1),
             "pages_per_s": round(page_count / elapsed, 1),
+            "write_seconds": elapsed,
             "pages_per_s_per_5k_window": window_rates(started, resolved_at),
             "link_rows_per_s": round(atomicity["link_rows"] / elapsed),
             "wal_peak_mib": round(peaks.wal_bytes / MIB, 1),
             "rss_peak_mib": round(peaks.rss_bytes / MIB, 1),
+            "disk": measure_disk(crawl.path, layout),
             "reader": {**reader_counts, "exit_code": reader.exitcode},
             "atomicity": atomicity,
             "below_floor": below_floor(
                 page_count / elapsed,
                 peaks,
-                # A reader that crashed leaves no counts, only its exit code.
-                reader.exitcode == 0 and reader_counts.get("reads", 0) > 0,
+                reader_ok,
                 atomicity["ok"],
+                check_capacity=layout is None,
             ),
         }
 
 
-def below_floor(pages_per_s: float, peaks: Peaks, reader_read: bool, atomic: bool) -> list[str]:
+def below_floor(
+    pages_per_s: float, peaks: Peaks, reader_read: bool, atomic: bool, *, check_capacity: bool
+) -> list[str]:
     failures = []
-    if pages_per_s < MIN_PAGES_PER_S:
+    if check_capacity and pages_per_s < MIN_PAGES_PER_S:
         failures.append(f"below {MIN_PAGES_PER_S} Pages/s")
-    if peaks.wal_bytes > MAX_WAL_MIB * MIB:
+    if check_capacity and peaks.wal_bytes > MAX_WAL_MIB * MIB:
         failures.append(f"WAL peak above {MAX_WAL_MIB} MiB")
-    if peaks.rss_bytes > MAX_RSS_MIB * MIB:
+    if check_capacity and peaks.rss_bytes > MAX_RSS_MIB * MIB:
         failures.append(f"RSS peak above {MAX_RSS_MIB} MiB")
     if not reader_read:
         failures.append("the reader process failed or made no read, so the run had no reader")
@@ -500,13 +641,18 @@ def main() -> None:
     parser.add_argument(
         "--pages", type=int, default=PAGES, help="fewer Pages for a smoke run of the script"
     )
-    page_count = parser.parse_args().pages
+    parser.add_argument("--layout", choices=LAYOUTS, help="test a scratch Links layout")
+    parser.add_argument("--work-dir", type=Path, help="parent of the temporary Crawl directory")
+    args = parser.parse_args()
+    page_count = args.pages
     if page_count <= INTERNAL_TARGETS or page_count % INTERNAL_STRIDE == 0:
         parser.error(
             f"--pages must be above {INTERNAL_TARGETS} and not a multiple of {INTERNAL_STRIDE}"
         )
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        report = measure(Path(folder), page_count)
+    started = time.perf_counter()
+    with tempfile.TemporaryDirectory(dir=args.work_dir, ignore_cleanup_errors=True) as folder:
+        report = measure(Path(folder), page_count, args.layout)
+    report["wall_seconds"] = time.perf_counter() - started
     print(json.dumps(report, indent=2))
     sys.exit(1 if report["below_floor"] else 0)
 

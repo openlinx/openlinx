@@ -11,9 +11,7 @@ from openlinx.output.paging import (
     Fields,
     Page,
     decode_cursor,
-    encode_cursor,
     fingerprint,
-    invalid_cursor,
     paginate,
     project,
     select_fields,
@@ -47,7 +45,9 @@ PAGE_FIELDS = Fields(
 _ISSUE_ITEM = ("rule_id", "category", "issue_type", "priority", "affected_count", "description")
 ISSUE_FIELDS = Fields(available=_ISSUE_ITEM, default=_ISSUE_ITEM)
 _AFFECTED_URL_ITEM = ("url", "detail")
-AFFECTED_URL_FIELDS = Fields(available=_AFFECTED_URL_ITEM, default=_AFFECTED_URL_ITEM)
+AFFECTED_URL_FIELDS = Fields(
+    available=(*_AFFECTED_URL_ITEM, *PAGE_COLUMNS), default=_AFFECTED_URL_ITEM
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -105,31 +105,39 @@ def issue_detail(
     limit: int = 50,
     cursor: str | None = None,
     fields: str | None = None,
+    where: str | None = None,
+    sort: tuple[SortKey, ...] = (),
 ) -> Page:
-    """Read a recorded Rule and page its Affected URLs by URL within one snapshot."""
+    """Read a recorded Rule and page its Affected URLs within one snapshot."""
+    from openlinx.query.page_cursor import decode_page_cursor, encode_page_cursor
+    from openlinx.query.where import parse
     from openlinx.rules.registry import RULES
     from openlinx.store.query import issue_detail_in
     from openlinx.store.reading import reading_selected
 
     chosen = select_fields(fields, AFFECTED_URL_FIELDS)
+    expression = parse(where) if where is not None else None
+    order = _page_order(sort) if sort else (SortKey("unique_inlinks", descending=True),)
     crawl_file = _crawl_file(request)
-    bound = fingerprint("issue_detail", {"crawl": crawl_file.id, "rule_id": rule_id})
-    after: str | None = None
-    if cursor is not None:
-        keyset = decode_cursor(cursor, bound)
-        if not isinstance(keyset, list) or len(keyset) != 1 or not isinstance(keyset[0], str):
-            raise invalid_cursor()
-        after = keyset[0]
-
-    window = limit + 1 if limit > 0 else 0
-    with reading_selected(crawl_file) as connection:
-        rule, total, found = issue_detail_in(
-            connection, crawl_file.path, rule_id, RULES, after=after, limit=window
-        )
-    items = found[:limit]
-    next_cursor = (
-        encode_cursor(bound, [items[-1]["url"]]) if limit > 0 and len(found) > limit else None
+    bound = _page_fingerprint(
+        "issue_detail", {"crawl": crawl_file.id, "rule_id": rule_id}, where, sort
     )
+    # Earlier Issue detail cursors carried only the URL, without inlink state.
+    after = None if cursor is None else decode_page_cursor(cursor, bound, 1)
+
+    with reading_selected(crawl_file) as connection:
+        rule, total, items, anchor = issue_detail_in(
+            connection,
+            crawl_file.path,
+            rule_id,
+            RULES,
+            after=after,
+            limit=limit,
+            fields=chosen,
+            where=expression,
+            order=order,
+        )
+    next_cursor = None if anchor is None else encode_page_cursor(bound, anchor)
     return Page(project(items, chosen), total, next_cursor, header={"rule": rule})
 
 
@@ -150,21 +158,9 @@ def pages(
 
     chosen = select_fields(fields, PAGE_FIELDS)
     expression = parse(where) if where is not None else None
-    order_by_column: dict[str, SortKey] = {}
-    for key in sort:
-        if key.column not in PAGE_FIELDS.available:
-            raise unknown_column(key.column, PAGE_FIELDS.available)
-        # Ties on a column cannot be broken by sorting on that column again.
-        order_by_column.setdefault(key.column, key)
-    order_by_column.setdefault("address", SortKey("address"))
-    order = tuple(order_by_column.values())
+    order = _page_order(sort)
     crawl_file = _crawl_file(request)
-    selection: dict[str, Any] = {"crawl": crawl_file.id}
-    if where is not None:
-        selection["where"] = where
-    if sort:
-        selection["sort"] = [(key.column, key.descending) for key in sort]
-    bound = fingerprint(PAGES, selection)
+    bound = _page_fingerprint(PAGES, {"crawl": crawl_file.id}, where, sort)
     after = None if cursor is None else decode_page_cursor(cursor, bound, len(order))
 
     with reading_selected(crawl_file) as connection:
@@ -173,6 +169,27 @@ def pages(
         )
     next_cursor = None if anchor is None else encode_page_cursor(bound, anchor)
     return Page(project(items, chosen), total, next_cursor)
+
+
+def _page_order(sort: tuple[SortKey, ...]) -> tuple[SortKey, ...]:
+    order_by_column: dict[str, SortKey] = {}
+    for key in sort:
+        if key.column not in PAGE_FIELDS.available:
+            raise unknown_column(key.column, PAGE_FIELDS.available)
+        # Ties on a column cannot be broken by sorting on that column again.
+        order_by_column.setdefault(key.column, key)
+    order_by_column.setdefault("address", SortKey("address"))
+    return tuple(order_by_column.values())
+
+
+def _page_fingerprint(
+    command: str, selection: dict[str, Any], where: str | None, sort: tuple[SortKey, ...]
+) -> str:
+    if where is not None:
+        selection["where"] = where
+    if sort:
+        selection["sort"] = [(key.column, key.descending) for key in sort]
+    return fingerprint(command, selection)
 
 
 def sql_query(request: QueryRequest, statement: str, *, limit: int, timeout: float) -> "SqlResult":

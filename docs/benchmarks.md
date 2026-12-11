@@ -4,18 +4,217 @@ Measured capacity, and the machine each number was measured on. Benchmarks run b
 hand, outside the regular CI gate and `scripts/check.py`. The TLS measurement also
 uses the one-off throwaway workflow required by 022 task 6.4.
 
+## Links layout
+
+The protocol below was recorded before the 20,000-Page runs for tasks 030.10.1
+and 026.1.3. Each trial starts with a fresh Crawl on the same filesystem and
+writes the same 466 Links to 367 targets per Page. The Writer resolves the
+target URL to its id inside the Link insert. Run the trials sequentially in
+order **A B C D D C B A**, with journal mode and SQLite page size held fixed.
+The workload has four shared templates and Page-specific Links. It includes
+repeated navigation and footer Links, image alt text, mostly repeated anchor
+text with some unique anchors, and a mix of followed and nofollow Links.
+
+| Layout | Link rows | Secondary indexes |
+|---|---|---|
+| A | Rowid table, with the composite primary key | `target_url_id`, `(type, target_url_id)` |
+| B | `WITHOUT ROWID` table | `target_url_id`, `(type, target_url_id)` |
+| C | `WITHOUT ROWID` table | `(target_url_id, type)` |
+| D | Narrow `WITHOUT ROWID` rows, with attributes in an 8-byte BLAKE2b dictionary and the same public columns exposed by a view | `(target_url_id, type)` |
+
+For each layout use total attempted Pages divided by total write time across
+its two trials, mean on-disk bytes, and the higher of the two inlink p95 values.
+Among A, B and C, treat rates within 5% of the fastest as tied and take the
+smallest Crawl file. D wins over that choice only if it uses at least 30% fewer
+Link bytes, its Pages/s is at least 90% of the other layout's, and its inlink p95
+is below 100 ms. Use SQLite `dbstat` for Link bytes, including the Link table,
+its indexes and D's dictionary. Use the complete SQLite file's logical size
+after the Writer has closed for the file-size tiebreaker.
+
+The reader waits one second between live inlink queries. It cycles through
+220 hyperlink targets in the first of four templates. The first 80 are
+repeated in the template footer. Each query fetches up to 50 Links in source
+and ordinal order. The p95 is the nearest rank among successful reads with
+rows, including connection and query time. Reader errors and busy results
+are counted separately. Every 997th Page unit attempts a duplicate Link
+primary key after inserting its Links. Each full trial verifies exactly 20
+such failures, zero partial rows, 19,980 stored Pages and 9,310,680 Links. It
+also checks SQLite integrity, foreign keys, and a sampled Link's target,
+anchor and position. Peak RSS is for the harness process, including the
+prepared workload, Writer thread and SQLite mappings. The reader runs in a
+separate process. The RSS and WAL peaks are sampled every 200 ms during the
+timed write.
+
+Run a short functional check first, then the measured series on a quiet
+machine. Keep the scratch files on the filesystem under test. On a shared
+Linux machine, the team can run the series and other heavy jobs under
+`flock "$BENCH_LOCK"` with a lock path agreed locally.
+
+```bash
+scratch=${OPENLINX_BENCH_DIR:-.cache/writer-layouts}
+mkdir -p "$scratch"
+for layout in A B C D; do
+  uv run --locked python scripts/writer_throughput.py \
+    --pages 105 --layout "$layout" --work-dir "$scratch" \
+    > "$scratch/smoke-$layout.json" || exit
+done
+jq -es 'length == 4 and all(.[]; .atomicity.ok and .atomicity.link_rows == 48930)
+  and ([.[].atomicity.payload_sha256] | unique | length) == 1' \
+  "$scratch"/smoke-{A,B,C,D}.json
+
+probe=0
+for layout in A B C D D C B A; do
+  probe=$((probe + 1))
+  uv run --locked python scripts/writer_throughput.py \
+    --pages 20000 --layout "$layout" --work-dir "$scratch" \
+    > "$scratch/layout-$probe-$layout.json" || exit
+done
+```
+
+In the functional check each layout stored 105 Pages and 48,930 Links. All
+four had identical SHA-256 values for the ordered public Link rows
+(`c779dd9811a090639ce7d5fb434bc5fe575936bc87a94ffec1bba2374e17dddd`),
+with SQLite integrity `ok` and zero foreign-key violations. The short check
+establishes data equivalence and schema integrity.
+
+### Results, 2026-12-10
+
+The machine was an AMD Ryzen 5 5500U (six cores, twelve threads), with 14.9 GiB
+RAM and a WD PC SN530 NVMe SSD. It ran Linux 7.3.6-11-omarchy, Python 3.14.10
+and SQLite 3.54.1. All eight fresh databases used 4 KiB pages and WAL on Btrfs
+with `compress=zstd:1`. The CPU governor switched from `powersave` to
+`performance` between the control snapshots of trial 7. The series held the
+machine's shared benchmark lock for all eight trials. The first and last
+control snapshots were at 05:46:11 and 06:46:48 UTC+03:00. CPU idle was 84–97%
+and I/O wait was 0–1% in the one-second samples before and after each trial.
+
+| Trial | Start (UTC+03:00) | CPU governor | Write (s) | Wall (s) | Pages/s | File (MiB) | Links (MiB) | WAL peak (MiB) | Harness RSS (MiB) | Inlink p95 (ms) | Nonempty reads | Busy |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 A | 05:46:11 | powersave | 394.1 | 439.2 | 50.8 | 1,104.5 | 1,099.3 | 67.8 | 426.4 | 28.46 | 388 | 0 |
+| 2 B | 05:53:33 | powersave | 461.4 | 540.7 | 43.3 | 1,035.4 | 1,030.2 | 68.7 | 429.3 | 8.83 | 458 | 0 |
+| 3 C | 06:02:37 | powersave | 325.8 | 362.0 | 61.4 | 909.0 | 903.9 | 48.2 | 422.9 | 6.45 | 323 | 0 |
+| 4 D | 06:08:42 | powersave | 465.6 | 516.3 | 43.0 | 560.5 | 555.3 | 34.3 | 429.3 | 9.07 | 462 | 0 |
+| 5 D | 06:17:21 | powersave | 545.9 | 598.7 | 36.6 | 560.5 | 555.3 | 36.3 | 427.7 | 11.04 | 542 | 0 |
+| 6 C | 06:27:23 | powersave | 339.8 | 374.8 | 58.9 | 909.0 | 903.9 | 47.4 | 424.6 | 11.36 | 337 | 0 |
+| 7 B | 06:33:41 | powersave → performance | 366.9 | 404.1 | 54.5 | 1,035.4 | 1,030.2 | 70.3 | 421.3 | 3.84 | 364 | 0 |
+| 8 A | 06:40:28 | performance | 338.3 | 378.6 | 59.1 | 1,104.5 | 1,099.3 | 120.3 | 426.6 | 18.76 | 333 | 0 |
+
+Each trial committed 19,980 Pages and 9,310,680 Links. All 20 failures per
+trial returned `SQLITE_CONSTRAINT_PRIMARYKEY` and left no partial rows.
+`integrity_check` returned `ok` and `foreign_key_check` found zero violations
+in every file. The four successive 5,000-Page rates in trial order were:
+
+| Trial | Pages/s in each 5,000-Page window |
+|---|---|
+| 1 A | 58.5 / 50.8 / 46.1 / 49.2 |
+| 2 B | 64.7 / 47.7 / 39.8 / 32.5 |
+| 3 C | 73.2 / 65.5 / 63.1 / 49.0 |
+| 4 D | 52.5 / 43.1 / 44.3 / 35.4 |
+| 5 D | 50.0 / 45.7 / 31.4 / 28.2 |
+| 6 C | 54.6 / 62.9 / 66.7 / 53.3 |
+| 7 B | 61.8 / 59.3 / 53.8 / 45.9 |
+| 8 A | 71.2 / 63.2 / 56.2 / 50.0 |
+
+**Choice: C.** Its pooled rate was 60.10 Pages/s. A and B reached 54.62 and
+48.29, below the tie cutoff of 57.09. Relative to C, D saved 38.56% of Link
+bytes and its higher p95 was 11.04 ms. Its pooled rate was 39.55 Pages/s,
+34.20% below C, outside the 10% allowance. New Crawl files therefore declare
+`links` as `WITHOUT ROWID` with one secondary index on `(target_url_id, type)`.
+That index supports an inlink read by target, with an optional type filter, and
+the target ranges of the post-Crawl inlink count. [Schema](schema.md#table-links)
+
+The decision also selects C using only trials whose two snapshots showed
+`powersave`. On that subset, A and B reached 50.75 and 43.35 Pages/s. The
+two C trials and two D trials are the same in both calculations.
+
+The recorded series used base `c0162dc30e128b4f86ed0c3b87c727633e7b7ee8`
+and the local `layout-series.patch` with SHA-256
+`e3fbabc67defa8b07d1f3a94097943e6cf05f62080ef9132c157443d812300a0`.
+The original eight JSON reports, `protocol-before.md`, and the load snapshots
+in `layout-series.log` were retained beside the scratch files.
+
 ## Writer capacity
 
-`scripts/writer_throughput.py` measures the writer's capacity, not a Crawl's ([crawl-store.md](crawl-store.md)).
+`scripts/writer_throughput.py` measures Store capacity with the declared
+`urls` and `links` tables, using layout C for new Crawl files. It prepares each
+Page's 466 Links to 367 targets, seeds the Crawl file and flushes the seed
+transaction, and lets the reader complete one round before starting the timer.
+During the timed phase each `CrawlWriter.submit()` unit upserts the Page's
+discovered URLs, reads back their ids, updates the Page's URL row, and builds
+and inserts its Link rows. Every 997th unit then attempts a duplicate Link
+primary key. The reader runs in another process and queries inlinks, URL
+states, the most linked targets, and a Page's outlinks. The write timer stops
+after the final flush. Wall time includes preparation, teardown and checks.
 
-- **What it does:**
-  - It prepares every Page before the clock starts: 466 Link rows to 367 targets per Page, from a template's navigation, header and footer plus the Page's own Links.
-  - It submits one unit per Page through `CrawlWriter.submit()`. Each unit upserts the discovered URLs, reads back their ids, updates the Page's URL row and inserts its Link rows, all through prebuilt statements.
-  - A reader process queries the file during the run, and 1 unit in 997 fails half-way.
-  - So that 20,000 Pages fit in memory, a Page is prepared as indexes into shared URLs and templates. Its unit builds its rows on the writer thread, so the floor includes that cost.
-- **Running it:** `uv run python scripts/writer_throughput.py` on a quiet machine. It prints one JSON document and exits non-zero below its floor, or when the writer ends during the run, with the cause in the document. `--pages` sets a smaller run.
-- **Its floor:** at least 12 Pages/s at 20,000 Pages, a WAL peak of at most 300 MiB and an RSS of at most 400 MiB, and the atomicity check passes: no row from a failed unit, every other Page stored.
-- **Its links layout is provisional.** Its `links` table has the columns of `030`'s `links`, on a rowid table with indexes on `target_url_id` and `(type, target_url_id)`, and it exists only in its scratch crawl file. The first run against the floor, at 20,000 Pages, waits for the links benchmark to choose the layout, and restates the floor.
+Run the check on a quiet machine. It emits JSON and exits nonzero on a failure.
+`--pages` sets a shorter smoke run. [Crawl Store](crawl-store.md)
+
+```bash
+scratch=${OPENLINX_BENCH_DIR:-.cache/writer-capacity}
+mkdir -p "$scratch"
+uv run --locked python scripts/writer_throughput.py --pages 20000 \
+  --work-dir "$scratch" > "$scratch/writer20k.json"
+```
+
+The floor is 12 Pages/s at 20,000 attempted Pages, a WAL peak of at most
+300 MiB and a harness process RSS peak of at most 400 MiB. The concurrent
+reader and atomicity checks must also pass.
+
+### Capacity fixture equivalence, 2026-12-10
+
+The layout comparison retained the original prepared fixture. Its harness
+RSS included about 255 MiB of resident SQLite file mappings in one `/proc`
+sample during B, out of 428 MiB total. For the capacity check, the fixture
+shares discovery metadata across URLs, stores its target indexes in 16 bits
+when they fit, and bounds the seed statement's parameter list. In a separate
+20,000-Page preparation-only check, the increase in process RSS was 35.9 MiB
+with the original fixture and 11.5 MiB with the compact fixture. The timed
+capacity metric still includes the whole harness process.
+
+Two 105-Page smoke runs on C deliberately failed Page 53. Both stored 104
+Pages, 48,464 Links and 2,457 URLs, with zero partial rows and foreign-key
+violations and integrity `ok`. The two fixtures produced the same SHA-256
+for Link rows ordered by source and ordinal
+(`4763fa1462cfb5dcfaa25ec5546d624c095a83a2f32b55fbce6e99b494020cd4`),
+and for URLs ordered by id, covering the address, host, flags, origin, depth,
+discovery type, `found_on_url_id` and fetch state
+(`7c20524c9c539ff5c55ab740619d17ba8910f2a310eb7cacc90f8a34f5f02a83`).
+
+### Capacity run on C, 2026-12-10
+
+The separate run passed all three capacity limits. It used SQLite 3.54.1 and
+Python 3.14.10 on the Ryzen 5 5500U and WD PC SN530 NVMe described above, with
+Linux 7.3.6-17-omarchy, Btrfs `compress=zstd:1` and the `performance` CPU
+governor. The exclusive slot ran from 15:43:16 to 15:49:33 UTC+03:00. The
+start and finish samples showed 87% and 90% CPU idle, and 1% and 0% I/O wait.
+
+| Measure | Value |
+|---|---:|
+| Attempted Pages | 20,000 |
+| Write time / total wall time | 342.683 s / 375.376 s |
+| Attempted Pages/s (floor 12) | 58.4 |
+| Committed Pages/s | 58.3 |
+| Pages/s by 5,000-attempt window | 67.2 / 56.4 / 58.3 / 53.3 |
+| Committed Links/s | 27,170 |
+| Database file / SQLite allocated bytes | 944,214,016 B / 944,214,016 B |
+| WAL peak (limit 300 MiB) | 142.7 MiB |
+| Harness process RSS peak (limit 400 MiB) | 285.0 MiB |
+| Reader / busy / exit code | 1,032 / 0 / 0 |
+| Inlink p95 / nonempty samples | 5.32 ms / 256 |
+| Committed Pages / Links | 19,980 / 9,310,680 |
+| Expected / observed primary-key failures | 20 / 20 |
+| Rows left by failed units / foreign-key violations | 0 / 0 |
+| SQLite integrity check | `ok` |
+
+Phase order: seed and flush the URLs, complete the reader's first round, then
+time the Writer through the final flush. The log records the write and wall
+durations. The reader cycles through targets from the first shared template,
+and the RSS peak covers the harness process with the Writer thread and input
+fixture. The reader process has its own address space.
+
+The run used base `c0162dc30e128b4f86ed0c3b87c727633e7b7ee8` and the
+`writer20k.patch` source snapshot with SHA-256
+`ff0fb9a96c19bd3944e41e87b068df508a84779a9efc08cd8a031e5bfbe0a650`.
 
 ### Smoke run, 2026-10-11
 
@@ -36,6 +235,128 @@ A 5,000-Page run (`--pages 5000`) that proves the script. It is not a run agains
 | RSS peak | 148.7 MiB |
 | Reader | 760 reads, 0 busy |
 | Atomicity | ok: 5 of 5 failing units failed and left 0 rows; 4,995 Pages and 2,327,670 Link rows stored |
+
+## HTTP Crawl with 10,000 seeded Page URLs
+
+`python -m scripts.crawl_500k` uses `linx crawl --in-process` and measures
+Page preparation CPU time in the Crawl process. The `scripts.crawl_pool_cli`
+harness runs ordinary `linx crawl` and samples RSS and CPU time of the
+observed child processes.
+
+The 026 release fixture uses seed 42, fanout 50 and zero added latency, with
+no concurrent Store reader. The `nested_divs` and `ends_worker` faults are
+disabled. The fixture discovers 10,000 Page URLs including the Seed, 1,872
+HTTP 200 resources, 100 distinct HTTP 404 URLs and 203 URLs skipped by Link
+type. Both Crawls account for all 12,175 URLs and 11,992 HTTP attempts excluding
+robots.txt. The 10 Page URLs returning HTTP 500 each take three attempts and
+produce no Page row. The other 9,990 Page URLs return HTTP 200 and are parsed.
+
+The host was an AMD Ryzen 5 5500U with six physical cores, 12 logical CPUs,
+16 GB RAM and btrfs, running Linux `7.3.6-11-omarchy`, Python 3.14.10 and
+SQLite 3.54.1. Both measurement trees use [Links layout A](#links-layout):
+the rowid table with primary key `(source_url_id, ordinal)` and secondary
+indexes on `(target_url_id)` and `(type, target_url_id)`.
+
+| Run | Crawl time (s) | Parsed Pages | Links | Crawl RSS Q2 / Q4 / growth (bytes) | Peak WAL (bytes) | Closed Store (bytes) |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| In-process, 10 Dec 2026 | 681.05 | 9,990 | 3,976,427 | 199,868,416 / 232,296,448 / 32,428,032 | 23,422,232 | 481,185,792 |
+| Default CLI, four workers, 11 Dec 2026 | 580.31 | 9,990 | 3,976,427 | 206,082,048 / 262,356,992 / 56,274,944 | 26,211,472 | 480,591,872 |
+
+Crawl-process RSS growth is the Q4 peak less the Q2 peak. The allowance is the
+larger of 64 MiB (67,108,864 bytes) and 10% of the Q2 peak. Both runs pass.
+The default CLI reports four workers. All four were observed simultaneously in
+separate spawn processes and exited along with the guardian and resource
+tracker. Its summed process-tree RSS peaks in Q2 and Q4 were 478,879,744 and
+535,244,800 bytes, a rise of 56,365,056 bytes. Summed RSS can count shared
+pages in more than one process.
+
+Both Crawls completed with a closed WAL of zero bytes, `integrity_check = ok`
+and zero foreign key violations. The compared URL outcomes, stable Page
+fields, Inlinks, Rules, Affected URLs and Health match. The full digest of
+3,976,427 Link rows is the same in both runs after normalizing the fixture port
+and comparing URL identities and stable fields. Its SHA-256 is
+`0de4706f0d6e7eafddc31464728a773ed87d157856acebcfb15250e13319fbbc`.
+
+The in-process measurement tree was `3e0975109477242d790be561797deb92629b8239`.
+It ran on mains power in `performance` with an in-process preparation CPU
+counter. The ordinary `linx crawl` subprocess ran on battery in `power-saver`
+on `0c10284d6563c94621ab59b4227270853e1712f2`. Short checks started before
+handoff and overlapped the first 44 seconds after the HTTP launcher started.
+These elapsed times describe separate conditions. A speed comparison requires
+a matched control.
+
+A separate SQL replay on a saved Store measured the Inlinks update at 16.62 s
+with its scoped mmap limit, up from 8.06 s. The paired HTTP results cover the
+release fixture, in-process baseline and default pool rerun. Evaluation of the
+URL-to-ID cache and Link extractor variants is pending. The 500,000-URL
+in-process and pool Crawls and the worker-count comparison follow v0.1.
+
+## v0.1 full-pipeline HTTP qualification
+
+The run started on 2026-12-11T14:56:07+03:00. The pinned Git tree was
+`31053ee26b9990ebf8a2c146b08cde8d77bcbec0`, with layout C, integrated Status and Skill,
+and the atomic inlink pass. The Links table used WITHOUT ROWID and
+the `links_target_type` index on `(target_url_id, type)`. This separate
+qualification measures the integrated pipeline with layout C and live
+readers.
+
+- **Host** — AMD Ryzen 5 5500U with Radeon Graphics, 6 physical cores and
+  12 logical CPUs, 14.95 GiB RAM.
+  Linux-7.3.6-17-omarchy-x86_64-with-glibc2.44, Python 3.14.10, SQLite 3.54.1 and CPU governor `powersave`.
+- **Fixture** — 026's seeded HTTP workload with 10,000 requested Pages, seed 42,
+  fanout 50 and no added latency. A separate `linx crawl --detach` process
+  ran the full pipeline. Four native parse workers were observed together.
+  The external reader used separate CLI processes for `issues` and `page`.
+
+| Measure | Result |
+|---|---|
+| Crawl wall time | 435.87 s (22.94 requested Pages/s) |
+| Page rows | 9,990 |
+| Unique recorded URLs | 12,175 |
+| Link rows | 3,976,427 |
+| Injected HTTP 500 outcomes | 10 |
+| WAL peak / final | 18.24 MiB / 0 B |
+| Crawl process-tree RSS peak | 440.79 MiB |
+| Store integrity / foreign key errors | ok / 0 |
+| Response headers / SQLite file | 2,129,920 B of 397,234,176 B (0.5362%) |
+
+Response header bytes are the `dbstat` pages owned by `response_headers`,
+including its indexes, divided by the completed SQLite file size.
+The verifier checked each URL against the fixture, including
+1,872 Resources, 100 missing URLs
+and 203 unfollowed URLs.
+Each of the ten HTTP 500 URLs took three attempts and stored no Page.
+The completed Crawl had no stop reason.
+
+| Process RSS | Q2 peak | Q4 peak | Growth | Allowance |
+|---|---|---|---|---|
+| Detached Crawl process | 195.36 MiB | 197.96 MiB | 2.61 MiB | 64.00 MiB |
+| Whole Crawl process tree | 438.31 MiB | 440.79 MiB | 2.48 MiB | 64.00 MiB |
+
+The 026 owner RSS bound is the larger of 64 MiB or 10% of the Q2 peak.
+It passed. The process-tree series is recorded as an observation. No parse
+worker remained after shutdown.
+
+| Live reader | Elapsed | Stored Pages at entry / exit | WAL bytes at entry / exit | Result |
+|---|---|---|---|---|
+| `linx issues` | 1.270 s | 3,362 / 3,393 | 13,797,912 / 13,797,912 | 10 Issues, complete first window |
+| `linx page` | 0.878 s | 3,454 / 3,454 | 13,797,912 / 13,797,912 | one stored Page with 5 Issues |
+
+Independent Status subprocesses and read-only Store probes both reported
+`running` before and after each reader. The detached Crawl later completed.
+The reader snapshots can affect SQLite checkpoint timing and the observed WAL.
+
+An independent read-only scan checked `inlinks`, `unique_inlinks` and
+`linking_pages_pct` against saved Links on all 9,990 Pages. It found zero
+mismatches. The status-200 denominator was 9,990.
+
+After the Crawl timer and RSS sampling, with zero WAL, one public
+`linx summary` took 1.615 s and counted 1,872 Resources.
+One read-only SQLite execution of the recorded `image-missing-alt-text`
+Rule SQL took 0.491 s and matched its materialized count of 0.
+SQLite had no `sqlite_stat` tables. The `mmap_size` was 0 B and the page
+size was 4096 B. The observation ran no `ANALYZE`.
+These read timings are reported separately from the acceptance limits.
 
 ## TLS handshake
 

@@ -220,6 +220,11 @@ def is_sensitive_header(name: str) -> bool:
     )
 
 
+def redact_proxy_url(value: str) -> str:
+    """Preserve the visible proxy route and mask its password as in the Crawl record."""
+    return _redact_value(value, "proxy")
+
+
 def _redact_value(value: str, policy: SecretPolicy) -> str:
     if policy is False:
         return value

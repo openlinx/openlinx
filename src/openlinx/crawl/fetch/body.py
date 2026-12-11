@@ -4,14 +4,17 @@ import sys
 import zlib
 from collections.abc import AsyncIterable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from importlib import import_module
+from typing import TYPE_CHECKING, Protocol
 
 import brotlicffi
 
-if sys.version_info >= (3, 14):
-    from compression import zstd
-else:
+from openlinx.crawl.fetch.zstd_provider import zstd_module_name
+
+if TYPE_CHECKING:
     from backports import zstd
+else:
+    zstd = import_module(zstd_module_name(sys.version_info[:2]))
 
 BODY_LIMIT = 20 * 1024 * 1024
 # Decoder capabilities do not depend on a request's Accept-Encoding preference.

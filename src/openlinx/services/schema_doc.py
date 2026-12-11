@@ -1,11 +1,79 @@
-"""Read table descriptions from the public schema reference."""
+"""Read and write the Markdown layout of the public schema reference."""
 
 import re
+from collections.abc import Sequence
 from typing import Any
 
 _SECTION = re.compile(r"^## (Table|View) `([^`]+)`$", re.MULTILINE)
 _REFERENCE = re.compile(r"→ `([^`]+)`")
 _INDEXES = "### Indexes"
+
+
+def render_tables(items: Sequence[dict[str, Any]], *, compact: bool = False) -> str:
+    """Keep the same table sections and metadata in both layouts."""
+    sections = []
+    for item in items:
+        parts = [
+            f"## {item['kind'].title()} `{item['name']}`",
+            item["description"],
+            _render_grid(
+                ["Column", "Type", "Null", "Key", "Format", "Values", "Description"],
+                [_column_cells(column) for column in item["columns"]],
+                compact=compact,
+            ),
+            _INDEXES,
+            _render_grid(
+                ["Index", "Columns", "Unique", "Where", "Description"],
+                [_index_cells(index) for index in item["indexes"]],
+                compact=compact,
+            )
+            if item["indexes"]
+            else "No secondary index.",
+        ]
+        sections.append("\n\n".join(parts))
+    return "\n\n".join(sections)
+
+
+def _render_grid(headers: list[str], rows: list[list[str]], *, compact: bool) -> str:
+    widths = [
+        max(3, len(header), *(len(row[index]) for row in rows))
+        for index, header in enumerate(headers)
+    ]
+    lines = [headers, ["-" * (3 if compact else width) for width in widths], *rows]
+    if not compact:
+        lines = [
+            [cell.ljust(width) for cell, width in zip(row, widths, strict=True)] for row in lines
+        ]
+    return "\n".join("| " + " | ".join(row) + " |" for row in lines)
+
+
+def _code_cell(value: str | None) -> str:
+    return f"`{value}`" if value is not None else ""
+
+
+def _column_cells(column: dict[str, Any]) -> list[str]:
+    key = "PK" if column["primary_key"] else ""
+    if column["references"] is not None:
+        key = f"{key} → `{column['references']}`".strip()
+    return [
+        _code_cell(column["name"]),
+        column["type"],
+        "yes" if column["nullable"] else "no",
+        key,
+        _code_cell(column["format"]),
+        ", ".join(map(_code_cell, column["values"] or [])),
+        column["description"],
+    ]
+
+
+def _index_cells(index: dict[str, Any]) -> list[str]:
+    return [
+        _code_cell(index["name"]),
+        ", ".join(map(_code_cell, index["columns"])),
+        "yes" if index["unique"] else "no",
+        _code_cell(index["where"]),
+        index["description"],
+    ]
 
 
 def parse_tables(text: str) -> list[dict[str, Any]]:

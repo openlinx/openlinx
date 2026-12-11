@@ -5,13 +5,17 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import ColumnElement, Connection, bindparam, case, func, select
+from sqlalchemy import ColumnElement, Connection, bindparam, case, select
 
 from openlinx.json_numbers import decode_json_object
+from openlinx.query.page_cursor import PageAnchor
+from openlinx.query.sort import SortKey
+from openlinx.query.where import Expression
 from openlinx.store.crawls import check_rule_schema
 from openlinx.store.issues import affected_urls_in, decode_detail, issues_in, url_issues_in
+from openlinx.store.query_pages import OrderColumn, page_conditions, query_window
 from openlinx.store.rule_queries import RuleQuery
-from openlinx.store.schema import rules, urls
+from openlinx.store.schema import pages, rules, urls
 
 _RECORDED_RULE = select(
     rules.c.id.label("rule_id"),
@@ -130,28 +134,43 @@ def issue_detail_in(
     rule_id: str,
     catalogue: Sequence[RuleQuery],
     *,
-    after: str | None,
+    after: Sequence[object] | PageAnchor | None,
     limit: int,
-) -> tuple[dict[str, Any], int, list[dict[str, Any]]]:
+    fields: tuple[str, ...],
+    where: Expression | None,
+    order: tuple[SortKey, ...],
+) -> tuple[dict[str, Any], int, list[dict[str, Any]], PageAnchor | None]:
     """Collect the Rule header, total, and bounded URL results within the caller's snapshot."""
     check_rule_schema(connection, path)
     source = affected_urls_in(connection, rule_id, catalogue).subquery()
     row = connection.execute(_RECORDED_RULE, {"rule_id": rule_id}).mappings().one()
     rule = {str(key): value for key, value in row.items()}
     rule["thresholds"] = decode_json_object(row["thresholds"])
-    total: int = connection.execute(select(func.count()).select_from(source)).scalar_one()
-    if limit == 0:
-        return rule, total, []
-    statement = (
-        select(urls.c.url, source.c.detail)
-        .join_from(source, urls, urls.c.id == source.c.url_id)
-        .order_by(urls.c.url)
-        .limit(limit)
+    relation = source.join(urls, urls.c.id == source.c.url_id).outerjoin(
+        pages, pages.c.url_id == urls.c.id
     )
-    if after is not None:
-        statement = statement.where(urls.c.url > after)
-    items = [
-        {"url": url, "detail": decode_detail(detail)}
-        for url, detail in connection.execute(statement)
-    ]
-    return rule, total, items
+    issue_columns = {"url": urls.c.url, "detail": source.c.detail}
+    columns = tuple(
+        issue_columns[name] if name in issue_columns else pages.c[name] for name in fields
+    )
+    # A missing Page can leave every Page sort column NULL, including its address.
+    ordering = (
+        *(OrderColumn(pages.c[key.column], key.descending, nullable=True) for key in order),
+        OrderColumn(urls.c.url),
+    )
+    total, items, anchor = query_window(
+        connection,
+        relation,
+        urls.c.id,
+        after=after,
+        limit=limit,
+        fields=columns,
+        order=ordering,
+        conditions=page_conditions(connection, where),
+        # A URL can leave the Issue while its stored sort keys still anchor the next window.
+        anchor_source=urls.outerjoin(pages, pages.c.url_id == urls.c.id),
+    )
+    if "detail" in fields:
+        for item in items:
+            item["detail"] = decode_detail(item["detail"])
+    return rule, total, items, anchor

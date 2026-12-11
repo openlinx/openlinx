@@ -3,7 +3,6 @@
 import asyncio
 import re
 
-import aiohttp
 import yarl
 
 _HEADER_END = b"\r\n\r\n"
@@ -29,7 +28,9 @@ async def establish_tunnel(
 ) -> bool:
     lines = [f"CONNECT {authority} HTTP/1.1", f"Host: {authority}"]
     if proxy.raw_user or proxy.raw_password:
-        auth = aiohttp.encode_basic_auth(proxy.user or "", proxy.password or "", encoding="latin1")
+        from aiohttp import encode_basic_auth
+
+        auth = encode_basic_auth(proxy.user or "", proxy.password or "", encoding="latin1")
         lines.append(f"Proxy-Authorization: {auth}")
     writer.write("\r\n".join(lines).encode("ascii") + _HEADER_END)
     await writer.drain()

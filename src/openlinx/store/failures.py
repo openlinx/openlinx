@@ -12,17 +12,19 @@ from openlinx.store.writer import CrawlWriterClosedError, CrawlWriterReplayError
 _ONE_ROW = (sqlite3.IntegrityError, sqlite3.DataError, sqlite3.InterfaceError)
 
 
-def is_write_failure(error: BaseException) -> bool:
+def is_write_failure(error: BaseException, *, include_row_error: bool = False) -> bool:
     """True when writing the crawl file failed, wherever it was written: the writer ended or
     its replay failed, another connection held the file, or the database refused for a reason
-    that is not one row's."""
+    that is not one row's. Include row errors for work with no individual URL to mark failed."""
     # The writer's own errors first: none of them is a database error.
     if isinstance(error, CrawlWriterClosedError | CrawlWriterReplayError):
         return True
     if isinstance(error, OpenLinxError) and error.code == CRAWL_BUSY.code:
         return True
     cause = _database_error(error)
-    return isinstance(cause, sqlite3.Error) and not isinstance(cause, _ONE_ROW)
+    return isinstance(cause, sqlite3.Error) and (
+        include_row_error or not isinstance(cause, _ONE_ROW)
+    )
 
 
 def write_failure_cause(error: BaseException) -> BaseException:

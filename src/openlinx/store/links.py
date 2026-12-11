@@ -1,11 +1,15 @@
 """Write Link rows and build replay-safe units for the inlink pass."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import fields
 
 from sqlalchemy import (
+    REAL,
+    Column,
     Connection,
     Integer,
+    MetaData,
+    Table,
     bindparam,
     case,
     distinct,
@@ -14,9 +18,12 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.schema import CreateTable, DropTable
 
+from openlinx.store.connections import without_main_mmap
 from openlinx.store.page_records import LinkRow
 from openlinx.store.schema import links, pages, urls
+from openlinx.store.writer import TempUnit
 
 # Built once: it runs once per URL (017-speed-up-crawl-writer D9). The target's id is read in
 # the unit, which records the URLs its response discovered before the handlers' rows.
@@ -33,9 +40,8 @@ def write_links(connection: Connection, rows: Sequence[LinkRow]) -> None:
     )
 
 
-# About 10k Pages per unit, so no unit holds the writer long (030-add-page-data D6). The
-# ranges are cut by Page, since the url_ids of a Crawl's Pages are interleaved with its other
-# URLs'.
+# About 10k Pages per calculation. The ranges are cut by Page because their url_ids
+# interleave with other URLs.
 _RANGE = 10_000
 _RANKED = select(
     pages.c.url_id, func.row_number().over(order_by=pages.c.url_id).label("rank")
@@ -80,20 +86,32 @@ _COUNTS = (
     )
     .select_from(pages.outerjoin(_INLINKS, _INLINKS.c.url_id == pages.c.url_id))
     .where(pages.c.url_id.between(bindparam("first"), bindparam("last")))
-    .subquery()
 )
-_UPDATE_INLINKS = (
+_STAGED = Table(
+    "inlink_results",
+    MetaData(),
+    Column("url_id", Integer, primary_key=True),
+    Column("inlinks", Integer, nullable=False),
+    Column("unique_inlinks", Integer, nullable=False),
+    Column("linking_pages_pct", REAL),
+    schema="temp",
+)
+_CREATE_STAGE = CreateTable(_STAGED, if_not_exists=True)
+_CLEAR_STAGE = _STAGED.delete()
+_DROP_STAGE = DropTable(_STAGED)
+_STAGE_COUNTS = insert(_STAGED).from_select(tuple(_STAGED.c.keys()), _COUNTS)
+_PUBLISH_COUNTS = (
     update(pages)
-    .where(pages.c.url_id == _COUNTS.c.url_id)
+    .where(pages.c.url_id == _STAGED.c.url_id)
     .values(
-        inlinks=_COUNTS.c.inlinks,
-        unique_inlinks=_COUNTS.c.unique_inlinks,
-        linking_pages_pct=_COUNTS.c.linking_pages_pct,
+        inlinks=_STAGED.c.inlinks,
+        unique_inlinks=_STAGED.c.unique_inlinks,
+        linking_pages_pct=_STAGED.c.linking_pages_pct,
     )
 )
 
 
-def inlink_ranges(connection: Connection) -> list[tuple[int, int]]:
+def _inlink_ranges(connection: Connection) -> list[tuple[int, int]]:
     """The url_id ranges of the inlink pass's units, first and last included."""
     starts: list[int] = list(connection.execute(_RANGE_STARTS).scalars())
     if not starts:
@@ -102,15 +120,30 @@ def inlink_ranges(connection: Connection) -> list[tuple[int, int]]:
     return list(zip(starts, [start - 1 for start in starts[1:]] + [last], strict=True))
 
 
-def pages_with_status_200(connection: Connection) -> int:
-    """Read once per pass: linking_pages_pct divides by it."""
-    return connection.execute(_PAGES_200).scalar_one()
+def _prepare_inlinks(connection: Connection) -> tuple[int, list[tuple[int, int]]]:
+    # A retry starts with an empty stage even if the previous calculation failed.
+    connection.execute(_CREATE_STAGE)
+    connection.execute(_CLEAR_STAGE)
+    pages_200: int = connection.execute(_PAGES_200).scalar_one()
+    return pages_200, _inlink_ranges(connection)
 
 
-def inlink_counts(first: int, last: int, pages_200: int) -> Callable[[Connection], None]:
-    """Every inlink column of the Pages in the range, 0 included, so a rerun replaces them."""
+prepare_inlinks = TempUnit(_prepare_inlinks)
+
+
+def stage_inlinks(first: int, last: int, pages_200: int) -> TempUnit[None]:
+    """Calculate one range using the Writer page cache instead of the full Links mapping."""
 
     def write(connection: Connection) -> None:
-        connection.execute(_UPDATE_INLINKS, {"first": first, "last": last, "pages_200": pages_200})
+        with without_main_mmap(connection):
+            connection.execute(
+                _STAGE_COUNTS, {"first": first, "last": last, "pages_200": pages_200}
+            ).close()
 
-    return write
+    return TempUnit(write)
+
+
+def publish_inlinks(connection: Connection) -> None:
+    """Replace all counts in one transaction. Rollback restores the stage for replay."""
+    connection.execute(_PUBLISH_COUNTS).close()
+    connection.execute(_DROP_STAGE).close()

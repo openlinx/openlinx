@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import Any, Literal, TypedDict
 
 from openlinx.crawl.urls import NormalizedUrl
+from openlinx.output.diagnostics import Diagnostic
 from openlinx.store.rows import HandlerRows
 from openlinx.workspace.discovery import Workspace
 from openlinx.workspace.tables import SecretPolicy, SecretSettings
@@ -188,6 +189,7 @@ type ParseError = Literal[
 
 # The --crawl value that selects the Crawl that started last.
 LATEST = "latest"
+DEFAULT_STOP_WAIT_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -400,16 +402,25 @@ class UrlCounts:
     processed: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class RunLaunch:
+    """Metadata the admitting process publishes for the run it owns."""
+
+    command_argv: tuple[str, ...] = ()
+    detached: bool = False
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RecordedCrawl:
     """What a continue builds its run from: the file alone."""
 
     state: CrawlState
+    command_argv: tuple[str, ...]
     crawl_mode: CrawlMode
     config: dict[str, Any]
     scope: RecordedScope
     seeds: tuple[str, ...]
-    warnings: tuple[dict[str, Any], ...]
+    warnings: tuple[Diagnostic, ...]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

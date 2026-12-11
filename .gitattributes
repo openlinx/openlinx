@@ -1,3 +1,4 @@
 * text=auto eol=lf
+skills/** text eol=lf
 tests/fixture_site/sites/** -text
 tests/fixture_site/sites/**/*.py text eol=lf

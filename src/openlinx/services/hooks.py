@@ -1,5 +1,11 @@
 """Compose built-in Crawl hooks outside the crawl core."""
 
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
 from openlinx.crawl.engine.hooks import Hooks, Pass, PassContext, UrlResult, handler
 from openlinx.crawl.pages.preparation import InProcessExecutor, PageExecutor
 from openlinx.extract.content_area import ContentArea
@@ -11,13 +17,9 @@ from openlinx.extract.settings import ContentAreaSettings
 from openlinx.rules.registry import RULES
 from openlinx.store.health import record_health
 from openlinx.store.issues import affected_urls_unit, materialise_issues
-from openlinx.store.links import (
-    inlink_counts,
-    inlink_ranges,
-    pages_with_status_200,
-    write_links,
-)
+from openlinx.store.links import prepare_inlinks, publish_inlinks, stage_inlinks, write_links
 from openlinx.store.pages import write_cookies, write_pages
+from openlinx.store.reading import invalid_crawl_file
 from openlinx.store.records import ResponseHeaders
 from openlinx.store.response_headers import write_response_headers
 from openlinx.workspace.settings import Settings
@@ -30,6 +32,23 @@ def default_hooks(settings: Settings | None = None) -> Hooks:
     """Register built-in hooks here with configs from the Crawl's loaded settings, or their
     defaults when no settings are supplied."""
     area = ContentArea() if settings is None else settings.table(ContentAreaSettings).content_area()
+    return _hooks(area)
+
+
+def recorded_content_area(config: Mapping[str, Any], path: Path) -> ContentArea:
+    """Validate extractor settings at the Crawl file boundary, including older files."""
+    try:
+        return ContentAreaSettings.model_validate(config.get("content_area", {})).content_area()
+    except ValidationError as error:
+        raise invalid_crawl_file(path) from error
+
+
+def recorded_hooks(config: Mapping[str, Any], path: Path) -> Hooks:
+    """Build the same extractors using saved settings, independently of Workspace changes."""
+    return _hooks(recorded_content_area(config, path))
+
+
+def _hooks(area: ContentArea) -> Hooks:
     return Hooks(
         extractors=(page_data_extractor(area), PAGE_LINKS),
         handlers=(
@@ -58,13 +77,20 @@ def _response_headers(result: UrlResult) -> tuple[ResponseHeaders, ...]:
 
 
 async def count_inlinks(context: PassContext) -> None:
-    """The inlink pass only orders the store's units; SQL stays in the store."""
-    pages_200 = await context.writer.run_async(pages_with_status_200)
-    for first, last in await context.writer.run_async(inlink_ranges):
-        await context.writer.submit_async(inlink_counts(first, last, pages_200))
-    await context.writer.flush_async()
+    """Publish all inlinks before the following Pass starts."""
+    pages_200, ranges = await context.writer.run_async(prepare_inlinks)
+    for first, last in ranges:
+        await context.writer.run_async(stage_inlinks(first, last, pages_200))
+    await context.writer.run_async(publish_inlinks, commit=True)
+
+
+def in_process_page_executor() -> PageExecutor:
+    """Prepare Pages in the Crawl process for a reference run."""
+    return InProcessExecutor()
 
 
 def default_page_executor() -> PageExecutor:
-    """Prepare Pages in process; 026-add-parse-pool owns the planned worker-process executor."""
-    return InProcessExecutor()
+    """Build the parse pool without loading worker code on the CLI startup path."""
+    from openlinx.crawl.pages.parse_pool import PoolExecutor, default_workers
+
+    return PoolExecutor(default_workers())

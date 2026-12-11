@@ -2,6 +2,27 @@
 
 ## Release checkpoint
 
+The public release baseline is `c0162dc3` (6 December 2026). Follow links mode
+reads earlier Crawl files, `pages --sort` supports keyset paging and foreground
+`status` reads persisted heartbeat counters and timings. All nine platform and
+Python combinations passed. [Merged changes](https://github.com/openlinx/openlinx/compare/4cff0fc3...c0162dc3) · [CI](https://github.com/openlinx/openlinx/actions/runs/47593299970)
+
+The 10 December scope moves both full 500k-URL Crawls and worker tuning after
+v0.1. The 10k HTTP comparison and the independent Writer check on 20k Pages
+remain in the release plan. [Release scope](../ROADMAP.md)
+
+The release candidate runs Page preparation in a process pool by default. It
+adds detached Crawls, Resume, filters and sorting for Affected URLs, Doctor and
+Skill installation. New Crawl files use a `WITHOUT ROWID` Links table with an
+index on `(target_url_id, type)`. Configuration and Scope planning live in
+`openlinx.services.crawl_planning`. The Crawl service owns the Writer claim,
+Engine execution and finalization. [Crawl control](crawl-control.md) · [Storage schema](schema.md)
+
+The public changes and coverage below refer to the 6 December baseline.
+The release candidate has its own acceptance tasks for the 10k HTTP Crawl,
+Writer capacity and testing one wheel on Windows, macOS and Linux.
+[Release acceptance](../openspec/changes/085-add-release/tasks.md)
+
 [PR #83](https://github.com/openlinx/openlinx/pull/83) merged at `457a6d14`
 on 2026-11-28. The foreground Crawl records the catalogue of 42 built-in
 Rules and evaluates the enabled Rules. `linx issues` lists Issues by Rule with
@@ -28,11 +49,11 @@ contains 24 requirements and 140 scenarios.
 | Change | Status at this checkpoint |
 |---|---|
 | [024 Crawl Modes](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md) | List (`--list`) and Sitemap (`--sitemap`) are v0.2 drafts. In v0.1, `linx crawl <url>` runs a foreground Crawl in Follow links mode from one URL Seed. |
-| [026 parse pool](../openspec/changes/026-add-parse-pool/tasks.md) | Page preparation runs in-process. The process pool, bounded worker shutdown and the approximately 500k-URL benchmark remain v0.1 work. |
+| [026 parse pool](../openspec/changes/026-add-parse-pool/tasks.md) | Page preparation runs in-process. Integrate the pool and qualify bounded shutdown and the 10k HTTP fixture for v0.1. The 500k-URL baseline and pool sweep follow publication. |
 | [030 Page data](../openspec/changes/030-add-page-data/tasks.md) | Page data used by the 42 Rules is in main. Task 6.14 covers meta refresh at this checkpoint. The Links layout and writer-capacity benchmarks and whole-change review remain open. |
 | [040 Rules](../openspec/changes/archive/2026-11-28-040-add-rules/tasks.md) | The 42 Rules, their settings, catalogue Commands, saved and live Issue readers, and Health Score are in main. All 122 tasks are complete and the change is archived. |
-| [050 queries](../openspec/changes/050-add-query-and-segments/tasks.md) | Both Issues forms are in main. Tasks 1.13–1.15 and the remaining query Commands, including `summary`, `pages`, `page` and read-only `sql`, remain open. |
-| [060 Crawl control](../openspec/changes/060-add-crawl-control/tasks.md) | Writer ownership tasks 0.1–0.10 merged in [PR #82](https://github.com/openlinx/openlinx/pull/82). Task 0.11 and `crawl --detach`, `status`, `stop` and `resume` remain open. |
+| [050 queries](../openspec/changes/050-add-query-and-segments/tasks.md) | Both Issues forms, read-only `sql`, `summary`, `page` and filtered and sorted `pages` are in main. Affected URL filters and sorting and formal acceptance remain open. |
+| [060 Crawl control](../openspec/changes/060-add-crawl-control/tasks.md) | Writer ownership tasks 0.1–0.10 merged in [PR #82](https://github.com/openlinx/openlinx/pull/82). Foreground `stop` and heartbeat-backed `status` are in main. Interrupted recovery, public `resume`, `crawl --detach` and group acceptance remain open. |
 | [080 Agent Skill](../openspec/changes/080-add-agent-skill/tasks.md) | The v0.1 Skill installation and `doctor` Commands are planned. |
 | [085 release](../ROADMAP.md#what-each-change-owns) | The v0.1 packaging and publication workflow is planned. |
 

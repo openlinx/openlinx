@@ -16,7 +16,14 @@ import pytest
 
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
-from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli, run_cli_process
+from tests.support.cli import (
+    CLI_PROCESS_TIMEOUT,
+    CRAWL_PROCESS_TIMEOUT,
+    CliResult,
+    run_cli,
+    run_cli_process,
+)
+from tests.support.crawl_store import crawl_store
 from tests.support.crawls import query
 from tests.support.processes import console_process, python_command
 from tests.support.workspace import TempWorkspace
@@ -98,32 +105,69 @@ def test_non_ascii_title_on_a_windows_console(
     server = fixture_site(Site(routes={"/ru": page}))
     workspace = temp_workspace.root / "site"
     run_cli("init", "--workspace", str(workspace))
-    crawl = python_command(
-        "-m", "openlinx", "crawl", server.url("/ru"), "--workspace", str(workspace)
+    crawl = _run_in_cp1251_console(
+        "crawl", server.url("/ru"), "--workspace", str(workspace), timeout=CRAWL_PROCESS_TIMEOUT
     )
-    # A console of its own, so chcp leaves alone the one the other tests share.
-    with TemporaryFile() as stdout, TemporaryFile() as stderr:
-        with console_process(
-            f"chcp 1251 && {subprocess.list2cmdline(crawl.argv)}",
-            env=crawl.env,
-            stdout=stdout.fileno(),
-            stderr=stderr.fileno(),
-        ) as process:
-            process.communicate(timeout=CRAWL_PROCESS_TIMEOUT)
-        stdout.seek(0)
-        stderr.seek(0)
-        output, errors = stdout.read(), stderr.read()
+    assert crawl.exit_code == 0, crawl.stderr
     crawl_files = [
         event["data"]["crawl_file"]
-        for event in map(_utf8_json, errors.splitlines())
+        for event in map(_utf8_json, crawl.stderr.splitlines())
         if isinstance(event, dict) and event.get("event") == "crawl_started"
     ]
 
     # chcp prints the code page it set, in the console's language, before the Crawl runs.
     assert (
-        [b"1251" in line for line in output.splitlines()[:1]],
+        [b"1251" in line for line in crawl.stdout.splitlines()[:1]],
         [query(Path(file), "SELECT title_1, title_1_length FROM pages") for file in crawl_files],
     ) == ([True], [[("Привет, мир", 11)]])
+
+    pages = _run_in_cp1251_console(
+        "pages", "--crawl", crawl_files[0], "--fields", "title_1", timeout=CLI_PROCESS_TIMEOUT
+    )
+    assert pages.exit_code == 0, pages.stderr
+    code_page, document = pages.stdout.split(b"\n", 1)
+    assert b"1251" in code_page
+    assert json.loads(document.decode("utf-8"))["items"] == [{"title_1": "Привет, мир"}]
+
+
+def _run_in_cp1251_console(*args: str, timeout: float) -> CliResult:
+    command = python_command("-m", "openlinx", *args)
+    # Keep the code page of the console shared with other tests unchanged.
+    with TemporaryFile() as stdout, TemporaryFile() as stderr:
+        with console_process(
+            f"chcp 1251 && {subprocess.list2cmdline(command.argv)}",
+            env=command.env,
+            stdout=stdout.fileno(),
+            stderr=stderr.fileno(),
+        ) as process:
+            process.communicate(timeout=timeout)
+            exit_code = process.wait()
+        stdout.seek(0)
+        stderr.seek(0)
+        return CliResult(exit_code, stdout.read(), stderr.read())
+
+
+def test_non_ascii_where_literal_passes_through_the_command_line(
+    temp_workspace: TempWorkspace,
+) -> None:
+    crawl = crawl_store(
+        temp_workspace,
+        pages={
+            "https://example.com/a": "<title>Café Paris</title>",
+            "https://example.com/b": "<title>Cafe Paris</title>",
+        },
+    )
+
+    pages = run_cli_process(
+        "pages", "--crawl", str(crawl), "--where", "title_1 contains 'café'", "--fields", "address"
+    )
+
+    assert pages.exit_code == 0, pages.stderr
+    assert pages.json() == {
+        "total": 1,
+        "items": [{"address": "https://example.com/a"}],
+        "next_cursor": None,
+    }
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows console process trees")

@@ -5,7 +5,9 @@ Lets people and agents find out, with one Command, whether OpenLinx can run and 
 ## ADDED Requirements
 
 ### Requirement: Doctor report
-`linx doctor [--url <url>] [--proxy <url>]` SHALL run a fixed list of checks. It SHALL print a JSON object with these fields:
+**In short:** Doctor reports eleven ordered checks for local setup and connectivity.
+
+`linx doctor [--url <url>]` SHALL run a fixed list of checks. It SHALL print a JSON object with these fields:
 - `status`: the worst check status, where `fail` is worse than `warn` and `warn` is worse than `ok`
 - `version`: the CLI version
 - `counts`: `{"ok": n, "warn": n, "fail": n}`
@@ -66,7 +68,7 @@ With `--format table`, `linx doctor` SHALL print one row per check, in the same 
 - **THEN** the `tls` check has status `"warn"` and the exit code is 0
 
 ### Requirement: Doctor leaves no trace
-`linx doctor` SHALL leave no file or folder behind. It removes the temporary files it creates to test the Workspace. It SHALL NOT change settings, installed Skills or Crawls. It SHALL open network connections only to the host of the target URL, or to the proxy a Crawl would use.
+`linx doctor` SHALL leave no file or folder behind. It removes the temporary files it creates to test the Workspace. It SHALL NOT change settings, installed Skills or Crawls. It SHALL open TCP connections only to the host of the target URL, or to the proxy a Crawl would use. It sends CONNECT to the proxy for HTTPS and sends no origin HTTP request.
 
 #### Scenario: Nothing written
 - **WHEN** `linx doctor --url http://127.0.0.1:<port>/` runs with the home folder set to the empty temporary folder `<home>` and the current folder set to the empty temporary folder `<cwd>`
@@ -92,7 +94,9 @@ The `python` check SHALL report the running Python version and interpreter path 
 - **THEN** `details.version` of the `python` check equals that interpreter's `platform.python_version()`
 
 ### Requirement: Package check
-The `package` check SHALL report the installed package version and install location in `details.version` and `details.location`. It SHALL try to import the compiled dependencies that a Crawl needs: at least aiohttp, selectolax, msgspec and zstandard. It SHALL also report the version of the SQLite library that the running Python links, in `details.sqlite_version`: every table of a crawl file is `STRICT`, which SQLite 3.37 or later is needed to create and read. Its status SHALL be `ok` when all of the dependencies import and SQLite is 3.37 or later. Otherwise its status SHALL be `fail`, its message SHALL name each dependency that failed to import, and an older SQLite with its version, and its hint SHALL be `uv tool install --python 3.14 --reinstall openlinx`.
+The `package` check SHALL report the installed package version and install location in `details.version` and `details.location`. It SHALL try to import the compiled dependencies that a Crawl needs, including `aiohttp`, `selectolax`, `msgspec` and the Fetcher's Zstd provider. For supported Python versions, the Zstd provider is `backports.zstd` on 3.12 and 3.13, and `compression.zstd` on 3.14. Only the selected provider affects the check.
+
+The check SHALL also report the version of the SQLite library that the running Python links in `details.sqlite_version`. Crawl files use `STRICT` tables, which require SQLite 3.37 or later. The status SHALL be `ok` when all required modules import and SQLite is 3.37 or later. Otherwise the status SHALL be `fail`, the message SHALL name each module that failed to import and the SQLite version if it is too old, and the hint SHALL be `uv tool install --python 3.14 --reinstall openlinx`.
 
 #### Scenario: Version of the installed package
 - **WHEN** `linx doctor` runs in the test environment
@@ -101,6 +105,16 @@ The `package` check SHALL report the installed package version and install locat
 #### Scenario: Missing compiled dependency
 - **WHEN** the `package` check is evaluated for import results in which `selectolax` failed with `ImportError: DLL load failed` and the other dependencies imported
 - **THEN** its status is `fail` and its message contains `selectolax`
+
+#### Scenario: Working Zstd provider for the running Python
+- **GIVEN** the other required modules import and SQLite is `3.37.0`
+- **WHEN** the `package` check is evaluated for Python 3.12 or 3.13 with only `backports.zstd` available for Zstd, or for Python 3.14 with only `compression.zstd` available for Zstd
+- **THEN** its status is `ok` in every case, including when `zstandard` is absent
+
+#### Scenario: Missing Zstd provider names the selected module
+- **GIVEN** the other required modules import and SQLite is `3.37.0`
+- **WHEN** the `package` check is evaluated for Python 3.13 without `backports.zstd` or for Python 3.14 without `compression.zstd`, with `zstandard` available in both cases
+- **THEN** its status is `fail` in both cases, the message names the missing provider for that Python, and the hint is `uv tool install --python 3.14 --reinstall openlinx`
 
 #### Scenario: SQLite version is reported
 - **WHEN** `linx doctor` runs in the test environment
@@ -164,7 +178,7 @@ The `wal` check SHALL report the journal mode that a new Crawl in the Workspace 
 - `ok` for `delete` when the setting chose it explicitly.
 - `warn` when the `auto` setting falls back to `delete` on a network location. The message SHALL say that queries must wait while a Crawl writes. The hint SHALL say to move the Workspace to a local disk with `--workspace` or `linx init`.
 
-#### Scenario: Local disk
+#### Scenario: Local Workspace disk
 - **WHEN** `linx doctor` runs with the Workspace in a local temporary folder
 - **THEN** the `wal` check has status `"ok"` and `details.journal_mode` `"wal"`
 
@@ -176,12 +190,17 @@ The `wal` check SHALL report the journal mode that a new Crawl in the Workspace 
 - **WHEN** the Workspace's `openlinx.toml` contains `[store]\njournal_mode = "delete"\n` and `linx doctor` runs on a local disk
 - **THEN** the `wal` check has status `"ok"`, `details.journal_mode` `"delete"` and `details.setting` `"delete"`
 
+When Workspace settings cannot be loaded, the `wal` check SHALL stay in the report with status `warn`, null `details.setting` and null `details.journal_mode`. Its message SHALL refer to the `workspace` check for the cause and the fix. The `workspace` check remains `fail`, so the overall report status is `fail`. A missing settings file uses the normal default setting.
+
+#### Scenario: Journal mode unavailable with invalid settings
+- **WHEN** the selected Workspace has invalid TOML and `linx doctor` runs
+- **THEN** the overall report has status `"fail"`, the `workspace` check retains the settings error and its hint, and the `wal` check warns with both details null and refers to the `workspace` check
+
 ### Requirement: Network check
 The `network` check SHALL use the network probe to resolve the host of the target URL and open a TCP connection to it, or to the proxy that a Crawl would use, within 10 seconds. `details` SHALL include `url`, `elapsed_ms`, `proxy` and, on failure, `error`. The status SHALL be `ok` when the connection opens and `fail` otherwise.
 
 `details.proxy` SHALL be `{source, url}` for the proxy in effect for the target, found as `022-add-fetch-policy` finds it for a Crawl. `source` is one of:
-- `flag`: doctor's `--proxy`
-- `settings`: the proxy setting in `openlinx.toml`
+- `settings`: a nonempty `crawl.proxy` in `openlinx.toml`
 - `env`: `HTTP_PROXY` or `HTTPS_PROXY` for the target's scheme, when `NO_PROXY` does not exclude the target host
 - `none`: no proxy is in effect
 
@@ -206,7 +225,7 @@ The `network` check SHALL use the network probe to resolve the host of the targe
 - **THEN** `details.url` of the `network` check is `"https://example.com/"`
 
 #### Scenario: Proxy from the environment is reported and redacted
-- **WHEN** `linx doctor --url http://site.test/` runs with `HTTP_PROXY=http://alice:s3cret@proxy.test:3128`, no `NO_PROXY`, no `--proxy`, no proxy in `openlinx.toml`, and a network probe that accepts and records the connection
+- **WHEN** `linx doctor --url http://site.test/` runs with `HTTP_PROXY=http://alice:s3cret@proxy.test:3128`, no `NO_PROXY`, no proxy in `openlinx.toml`, and a network probe that accepts and records the connection
 - **THEN** `details.proxy` of the `network` check is `{"source": "env", "url": "http://alice:***@proxy.test:3128"}`, and the probe recorded only `proxy.test:3128`
 
 ### Requirement: TLS check
@@ -214,7 +233,7 @@ The `tls` check SHALL use the TLS setup of `022-add-fetch-policy`, the same one 
 - `system`: the operating system's trust store
 - `bundled`: the bundled CA certificates, used as a fallback
 
-When the target URL uses `https` and the `network` check passed, it SHALL perform a TLS handshake to the target host with certificate verification. On failure, `details` SHALL include the raw `error` and an `error_kind` of `certificate_verify_failed`, `handshake_failed` or `timeout`, which is the same on every operating system. The status SHALL be:
+When the target URL uses `https` and the `network` check passed, it SHALL perform a TLS handshake to the target host with certificate verification. With a proxy, this handshake goes through its CONNECT tunnel. `details.trust_source` is null if neither source could be loaded. On failure, `details` SHALL include the raw `error` and an `error_kind` of `certificate_verify_failed`, `handshake_failed` or `timeout`, which is the same on every operating system. The status SHALL be:
 - `ok` when verification succeeds.
 - `fail` when verification fails. The hint SHALL say to add the root certificate of a TLS-inspecting proxy or antivirus to the operating system trust store. On macOS with the `bundled` source, the hint SHALL also mention python.org's `Install Certificates` step.
 - `fail` when no trust source can be loaded.
@@ -241,12 +260,12 @@ When the target URL uses `https` and the `network` check passed, it SHALL perfor
 - **THEN** the `tls` check has status `"warn"` and its message contains `not checked`
 
 ### Requirement: Skill checks
-The checks `skill.claude`, `skill.codex`, `skill.claude.project` and `skill.codex.project` SHALL each inspect one install location of `linx skill install`. Project locations are relative to the current folder. Each SHALL report `details.path`, `details.installed_version` (or null) and `details.cli_version`. The status SHALL be:
+The checks `skill.claude`, `skill.codex`, `skill.claude.project` and `skill.codex.project` SHALL each inspect one `openlinx` install location of `linx skill install` and recognise the same OpenLinx stamp as the installer. Project locations are relative to the current folder. Each SHALL report `details.path`, `details.installed_version` (or null) and `details.cli_version`. The status SHALL be:
 - `ok`, with the message `not installed` and the matching `linx skill install` command as the hint, when there is no Skill at that location.
 - `ok` when the Skill's stamped version equals the CLI version.
 - `warn`, with the matching `linx skill install` command as the hint, when the stamped version is older.
 - `warn`, with the hint `uv tool upgrade openlinx`, when the stamped version is newer.
-- `warn`, with the matching command plus `--force` as the hint, when a `SKILL.md` exists without a linx stamp.
+- `warn`, with the matching command plus `--force` as the hint, when a `SKILL.md` exists without an OpenLinx stamp.
 
 #### Scenario: Not installed
 - **WHEN** `linx doctor` runs with the home folder and the current folder both empty
@@ -261,7 +280,7 @@ The checks `skill.claude`, `skill.codex`, `skill.claude.project` and `skill.code
 - **THEN** the `skill.claude` check has status `"warn"` and hint `"uv tool upgrade openlinx"`
 
 #### Scenario: Hand-made project Skill
-- **WHEN** `.claude/skills/openlinx/SKILL.md` in the current folder has no linx stamp and `linx doctor` runs
+- **WHEN** `.claude/skills/openlinx/SKILL.md` in the current folder has `metadata.version: "0.0.1"` but `metadata.generator` is absent or `linx`, and `linx doctor` runs
 - **THEN** the `skill.claude.project` check has status `"warn"` and hint `"linx skill install --target claude --project --force"`
 
 #### Scenario: Current Skill

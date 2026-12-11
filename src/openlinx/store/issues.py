@@ -23,6 +23,7 @@ from sqlalchemy import (
     union_all,
 )
 
+from openlinx.store.connections import without_main_mmap
 from openlinx.store.preview import PREVIEW_NO_ROWS, PREVIEW_PLACEHOLDER_IDS
 from openlinx.store.reading import reading
 from openlinx.store.records import AffectedUrl, CrawlState, Issue, UrlIssue
@@ -69,8 +70,10 @@ def affected_urls_unit(rule: RuleQuery) -> Unit[None]:
     )
 
     def replace_rows(connection: Connection) -> None:
-        connection.execute(_DELETE, {"rule_id": rule.id})
-        connection.execute(statement)
+        # A Rule can scan the Links table and fault the Writer's map into RSS.
+        with without_main_mmap(connection):
+            connection.execute(_DELETE, {"rule_id": rule.id}).close()
+            connection.execute(statement).close()
 
     return replace_rows
 

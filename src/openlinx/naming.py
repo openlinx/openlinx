@@ -5,6 +5,7 @@ from pathlib import PurePath
 # The command users type, and the name of the package, its files and the robots token.
 COMMAND_NAME = "linx"
 PACKAGE_NAME = "openlinx"
+SKILL_NAME = PACKAGE_NAME
 # The product in prose, in --version and in the User-Agent's product token.
 PRODUCT_NAME = "OpenLinx"
 # Named in every request's User-Agent: the page that tells a site owner what the crawler does

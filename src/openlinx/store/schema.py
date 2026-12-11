@@ -312,11 +312,25 @@ crawl_runs = public_table(
         comment="URL requests per second in the run's most recent 60 seconds.",
     ),
     Column(
+        "requested_count",
+        Integer,
+        comment="URL requests charged to the Crawl's limit, including requests in flight.",
+    ),
+    Column("paused_since", Timestamp, comment="When the last heartbeat's network pause began."),
+    Column("stop_after", Integer, comment="The last Stop request id before this run, or 0."),
+    Column(
         "end_state",
         Text,
         comment="The Crawl State at the end of the run, or NULL while it runs.",
         info={"values": literal_values(RunEndState)},
     ),
+    Column(
+        "stop_reason",
+        Text,
+        comment="Why the run stopped or failed.",
+        info={"values": literal_values(StopReason)},
+    ),
+    Column("error", Json, comment="The diagnostic of a failed run."),
     comment="One row per run of the Crawl.",
     change=60,
 )
@@ -1473,18 +1487,13 @@ links = public_table(
     comment="One row for each Link the Crawl discovered in a response: in an analysed Page's "
     "HTML, or in the Link and Refresh headers of an in-Scope 2xx response.",
     change=30,
+    without_rowid=True,
 )
-# This layout and its indexes await the Link layout benchmark (030-add-page-data D4).
 Index(
-    "links_target",
+    "links_target_type",
     links.c.target_url_id,
-    info={"description": "The inlinks of a URL: every Link that points at it."},
-)
-Index(
-    "links_type_target",
     links.c.type,
-    links.c.target_url_id,
-    info={"description": "The inlinks of a URL of one Link type, such as its hyperlink inlinks."},
+    info={"description": "The inlinks of a URL, optionally restricted to one Link type."},
 )
 
 page_sources = public_table(

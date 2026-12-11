@@ -6,4 +6,7 @@ politeness: RequestLimits, RateGate, global_cap.
 requester: Requester, RequestRate, RequestStart, NotStarted, Attempted, ProbeResult,
 watchdog_seconds.
 body: BODY_LIMIT, is_decodable. proxy: SECRET_KEYS, ProxyVariables.
+proxy_connect: CONNECT_STREAM_LIMIT, connect_authority, establish_tunnel.
+system_dns: resolve_system. tls: tls_context_with_source.
+zstd_provider: zstd_module_name.
 """

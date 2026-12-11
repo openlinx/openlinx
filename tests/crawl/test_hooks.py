@@ -35,13 +35,14 @@ from openlinx.crawl.scope import scope_rules
 from openlinx.crawl.urls import NormalizedUrl
 from openlinx.output.reporter import Collected
 from openlinx.services.crawling import CrawlResult
+from openlinx.services.hooks import default_hooks
 from openlinx.store.redaction import SecretValues
 from openlinx.store.writer import CrawlWriterReplayError
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Robots, Site, Status
 from tests.support.app import tables_with_example
 from tests.support.clock import FakeClock
-from tests.support.crawling import crawl_result
+from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import crawl_row, query
 from tests.support.fetcher import FakeFetcher, FakePage
 from tests.support.sites import LATE_SHORTER_PATH
@@ -163,6 +164,51 @@ def test_a_full_disk_in_a_post_crawl_pass_fails_the_crawl(
         "write_failed",
         "failed",
     )
+
+
+def test_a_rejected_inlink_publication_fails_the_crawl_and_can_be_retried(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site({"/": Page(body='<a href="/next">Next</a>'), "/next": Page(body="<p>Next</p>")})
+    )
+    hooks = default_hooks()
+    following_passes: list[str] = []
+
+    async def reject_publication(context: PassContext) -> None:
+        def install_trigger(connection: Connection) -> None:
+            connection.exec_driver_sql(
+                "CREATE TEMP TRIGGER reject_inlinks BEFORE UPDATE OF inlinks ON main.pages "
+                "BEGIN SELECT RAISE(ABORT, 'rejected inlink publication'); END"
+            ).close()
+
+        await context.writer.run_async(install_trigger)
+
+    async def after_publication(context: PassContext) -> None:
+        following_passes.append("after inlinks")
+
+    failed = crawl_result(
+        site.url("/"),
+        replace(
+            hooks,
+            passes=(
+                Pass("fault", reject_publication),
+                hooks.passes[0],
+                Pass("after inlinks", after_publication),
+            ),
+        ),
+    )
+    inlinks = "SELECT url_path, inlinks FROM pages ORDER BY url_path"
+    assert _end_of(failed) == ("failed", "write_failed")
+    assert crawl_row(failed.crawl_file)["state"] == "failed"
+    assert following_passes == []
+    assert query(failed.crawl_file, inlinks) == [("/", None), ("/next", None)]
+
+    result = continued(failed)
+
+    assert result.summary.state == "completed"
+    assert result.crawl_file == failed.crawl_file
+    assert query(result.crawl_file, inlinks) == [("/", 0), ("/next", 1)]
 
 
 class Found(msgspec.Struct, frozen=True):

@@ -123,6 +123,21 @@ def test_pages_sort_is_a_repeatable_option() -> None:
     )
 
 
+def test_page_query_flags_and_output_kinds_are_discoverable() -> None:
+    result = run_cli("commands", "--format", "json")
+    assert result.exit_code == 0, result.stderr
+    description = result.json()
+
+    assert {"--where", "--fields", "--sort", "--limit", "--cursor"} <= set(
+        _options(description, "pages")
+    )
+    assert {name: _entry(description, name)["output"] for name in ("summary", "pages", "sql")} == {
+        "summary": "document",
+        "pages": "list",
+        "sql": "document",
+    }
+
+
 def test_a_secret_option_inherits_from_its_setting() -> None:
     options = _options(run_cli("commands", app=example_app()).json(), "example-settings")
 
@@ -337,6 +352,25 @@ def test_the_codes_of_this_change_are_self_described() -> None:
         code: (diagnostics[code]["level"], diagnostics[code]["exit_code"])
         for code in expected
         if code in diagnostics
+    } == expected
+
+
+def test_the_crawl_control_codes_are_self_described() -> None:
+    diagnostics = {d["code"]: d for d in run_cli("commands").json()["diagnostics"]}
+    expected = {
+        "crawl_completed": ("error", 1),
+        "detach_failed": ("error", 1),
+        "override_not_allowed": ("error", 2),
+        "limit_reached": ("error", 2),
+        "crawl_locked": ("error", 5),
+        "crawl_id_taken": ("error", 5),
+        "detach_unconfirmed": ("warning", None),
+        "heartbeat_stale": ("warning", None),
+        "job_may_end_crawl": ("warning", None),
+    }
+
+    assert {
+        code: (diagnostics[code]["level"], diagnostics[code]["exit_code"]) for code in expected
     } == expected
 
 
