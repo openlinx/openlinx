@@ -133,6 +133,16 @@ def secret_flags(command: Command, tables: SettingsTables) -> dict[str, SecretPo
     }
 
 
+def option_arities(command: Command) -> dict[str, int]:
+    """Record how many argv values each declared option consumes, including toggles."""
+    return {
+        name: 0 if param.is_flag or param.count else param.nargs
+        for param in command.params
+        if isinstance(param, TyperOption)
+        for name in (*param.opts, *param.secondary_opts)
+    }
+
+
 def setting_flags(ctx: Context) -> dict[str, dict[str, Any]]:
     """The settings given as flags on the command line, by table; they beat the settings file."""
     flags: dict[str, dict[str, Any]] = {}

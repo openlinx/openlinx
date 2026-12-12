@@ -8,9 +8,9 @@ from openlinx.store.journal import choose_journal_mode
 from openlinx.store.records import JournalSetting
 
 
-def wal_check(setting: JournalSetting | None, location: PurePath) -> Check:
+def wal_check(setting: JournalSetting | None, location: PurePath | None) -> Check:
     """Use the Crawl's location policy without creating a Crawl file."""
-    if setting is None:
+    if setting is None or location is None:
         return Check(
             id="wal",
             status="warn",

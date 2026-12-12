@@ -194,10 +194,11 @@ DEFAULT_STOP_WAIT_SECONDS = 60
 
 @dataclass(frozen=True)
 class SecretNames:
-    """Policies by flag or settings path; flat settings also take a dotted key."""
+    """Policies by flag or settings path and argv arities from the Command adapter."""
 
     flags: Mapping[str, SecretPolicy] = field(default_factory=dict)
     settings: SecretSettings = field(default_factory=dict)
+    option_arities: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

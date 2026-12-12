@@ -14,6 +14,44 @@ from tempfile import TemporaryFile
 if sys.platform != "win32":
     from multiprocessing.popen_spawn_posix import Popen
 
+    # The guardian has no extractors or user entry point to import. Avoid running site
+    # hooks before it can watch the owner, and use the owner's resolved import paths.
+    _GUARD_BOOTSTRAP = """
+import os
+import pickle
+import sys
+from multiprocessing.connection import Connection
+
+owner_pid = {owner_pid}
+if os.getppid() == owner_pid:
+    with open({paths}, "rb") as paths:
+        sys.path[:] = pickle.load(paths)
+    from openlinx.crawl.pages.parse_guard import _guard
+    _guard(Connection({commands}), ({owner_pid}, {owner_start}),
+           Connection({lease}, writable=False))
+"""
+
+    def start_posix_guard(
+        commands: int, lease: int, owner: tuple[int, int | float]
+    ) -> subprocess.Popen[bytes]:
+        """Create the private process group before running the guardian interpreter."""
+        with TemporaryFile() as paths:
+            reduction.dump(sys.path, paths)
+            paths.flush()
+            paths.seek(0)
+            code = _GUARD_BOOTSTRAP.format(
+                commands=commands,
+                lease=lease,
+                paths=paths.fileno(),
+                owner_pid=owner[0],
+                owner_start=owner[1],
+            )
+            return subprocess.Popen(  # noqa: S603 - private bootstrap argv
+                [spawn.get_executable(), "-E", "-S", "-c", code],
+                pass_fds=(commands, lease, paths.fileno()),
+                process_group=0,
+            )
+
     class _WorkerPopen(Popen):
         # The spawn reducers append the descriptors referenced by the serialized process.
         _fds: list[int]

@@ -278,7 +278,7 @@ def _open_writer(crawl: _Crawl, *, disk_temp_store: bool = False) -> CrawlWriter
         crawl.crawl_file.path,
         crawl.clock,
         disk_temp_store=disk_temp_store,
-        selected=crawl.crawl_file if crawl.continuing is not None else None,
+        selected=crawl.crawl_file,
     )
 
 
@@ -293,7 +293,7 @@ async def _run(crawl: _Crawl) -> _End:
         if not is_write_failure(error, include_row_error=True):
             raise
         cause = error
-    return await _failed_end(crawl, write_failed(crawl.crawl_file, cause))
+    return await _failed_end(crawl, write_failed(crawl.crawl_file, cause, crawl.plan.secrets))
 
 
 class _WriteFailed(Exception):

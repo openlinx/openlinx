@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_site.plugin import StartSite
+from tests.fixture_site.routes import Page, Site
 from tests.support.app import example_app
 from tests.support.cli import run_cli
 from tests.support.settings import UNKNOWN_SETTING_REASON, assert_setting_problem
@@ -214,6 +216,7 @@ def test_error_positions_use_the_spelling_that_supplied_a_root_table(shop: Path)
         b"crawl.max_urls = 20\n"
         b"store.journal_mode = 'invalid'\n"
         b"CRAWL.max_urls = -1\n"
+        b"crawl.check_external = 'invalid'\n"
     )
 
     result = run_cli("init")
@@ -222,9 +225,69 @@ def test_error_positions_use_the_spelling_that_supplied_a_root_table(shop: Path)
     assert (result.exit_code, error["code"]) == (3, "settings_invalid")
     assert [problem["key"] for problem in error["details"]["errors"]] == [
         "crawl.concurrency",
+        "crawl",
         "store.journal_mode",
         "crawl.max_urls",
+        "crawl.check_external",
     ]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["upper-first", "lower-first"])
+def test_root_table_spellings_must_not_collide(shop: Path, reverse: bool) -> None:
+    settings = shop / "openlinx.toml"
+    lines = ["CRAWL.concurrency = 2", "crawl.max_urls = 1"]
+    if reverse:
+        lines.reverse()
+    settings.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    first, second = (line.split(".", 1)[0] for line in lines)
+
+    result = run_cli("init")
+
+    assert result.exit_code == 3, result.stdout
+    assert result.stdout == b""
+    (error,) = result.errors()
+    assert error["code"] == "settings_invalid"
+    assert error["details"] == {
+        "file": str(settings),
+        "errors": [
+            {
+                "key": second,
+                "message": f"Settings tables [{first}] and [{second}] differ only in letter case.",
+            }
+        ],
+    }
+    assert list(shop.iterdir()) == [settings]
+
+
+@pytest.mark.parametrize(
+    ("source", "keys"),
+    [
+        (b"crawl.concurrency = 0\n", ["crawl.concurrency"]),
+        (b"crawl = 4\n", ["crawl"]),
+        (
+            b"store.journal_mode = 'invalid'\ncrawl.concurrency = 0\ncrawl.max_urls = 0\n",
+            ["store.journal_mode", "crawl.concurrency", "crawl.max_urls"],
+        ),
+    ],
+    ids=["value", "table", "file-order"],
+)
+def test_a_flag_cannot_hide_invalid_settings_before_crawl(
+    shop: Path, fixture_site: StartSite, source: bytes, keys: list[str]
+) -> None:
+    settings = shop / "openlinx.toml"
+    settings.write_bytes(source)
+    server = fixture_site(Site({"/": Page(body="<title>Home</title>")}))
+
+    result = run_cli("crawl", server.url("/"), "--concurrency", "5", "--max-urls", "1")
+
+    assert result.exit_code == 3, result.stdout
+    assert result.stdout == b""
+    (error,) = result.errors()
+    assert error["code"] == "settings_invalid"
+    assert error["details"]["file"] == str(settings)
+    assert [problem["key"] for problem in error["details"]["errors"]] == keys
+    assert list(shop.iterdir()) == [settings]
+    assert server.requests == ()
 
 
 def test_threshold_overflow_is_listed_with_other_settings_errors(shop: Path) -> None:

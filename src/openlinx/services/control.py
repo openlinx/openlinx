@@ -43,9 +43,12 @@ def request_stop(request: StopRequest, clock: Clock) -> StopResult:
     if state == "running" and check_writer(selected):
         state, reason = read_stop_state(selected, busy_seconds=5)
     if state == "running":
-        state, reason = write_control(selected, clock.now(), os.getpid())
-    if state == "running" and request.wait_seconds > 0:
-        state, reason = asyncio.run(_wait_for_stop(selected, request.wait_seconds, clock))
+        committed = write_control(selected, clock.now(), os.getpid())
+        state, reason = committed.state, committed.reason
+        if state == "running" and request.wait_seconds > 0:
+            state, reason = asyncio.run(
+                _wait_for_stop(selected, committed.run_id, request.wait_seconds, clock)
+            )
     return StopResult(
         crawl_id=selected.id,
         state=state,
@@ -55,15 +58,15 @@ def request_stop(request: StopRequest, clock: Clock) -> StopResult:
 
 
 async def _wait_for_stop(
-    selected: CrawlFile, seconds: int, clock: Clock
+    selected: CrawlFile, run_id: int | None, seconds: int, clock: Clock
 ) -> tuple[CrawlState, StopReason | None]:
-    from openlinx.store.control import read_stop_state
+    from openlinx.store.control import observe_stop
 
     started = clock.monotonic()
     # A timer can wake late. Only a snapshot observed within the wait budget counts.
     while clock.monotonic() - started <= seconds:
         try:
-            state, reason = read_stop_state(selected)
+            state, reason = observe_stop(selected, run_id)
             if state != "running" and clock.monotonic() - started <= seconds:
                 return state, reason
         except OpenLinxError as error:

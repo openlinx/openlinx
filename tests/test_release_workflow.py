@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import pytest
 import yaml
 
 from tests.support.cli import REPO_ROOT
@@ -26,7 +27,11 @@ def test_release_workflow_runs_on_version_tags() -> None:
 
 
 def test_a_failed_prerequisite_prevents_publication() -> None:
-    jobs = _workflow()["jobs"]
+    _assert_publication_prerequisites(_workflow())
+
+
+def _assert_publication_prerequisites(workflow: dict[str, Any]) -> None:
+    jobs = workflow["jobs"]
     assert jobs["smoke"]["needs"] == ["build"]
     assert jobs["pypi"]["needs"] == ["build", "smoke"]
     assert jobs["github-release"]["needs"] == ["build", "pypi"]
@@ -37,16 +42,54 @@ def test_a_failed_prerequisite_prevents_publication() -> None:
         for step in job["steps"]:
             assert not step.get("continue-on-error")
 
-    checks = [one for step in jobs["build"]["steps"] for one in step.get("run", "").splitlines()]
-    assert next(i for i, line in enumerate(checks) if "verify-source" in line) < next(
-        i for i, line in enumerate(checks) if "verify-skill" in line
-    )
-    assert next(i for i, line in enumerate(checks) if "verify-skill" in line) < next(
-        i for i, line in enumerate(checks) if "pytest" in line
-    )
-    assert next(i for i, line in enumerate(checks) if "pytest" in line) < next(
-        i for i, line in enumerate(checks) if "release.py build " in line
-    )
+    required = {
+        "build": (
+            ("run", "scripts/release.py verify-source"),
+            ("run", "scripts/release.py verify-skill"),
+            ("run", "uv run --locked pytest"),
+            ("run", "scripts/release.py build "),
+            ("uses", "actions/upload-artifact@"),
+        ),
+        "smoke": (("run", "scripts/smoke_release.py"),),
+        "pypi": (
+            ("run", "scripts/release.py verify-publication"),
+            ("uses", "pypa/gh-action-pypi-publish@"),
+        ),
+        "github-release": (("run", "scripts/release.py publish-github"),),
+    }
+    for job_id, steps in required.items():
+        positions = []
+        for field, marker in steps:
+            [position] = [
+                index
+                for index, step in enumerate(jobs[job_id]["steps"])
+                if marker in step.get(field, "")
+            ]
+            step = jobs[job_id]["steps"][position]
+            assert "if" not in step, f"{job_id} {marker} must run unconditionally"
+            positions.append(position)
+        assert positions == sorted(set(positions)), f"{job_id} prerequisite steps are out of order"
+
+
+@pytest.mark.parametrize(
+    ("job_id", "command", "condition"),
+    [
+        ("smoke", "scripts/smoke_release.py", False),
+        ("smoke", "scripts/smoke_release.py", "${{ runner.os != 'Windows' }}"),
+        ("build", "scripts/release.py verify-skill", False),
+        ("build", "uv run --locked pytest", False),
+        ("pypi", "scripts/release.py verify-publication", False),
+    ],
+)
+def test_publication_prerequisites_cannot_be_skipped(
+    job_id: str, command: str, condition: bool | str
+) -> None:
+    workflow = _workflow()
+    [step] = [step for step in workflow["jobs"][job_id]["steps"] if command in step.get("run", "")]
+    step["if"] = condition
+
+    with pytest.raises(AssertionError, match="must run unconditionally"):
+        _assert_publication_prerequisites(workflow)
 
 
 def test_the_release_smoke_uses_one_wheel_on_three_native_systems() -> None:

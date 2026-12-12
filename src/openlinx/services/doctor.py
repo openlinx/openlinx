@@ -61,18 +61,17 @@ def run_doctor(
     )
     inspection = inspect_workspace(cwd=cwd, home=home, flag=workspace, tables=tables)
     settings = inspection.settings
+    data_dir = None if inspection.workspace is None else inspection.workspace.data_dir
     setting = None if settings is None else settings.table(StoreSettings)
-    proxy = None if settings is None else settings.table(CrawlSettings).proxy
-    network, tls = network_checks(url, normalized, proxy)
+    crawl_settings = None if settings is None else settings.table(CrawlSettings)
+    network, tls = network_checks(url, normalized, crawl_settings)
     return report_outcome(
         (
             running_python,
             installed_package_check(),
             installed_command_check(),
             inspection.check,
-            wal_check(
-                None if setting is None else setting.journal_mode, inspection.workspace.data_dir
-            ),
+            wal_check(None if setting is None else setting.journal_mode, data_dir),
             network,
             tls,
             *skill_checks(home, cwd),

@@ -1369,6 +1369,23 @@ cookies = public_table(
     without_rowid=True,
 )
 
+# A bounded snapshot of redirect responses excluded when the Seed's Redirect Chain stops early.
+# Separate MetaData keeps these tables out of both schema reporting and initial Crawl creation.
+_SEED_CHAIN_METADATA = MetaData()
+
+
+def _seed_snapshot(public: Table) -> Table:
+    # Copy the stored values directly, including fields absent from urls and response_headers.
+    return Table(
+        f"_seed_chain_{public.name}",
+        _SEED_CHAIN_METADATA,
+        *(Column(field.name, field.type) for field in public.c),
+    )
+
+
+seed_chain_pages = _seed_snapshot(pages)
+seed_chain_cookies = _seed_snapshot(cookies)
+
 links = public_table(
     "links",
     Column(

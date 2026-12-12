@@ -290,6 +290,30 @@ def test_regeneration_replaces_generated_copy_and_keeps_foreign_folder(tmp_path:
 
 
 @pytest.mark.parametrize(
+    "metadata",
+    [
+        b'  generator: openlinx\n    manual\n  version: "0.0.1"\n',
+        b"  generator: openlinx\n  version: 0.0.1\n    local\n",
+        b"  generator: openlinx\n  version: 0.0\n",
+    ],
+    ids=["generator-continuation", "version-continuation", "numeric-version"],
+)
+def test_generation_refuses_ambiguous_owner(tmp_path: Path, metadata: bytes) -> None:
+    foreign = tmp_path / "existing"
+    foreign.mkdir()
+    (foreign / "SKILL.md").write_bytes(b"---\nmetadata:\n" + metadata + b"---\nManual content\n")
+    (foreign / "notes.md").write_bytes(b"Keep local edits\r\n")
+    previous = _tree(foreign)
+
+    result = _generate(foreign, tmp_path)
+
+    assert _tree(foreign) == previous
+    assert result.returncode == 1
+    assert result.stdout == b""
+    assert str(foreign) in result.stderr.decode("utf-8")
+
+
+@pytest.mark.parametrize(
     ("frontmatter", "expected"),
     [
         (b"---\nmetadata:\n  generator: openlinx\n  version: '0.2.0.dev1'\n---\n", "0.2.0.dev1"),

@@ -79,7 +79,6 @@ def issue_list(
     category = _filter_values(categories, "--category", get_args(RuleCategory.__value__))
     crawl_file = _crawl_file(request)
     selection = {"crawl": crawl_file.id, "type": types, "priority": priority}
-    # Keep existing cursors valid for the same query without a category filter.
     if category:
         selection["category"] = category
     bound = fingerprint(ISSUES, selection)
@@ -95,7 +94,15 @@ def issue_list(
             priorities=priority,
             categories=category,
         )
-    return paginate(items, limit=limit, cursor=cursor, fingerprint=bound, fields=chosen)
+    order_digest = fingerprint(ISSUES, {"rule_ids": [item["rule_id"] for item in items]})
+    return paginate(
+        items,
+        limit=limit,
+        cursor=cursor,
+        fingerprint=bound,
+        fields=chosen,
+        order_digest=order_digest,
+    )
 
 
 def issue_detail(

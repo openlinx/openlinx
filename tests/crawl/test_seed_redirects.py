@@ -3,13 +3,15 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from openlinx.crawl.engine.stop import StopSignal
-from openlinx.services.crawling import CrawlResult
+from openlinx.services.crawling import CrawlOverrides, CrawlResult
 from tests.fixture_site.hosts import StartNamedHosts
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Redirect, Robots, Site
+from tests.fixture_site.routes import Page, Redirect, Robots, Site, Status
 from tests.support.clock import FakeClock
-from tests.support.crawling import crawl_result
+from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import query
 from tests.support.fetcher import FakeFetcher, FakePage
 from tests.support.workspace import TempWorkspace
@@ -31,6 +33,14 @@ def _scope_hosts(crawl_file: Path) -> list[str]:
     [(scope,)] = query(crawl_file, "SELECT scope FROM crawl")
     hosts: list[str] = json.loads(scope)["hosts"]
     return hosts
+
+
+def _seed_snapshots(crawl_file: Path) -> list[tuple[str]]:
+    return query(
+        crawl_file,
+        "SELECT name FROM sqlite_schema WHERE type = 'table' "
+        "AND name GLOB '_seed_chain_*' ORDER BY name",
+    )
 
 
 def test_a_seed_chain_that_ends_without_a_response_widens_nothing(
@@ -151,6 +161,91 @@ def test_a_seed_chain_that_ends_off_its_site_widens_nothing(
     ) == ([("http://site.test/old", 0, 0), ("http://other.test/", 0, 0)], False)
 
 
+@pytest.mark.parametrize(
+    ("site", "limited"),
+    [("off-site", False), ("same-site", False), ("same-site", True), ("off-site", True)],
+    ids=["off-site", "same-site", "resume-same-site", "resume-off-site"],
+)
+def test_seed_chain_page_rows_match_the_scope_committed_to_sqlite(
+    temp_workspace: TempWorkspace, fixture_named_hosts: StartNamedHosts, site: str, limited: bool
+) -> None:
+    seed = "http://www.site.test/"
+    hop = "http://site.test/old"
+    end = "http://other.test/end" if site == "off-site" else "http://site.test/end"
+    hosts = fixture_named_hosts(
+        {
+            "www.site.test": Site({"/": Redirect(hop, status=301, content_type="text/html")}),
+            "site.test": Site(
+                {
+                    "/old": Status(
+                        301,
+                        body="<title>Old shop</title>",
+                        reason="Shop moved",
+                        headers=(("Location", end), ("Set-Cookie", "seen=secret; Path=/")),
+                    ),
+                    "/end": Page(body="<title>Shop</title>"),
+                }
+            ),
+            "other.test": Site({"/end": Page(body="<title>Parking page</title>")}),
+        }
+    )
+
+    result = crawl_result(seed, resolver=hosts.resolver, max_urls=2 if limited else None)
+    crawl_file = result.crawl_file
+    page = "SELECT address, status, redirect_url, set_cookie_count FROM pages ORDER BY url_id"
+    cookies = "SELECT url, name, path FROM cookies JOIN urls ON urls.id = cookies.url_id"
+    expected_seed = (seed, "Moved Permanently", hop, 0)
+    expected_hop = (hop, "Shop moved", end, 1)
+    expected_end = (end, "OK", None, 0)
+    if limited:
+        assert (result.summary.state, result.summary.stop_reason) == ("stopped", "max_urls")
+        assert _scope_hosts(crawl_file) == ["www.site.test"]
+        assert _internal(crawl_file, hop, end) == [(hop, 0, 0), (end, 0, 0)]
+        assert query(crawl_file, page) == [expected_seed]
+        assert query(crawl_file, cookies) == []
+        assert _seed_snapshots(crawl_file) == [("_seed_chain_cookies",), ("_seed_chain_pages",)]
+        assert query(
+            crawl_file,
+            "SELECT address, status, redirect_url, set_cookie_count FROM _seed_chain_pages",
+        ) == [expected_hop]
+        assert query(
+            crawl_file,
+            "SELECT url, name, path FROM _seed_chain_cookies JOIN urls "
+            "ON urls.id = _seed_chain_cookies.url_id",
+        ) == [(hop, "seen", "/")]
+        result = continued(result, CrawlOverrides(max_urls=None), resolver=hosts.resolver)
+        assert result.crawl_file == crawl_file
+        assert [request.path for request in hosts.servers["site.test"].requests].count("/old") == 1
+
+    assert result.summary.state == "completed"
+    assert query(
+        crawl_file,
+        "SELECT source.url, source.fetch_state, target.url FROM urls AS source "
+        "LEFT JOIN urls AS target ON target.id = source.redirect_url_id ORDER BY source.id",
+    ) == [(seed, "fetched", hop), (hop, "fetched", end), (end, "fetched", None)]
+    [(headers,)] = query(
+        crawl_file,
+        "SELECT headers FROM response_headers JOIN urls ON urls.id = response_headers.url_id "
+        "WHERE url = ?",
+        [hop],
+    )
+    assert dict(json.loads(headers))["Location"] == end
+    assert dict(json.loads(headers))["Set-Cookie"] == "seen=***; Path=/"
+    assert query(crawl_file, "PRAGMA foreign_key_check") == []
+    assert query(crawl_file, "PRAGMA integrity_check") == [("ok",)]
+    assert _seed_snapshots(crawl_file) == []
+    if site == "off-site":
+        assert _scope_hosts(crawl_file) == ["www.site.test"]
+        assert _internal(crawl_file, hop, end) == [(hop, 0, 0), (end, 0, 0)]
+        assert query(crawl_file, page) == [expected_seed]
+        assert query(crawl_file, cookies) == []
+    else:
+        assert _scope_hosts(crawl_file) == ["www.site.test", "site.test"]
+        assert _internal(crawl_file, hop, end) == [(hop, 1, 1), (end, 1, 1)]
+        assert query(crawl_file, page) == [expected_seed, expected_hop, expected_end]
+        assert query(crawl_file, cookies) == [(hop, "seen", "/")]
+
+
 def test_a_www_seed_that_redirects_on_its_host_is_checked_on_its_final_page(
     temp_workspace: TempWorkspace, fixture_named_hosts: StartNamedHosts
 ) -> None:
@@ -237,6 +332,8 @@ def test_a_seed_chain_cut_by_the_url_limit_is_decided_by_its_final_scope(
 
     result = crawl_result("http://www.site.test/", resolver=hosts.resolver, max_urls=1)
 
+    assert (result.summary.state, result.summary.stop_reason) == ("stopped", "max_urls")
+    assert _seed_snapshots(result.crawl_file) == []
     assert (
         query(
             result.crawl_file,

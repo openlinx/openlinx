@@ -1,5 +1,6 @@
 """Verify UTF-8 output and consistent Page data across operating systems."""
 
+import errno
 import json
 import os
 import socket
@@ -30,6 +31,89 @@ from tests.support.workspace import TempWorkspace
 
 # The UTF-8 bytes of "Проверка", as the spec writes them.
 CHECK_IN_UTF8 = bytes.fromhex("D0 9F D1 80 D0 BE D0 B2 D0 B5 D1 80 D0 BA D0 B0")
+
+
+def _run_with_byte_args(*args: bytes) -> CliResult:
+    command = python_command("-B", "-m", "openlinx")
+    result = subprocess.run(
+        [*map(os.fsencode, command.argv), *args],
+        env={**os.environ, "PYTHONUTF8": "1"},
+        capture_output=True,
+        check=False,
+        timeout=CLI_PROCESS_TIMEOUT,
+    )
+    return CliResult(result.returncode, result.stdout, result.stderr)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX byte arguments")
+@pytest.mark.parametrize(
+    ("args", "code"),
+    [((b"--fields", b"bad-\xff"), "unknown_field"), ((b"bad-\xff",), "unknown_table")],
+)
+def test_non_utf8_text_argv_keeps_the_public_diagnostic(
+    temp_workspace: TempWorkspace, args: tuple[bytes, ...], code: str
+) -> None:
+    result = _run_with_byte_args(b"schema", *args)
+
+    assert (result.exit_code, result.stdout) == (2, b""), result.stderr
+    assert result.stderr.count(b"\n") == 1
+    (error,) = result.errors()
+    assert set(error) == {"level", "code", "message", "hint", "details"}
+    assert error["code"] == code
+    assert r"bad-\udcff" in error["message"]
+    if code == "unknown_field":
+        assert error["details"]["field"] == r"bad-\udcff"
+        assert "name" in error["details"]["available"]
+    else:
+        assert "pages" in error["details"]["tables"]
+    assert list(temp_workspace.root.iterdir()) == []
+
+    help_result = _run_with_byte_args(b"schema", *args, b"--help")
+    assert (help_result.exit_code, help_result.stderr) == (0, b"")
+    assert b"Usage:" in help_result.stdout
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX byte arguments and paths")
+@pytest.mark.parametrize("output_format", [b"json", b"table"], ids=["json", "table"])
+def test_init_uses_the_original_workspace_path_with_non_utf8_bytes(
+    temp_workspace: TempWorkspace, output_format: bytes
+) -> None:
+    folder_name = CHECK_IN_UTF8 + b"-\xff"
+    folder = temp_workspace.root / os.fsdecode(folder_name)
+    raw_folder = os.fsencode(folder)
+    try:
+        folder.mkdir()
+    except OSError as error:
+        if error.errno in (errno.EILSEQ, errno.EINVAL):
+            pytest.skip("the test filesystem requires Unicode filenames")
+        raise
+
+    result = _run_with_byte_args(b"init", b"--workspace", raw_folder, b"--format", output_format)
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == b""
+    assert CHECK_IN_UTF8 in result.stdout
+    if output_format == b"json":
+        display = temp_workspace.root / r"Проверка-\udcff"
+        data_dir = display / ".openlinx"
+        assert result.json() == {
+            "workspace": str(display),
+            "data_dir": str(data_dir),
+            "settings_file": str(display / "openlinx.toml"),
+            "global": False,
+            "created": [
+                str(data_dir),
+                str(data_dir / ".gitignore"),
+                str(data_dir / "crawls"),
+                str(display / "openlinx.toml"),
+            ],
+        }
+    else:
+        assert r"\udcff" in result.stdout.decode("utf-8")
+    assert (folder / "openlinx.toml").is_file()
+    assert (folder / ".openlinx/.gitignore").is_file()
+    assert (folder / ".openlinx/crawls").is_dir()
+    assert [os.fsencode(path.name) for path in temp_workspace.root.iterdir()] == [folder_name]
 
 
 def test_non_ascii_characters_are_not_escaped(temp_workspace: TempWorkspace) -> None:

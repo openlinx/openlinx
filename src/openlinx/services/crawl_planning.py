@@ -3,7 +3,7 @@
 import os
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
@@ -79,6 +79,7 @@ class CrawlRequest:
     # The command line's tokens that take a secret, such as --token, which the file redacts:
     # no default, so a caller that forgot them never records a secret in the clear.
     secret_flags: Mapping[str, SecretPolicy]
+    option_arities: Mapping[str, int] = field(default_factory=dict)
     # --subdomains: the same as the scope "subdomains", which conflicts with another one.
     subdomains: bool = False
 
@@ -188,7 +189,9 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
         },
         scope=scope.to_json(),
         secret_names=SecretNames(
-            request.secret_flags, {**tables.secret_settings(), **_PROXY_SECRETS}
+            flags=request.secret_flags,
+            settings={**tables.secret_settings(), **_PROXY_SECRETS},
+            option_arities=request.option_arities,
         ),
         journal_setting=settings.table(StoreSettings).journal_mode,
         rules=rule_rows(settings.table(RulesSettings).model_dump()),

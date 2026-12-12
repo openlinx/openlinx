@@ -1,8 +1,10 @@
 """Verify Link attributes and source pairs match their declarations."""
 
+from openlinx.extract.link_handler import link_rows
+from openlinx.extract.page_handler import page_rows
 from openlinx.store.records import LINK_TYPES, LinkAttribute, LinkElement, LinkType
 from openlinx.store.schema import literal_values
-from tests.support.page_data import page_link_rows, response_link_rows
+from tests.support.page_data import page_link_rows, page_result, response_link_rows
 
 
 def test_header_and_repeated_html_links_keep_their_ordinals_and_positions() -> None:
@@ -16,6 +18,20 @@ def test_header_and_repeated_html_links_keep_their_ordinals_and_positions() -> N
         (2, "Nav", "navigation"),
         (3, "Main", "content"),
     ]
+
+
+def test_relative_and_root_relative_links_share_the_target_with_an_empty_segment() -> None:
+    result = page_result(
+        '<a href="dir//page">a</a><a href="/p/dir//page">b</a>',
+        url="http://127.0.0.1/p/index?x",
+    )
+
+    assert [(row.ordinal, row.target) for row in link_rows(result)] == [
+        (1, "http://127.0.0.1/p/dir//page"),
+        (2, "http://127.0.0.1/p/dir//page"),
+    ]
+    (page,) = page_rows(result)
+    assert (page.outlinks, page.unique_outlinks) == (2, 1)
 
 
 def test_hyperlink_with_rel_flags() -> None:

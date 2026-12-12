@@ -77,9 +77,17 @@ class _Zlib:
         return self._inflate.decompress(self._inflate.unconsumed_tail + data, limit)
 
     def drain(self, limit: int) -> bytes:
-        if self._inflate.eof:
-            return self._next_member(b"", limit)
-        return self._inflate.decompress(self._inflate.unconsumed_tail, limit)
+        if not self._inflate.eof:
+            output = self._inflate.decompress(self._inflate.unconsumed_tail, limit)
+            if output:
+                return output
+        # An empty gzip member consumes input without producing output.
+        while self._inflate.eof:
+            pending = len(self._inflate.unused_data)
+            output = self._next_member(b"", limit)
+            if output or len(self._inflate.unused_data) >= pending:
+                return output
+        return b""
 
     def finished(self) -> bool:
         return self._head is None and self._inflate.eof

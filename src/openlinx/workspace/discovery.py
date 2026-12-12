@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISDIR, S_ISREG
 
 from openlinx.naming import COMMAND_NAME, DATA_DIR_NAME, SETTINGS_FILE_NAME
 from openlinx.output.codes import WORKSPACE_NOT_FOUND
@@ -34,9 +35,19 @@ def resolve_workspace(*, cwd: Path, flag: Path | None, home: Path) -> Workspace:
     for folder in (cwd, *cwd.parents):
         if folder == home:
             break
-        if (folder / DATA_DIR_NAME).is_dir() or (folder / SETTINGS_FILE_NAME).is_file():
+        if S_ISREG(_marker_mode(folder / SETTINGS_FILE_NAME)) or S_ISDIR(
+            _marker_mode(folder / DATA_DIR_NAME)
+        ):
             return _local(folder)
     return _global(home)
+
+
+def _marker_mode(path: Path) -> int:
+    # An inaccessible marker can hide a nearer Workspace. Let the caller report the error.
+    try:
+        return path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
 
 
 def target_workspace(*, cwd: Path, flag: Path | None, home: Path) -> Workspace:

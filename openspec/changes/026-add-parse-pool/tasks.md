@@ -23,8 +23,10 @@ Group 1 is the benchmark, run against `020`'s in-process executor. Groups 2–4 
 - [ ] 1.3 Check: the crawl-file layout variants (design D6). For the `links` layout, if `030`'s task 10.1 has already chosen it, record that choice; otherwise run 10.1's four layouts and decision rule, and record the choice in the "Links layout" section of `docs/benchmarks.md`, which 10.1 then takes. Also measure a 16 KB page size, a zstd dictionary for stored HTML, and the WAL size of a ~100k-Page run without a concurrent reader, and record them.
   The four-layout experiment selected layout C (`WITHOUT ROWID` with
   `(target_url_id, type)`), at 60.10 attempted Pages/s in the pooled Writer
-  trials. See [Links layout](../../../docs/benchmarks.md#links-layout). The
-  16 KiB, zstd dictionary and no-reader WAL measurements remain open.
+  trials. See [Links layout](../../../docs/benchmarks.md#links-layout).
+  The 16 KiB, zstd dictionary and 100k no-reader WAL results are recorded in
+  [SQLite and HTML storage experiments](../../../docs/benchmarks.md#sqlite-and-html-storage-experiments).
+  The integrated check remains pending.
 
 - [ ] 1.4 Review: run the code-review skill on group 1's commits, then refactor with the whole suite green.
 
@@ -67,8 +69,9 @@ Group 1 is the benchmark, run against `020`'s in-process executor. Groups 2–4 
   across 3,976,427 Link rows and passed the Crawl-process RSS growth limit
   (56,274,944 of 67,108,864 bytes).
   [HTTP results](../../../docs/benchmarks.md#http-crawl-with-10000-seeded-page-urls)
-  record the conditions for both runs. The cache and extractor comparisons
-  remain open.
+  record the conditions for both runs. No [D6 series](../../../docs/benchmarks.md#excluded-d6-trials-2026-12-12)
+  completed all six trials. Keep the cache and extractor comparisons open
+  until a single uninterrupted series passes the same checks.
 
 - [x] 5.2 Verify that every `#### Scenario:` in `specs/crawl-performance/spec.md` has exactly one test named after it.
 - [ ] 5.3 Verify that the whole suite passes in CI on Windows, macOS and Linux × Python 3.12–3.14 with the coverage gate.

@@ -1,7 +1,13 @@
 # Doctor
 
 Run `linx doctor` to check the installation, the selected Workspace and
-connectivity to a Crawl target.
+connectivity to a Crawl target. See [troubleshooting](troubleshooting.md)
+for first-run symptoms and next steps.
+
+> **Network access in 0.1.0rc1.** If the Workspace settings cannot be read,
+> Doctor can fall back to the environment or contact the target directly.
+> If your site requires a proxy, run Doctor only where network policy
+> independently enforces the route.
 
 ## Read the report
 
@@ -19,11 +25,9 @@ An invalid target exits 2 and leaves stdout empty.
 The `python` check measures the interpreter that runs the Command. In JSON,
 `details.version` gives its version and `details.executable` gives its path.
 Python 3.12 through 3.14 returns `ok`. For other versions, the check suggests
-reinstalling OpenLinx with a supported interpreter.
-
-```sh
-uv tool install --python 3.14 --reinstall openlinx
-```
+reinstalling OpenLinx with a supported interpreter. Select the intended
+OpenLinx version when reinstalling. See the
+[installation instructions](../README.md#install).
 
 ## Package
 
@@ -37,8 +41,7 @@ It imports the Crawl's `aiohttp`, `brotlicffi`, `msgspec` and
 `selectolax.lexbor` modules and the Fetcher's Zstd provider. The
 `selectolax.lexbor` import must provide the HTML parser used by a Crawl. Python 3.12 and
 3.13 use `backports.zstd`. Python 3.14 uses `compression.zstd`. If any of
-these imports fail, Doctor names the modules and suggests the same reinstall
-command as the Python check.
+these imports fail, Doctor names the modules and suggests reinstalling.
 
 SQLite 3.37 or later is required to open Crawl files that use `STRICT`
 tables. Doctor reports an older SQLite version as a failure and suggests
@@ -50,7 +53,8 @@ The `path` check runs `--version` on the first `linx` on PATH. On Windows
 it looks for `linx.exe`. JSON shows the chosen executable and its version in
 `details.command_path` and `details.command_version`. If a different version
 comes first, put the directory for the intended installation earlier on PATH.
-If no executable is found, run `uv tool update-shell` and open a new terminal.
+If you installed with uv and no executable is found, run `uv tool update-shell`
+and open a new terminal.
 
 ## Workspace
 
@@ -65,10 +69,9 @@ Crawl data directory, Doctor creates and removes a temporary file there.
 For a missing directory, it creates and removes a temporary folder in the
 nearest existing parent. Doctor creates no Workspace and leaves settings,
 Crawls and installed Skills untouched. A missing Workspace can pass if it
-can be created. If the settings cannot be loaded
-or the data location is blocked, the report shows the reason and the path.
-Use `linx init` in your project folder or use `--workspace` to select a
-writable location. In Codex, run `linx init` from the writable project folder.
+can be created. If the settings cannot be loaded, review the named settings
+file. If the data location is blocked, use `--workspace` to select a writable
+location. Run `linx init` to set up a new Workspace.
 
 ## WAL
 
@@ -78,14 +81,14 @@ passes as well. When Store falls back to a rollback journal for a network
 location, queries wait while a Crawl writes. Use `--workspace` to select a
 local Workspace, or run `linx init` on a local disk.
 
-For example, if the selected Workspace has a TOML error, run:
+For a Workspace in the current folder, run
 
 ```sh
 linx doctor --workspace .
 ```
 
-The JSON report includes both checks. `workspace` has status `fail` and names
-the settings file and error with a fix. `wal` has status `warn`, points to
+If the selected Workspace has a TOML error, `workspace` has status `fail` and
+names the settings file. `wal` has status `warn`, points to
 `workspace` and reports `"details": {"setting": null, "journal_mode": null}`.
 The overall status is `fail` and the Command exits 1.
 
@@ -119,10 +122,12 @@ target's certificate and host name. Plain HTTP and an unreachable peer produce
 a warning because the check had no HTTPS handshake to verify.
 
 A TLS failure includes the error and its classification
-(`certificate_verify_failed`, `handshake_failed` or `timeout`). Add the root
-certificate of a TLS-inspecting proxy or antivirus to the operating system
-trust store. On macOS with a python.org installation and bundled certificates,
-also run the Python installer's **Install Certificates** command.
+(`certificate_verify_failed`, `handshake_failed` or `timeout`). If an approved
+proxy or antivirus inspects TLS, ask its administrator to verify the
+certificate and the trust source in the report. Changes to the operating
+system trust store apply when Doctor uses `system`. With `bundled`, Doctor
+loads the certifi bundle. On macOS, the hint may also mention the python.org
+installer's **Install Certificates** step.
 
 ## Skill
 

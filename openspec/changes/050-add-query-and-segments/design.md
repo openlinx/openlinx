@@ -145,6 +145,8 @@ Every Issue that `summary`, `issues`, `issues <rule-id>` and `page <url>` show c
 - **The rule id is checked against the Crawl's own `rules` table,** not the installed registry: a crawl file explains its own Issues even when another tool version wrote it (`040` D6), and `rule`, `thresholds` and `reproduce_sql` come from that table anyway. `rule_not_found`'s `details.suggestions` are the closest ids of that table.
 - **Shapes:** `issues` returns a `Page` of at most one item per Rule, paged with `paginate()`. `issues <rule-id>` returns a `Page` whose `header` is `{"rule": ...}`, and pages its Affected URLs by keyset (D4): in `url` order until `030`'s `unique_inlinks` exists, then by `unique_inlinks` and `url`.
 
+An offset in the Issue list only identifies the next item while the filtered Rule IDs stay in the same order. Bind that sequence to the cursor and check it against the current read snapshot before slicing the list. Keep the counts out of this check so another Affected URL can change a count without invalidating the cursor. No read transaction spans requests.
+
 ### D15. Paging and index use
 At about 500k URLs, what an index serves decides whether a call takes milliseconds or seconds. `docs/querying.md` lists this for each Command, and `080` documents it for agents.
 - **`pages`:** the default order is `address`, served by `pages_address` (`030`, ruling Q6), so each page of a keyset walk reads only its rows. Any other `--sort`, and every `--where`, scans `pages` (there are no per-column indexes) and sorts the matches, once per page of results. Walking a large Crawl in another order is better done with a larger `--limit` or with `sql`. `contains` and, from v0.2, `~` call a Python function on every scanned row.

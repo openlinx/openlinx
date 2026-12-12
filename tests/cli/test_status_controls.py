@@ -1,16 +1,118 @@
 """Verify the public Status control fields and URL budget against the Store."""
 
+import base64
+import os
 import sqlite3
+import subprocess
+import sys
+import sysconfig
 import time
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
 from openlinx.store.claim import claim_writer
-from tests.support.cli import PROCESS_TIMEOUT, await_event, run_cli_process, start_cli_process
-from tests.support.crawls import create_any_crawl
+from openlinx.store.records import CrawlFile
+from tests.support.cli import (
+    CLI_PROCESS_TIMEOUT,
+    PROCESS_TIMEOUT,
+    await_event,
+    run_cli,
+    run_cli_process,
+    start_cli_process,
+)
+from tests.support.crawls import create_any_crawl, query
 from tests.support.network import closed_port
 from tests.support.workspace import TempWorkspace
+
+
+def _run_hinted_stop(hint: str) -> subprocess.CompletedProcess[bytes]:
+    # Use the installed Command through the shell that interprets the hint.
+    command = f"{hint} --wait 0"
+    if sys.platform == "win32":
+        script = base64.b64encode((command + "\nexit $LASTEXITCODE").encode("utf-16-le"))
+        argv = [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            script.decode(),
+        ]
+    else:
+        argv = ["/bin/sh", "-c", command]
+    scripts = sysconfig.get_path("scripts")
+    env = {**os.environ, "PATH": os.pathsep.join((scripts, os.environ.get("PATH", "")))}
+    return subprocess.run(
+        argv, env=env, capture_output=True, timeout=CLI_PROCESS_TIMEOUT, check=False
+    )
+
+
+@pytest.mark.parametrize("selection", ["path", "workspace", "latest"])
+def test_status_stop_hint_targets_the_selected_file(
+    temp_workspace: TempWorkspace, selection: str
+) -> None:
+    target_dir = temp_workspace.home / "other's \u2019 $ Crawl & Store"
+    target_dir.mkdir()
+    for root in (temp_workspace.root, target_dir):
+        initialized = run_cli("init", "--workspace", str(root))
+        assert initialized.exit_code == 0, initialized.stderr
+    crawl = create_any_crawl(TempWorkspace(home=temp_workspace.home, root=target_dir))
+    same_id_path = temp_workspace.root / crawl.path.relative_to(target_dir)
+    same_id_path.parent.mkdir(parents=True, exist_ok=True)
+    with (
+        closing(sqlite3.connect(crawl.path)) as source,
+        closing(sqlite3.connect(same_id_path)) as copy,
+    ):
+        source.backup(copy)
+
+    if selection == "path":
+        copies = temp_workspace.home / "standalone copies"
+        copies.mkdir()
+        path = copies / "renamed Crawl's $.sqlite"
+        crawl.path.rename(path)
+        options: tuple[str, ...] = ("--crawl", str(Path("..") / copies.name / path.name))
+    else:
+        path = crawl.path
+        options = ("--workspace", str(Path("..") / target_dir.name))
+        if selection == "workspace":
+            options += ("--crawl", crawl.id)
+
+    with claim_writer(CrawlFile(crawl.id, path)), claim_writer(CrawlFile(crawl.id, same_id_path)):
+        status = run_cli_process("status", *options)
+        assert status.exit_code == 0, status.stderr
+        assert status.json()["state"] == "running"
+        stopped = _run_hinted_stop(status.json()["hint"])
+        assert stopped.returncode == 0, stopped.stderr
+        assert query(same_id_path, "SELECT kind FROM control_requests") == []
+        assert query(path, "SELECT kind FROM control_requests") == [("stop",)]
+        assert run_cli_process("status", *options).json()["stop_requested"] is True
+
+
+@pytest.mark.parametrize(
+    ("settings", "limit"),
+    [
+        ({"max_urls": 9_223_372_036_854_775_809}, 9_223_372_036_854_775_809),
+        ({"max_urls": 10**330}, 10**330),
+        ({"max_urls": 10}, 10),
+        ({"max_urls": True}, None),
+        ({"max_urls": 10.0}, None),
+        ({"max_urls": "10"}, None),
+        ({}, None),
+        (None, None),
+    ],
+)
+def test_status_reports_the_exact_recorded_url_limit(
+    temp_workspace: TempWorkspace, settings: dict[str, object] | None, limit: int | None
+) -> None:
+    crawl = create_any_crawl(temp_workspace, config={"crawl": settings})
+    with claim_writer(crawl):
+        status = run_cli_process("status", "--crawl", crawl.id)
+
+    assert status.exit_code == 0, status.stderr
+    actual = status.json()["max_urls"]
+    assert type(actual) is type(limit)
+    assert actual == limit
 
 
 def test_a_pending_stop_request_is_reported(temp_workspace: TempWorkspace) -> None:

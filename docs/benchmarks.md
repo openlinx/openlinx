@@ -196,7 +196,7 @@ start and finish samples showed 87% and 90% CPU idle, and 1% and 0% I/O wait.
 | Committed Pages/s | 58.3 |
 | Pages/s by 5,000-attempt window | 67.2 / 56.4 / 58.3 / 53.3 |
 | Committed Links/s | 27,170 |
-| Database file / SQLite allocated bytes | 944,214,016 B / 944,214,016 B |
+| Database file / allocated filesystem bytes | 944,214,016 B / 944,214,016 B |
 | WAL peak (limit 300 MiB) | 142.7 MiB |
 | Harness process RSS peak (limit 400 MiB) | 285.0 MiB |
 | Reader / busy / exit code | 1,032 / 0 / 0 |
@@ -212,9 +212,14 @@ durations. The reader cycles through targets from the first shared template,
 and the RSS peak covers the harness process with the Writer thread and input
 fixture. The reader process has its own address space.
 
-The run used base `c0162dc30e128b4f86ed0c3b87c727633e7b7ee8` and the
-`writer20k.patch` source snapshot with SHA-256
-`ff0fb9a96c19bd3944e41e87b068df508a84779a9efc08cd8a031e5bfbe0a650`.
+The measured source snapshot is tree `064c95435d286f8e986e2794b93d4eb4c8ad54dc`,
+reconstructed from base `c0162dc30e128b4f86ed0c3b87c727633e7b7ee8` and
+`writer20k.patch` (SHA-256
+`ff0fb9a96c19bd3944e41e87b068df508a84779a9efc08cd8a031e5bfbe0a650`).
+The probe exercises the `urls` and `links` writes, including rollback and
+replay within the batch. The
+[HTTP qualification](#v01-full-pipeline-http-qualification) exercises the
+later inlink-count pass.
 
 ### Smoke run, 2026-10-11
 
@@ -236,6 +241,211 @@ A 5,000-Page run (`--pages 5000`) that proves the script. It is not a run agains
 | Reader | 760 reads, 0 busy |
 | Atomicity | ok: 5 of 5 failing units failed and left 0 rows; 4,995 Pages and 2,327,670 Link rows stored |
 
+## SQLite and HTML storage experiments
+
+These SQLite trials submit 466 Links per Page through the Writer on
+[layout C](#links-layout) without a live reader. The
+[10,000-Page HTTP benchmark](#http-crawl-with-10000-seeded-page-urls) covers
+fetching and extraction as well as Store writes.
+
+### SQLite page size and WAL without a reader
+
+The page-size comparison uses four fresh 10,000-Page files in 4, 16, 16, 4 KiB
+order. The WAL probe uses a fresh 4 KiB file and 100,000 attempted Pages.
+The rate counts all attempts, including the deliberate primary-key errors.
+Before seeding, the harness sets and verifies the requested SQLite page
+size, then restores WAL. The Writer
+opens the file with its usual options. The harness samples WAL length and its
+process RSS every 200 ms while it submits and flushes the Page units. RSS
+includes the prepared synthetic workload in the same process. Wall time also
+includes preparation, verification and cleanup. The final WAL length is taken
+after closing the Writer and before verification. Future runs with
+`--no-reader` or `--sqlite-page-size` require WAL mode and a positive WAL
+sample, with one final sample before the Writer closes. An explicit page
+size must also match the final SQLite PRAGMA. The throughput, RSS and WAL
+limits under [Writer capacity](#writer-capacity) apply to the separately
+measured 20k run with its concurrent reader.
+
+### SQLite results, 2026-12-11
+
+The host ran Linux x86-64 on a Ryzen 5 5500U (6 cores, 12 threads), with
+14.9 GiB of RAM, Python 3.14.10 and SQLite 3.54.1. The files were on a WDC
+PC SN530 NVMe drive with Btrfs and `compress=zstd:1`. The measurement slot
+ran from 19:05:49 to 20:19:05 UTC+03:00. Snapshots at each trial boundary
+record host load, free disk space and the CPU 0 governor. The governor
+changed during 10k-2.
+
+The measurement stand is tree `58a42ddbd2340015bac410eeb7a48ea660208e7f`
+based on commit `5dcddddbc7c47582ca9dcc0ab65e6b82f4452ef6`. Its only patch
+adds the experiment's options in `scripts/writer_throughput.py`, with SHA-256
+`4d9c57881aa0386817161f6626fab3150c5a774e8fd0be9475d1ca4af8655723` for the
+Git diff and `afd556d292cf8824d106706202c33c76391f97ddb9455756380280128a8b8106`
+for the measured script. The schema and Link statements match the
+[Writer capacity](#writer-capacity) stand.
+
+| Probe | Start (UTC+03:00) | Governor at boundaries | SQLite page (KiB) | Write (s) | Wall (s) | Pages/s | File (B) | WAL peak (B) | WAL after close (B) | Harness RSS (MiB) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10k-1 | 19:05:52 | performance | 4 | 141.33 | 152.15 | 70.8 | 472,883,200 | 44,121,112 | 0 | 391.7 |
+| 10k-2 | 19:08:27 | performance to powersave | 16 | 226.43 | 248.44 | 44.2 | 477,184,000 | 49,781,904 | 0 | 316.7 |
+| 10k-3 | 19:12:38 | powersave | 16 | 263.53 | 292.05 | 37.9 | 477,184,000 | 49,798,312 | 0 | 307.9 |
+| 10k-4 | 19:17:34 | powersave | 4 | 281.09 | 297.45 | 35.6 | 472,883,200 | 31,110,152 | 0 | 392.3 |
+| 100k | 19:22:34 | powersave | 4 | 2990.74 | 3386.72 | 33.4 | 4,875,894,784 | 37,133,592 | 0 | 506.8 |
+
+Each 10k-Page file has 9,990 fetched Pages and 4,655,340 Links after ten
+intentional primary-key errors. Integrity was `ok`, with zero foreign-key
+violations and no partial rows. The smallest measured write times were
+141.33 s for 4 KiB and 226.43 s for 16 KiB, across different CPU profiles.
+With `powersave` at both boundaries, the 16 KiB probe took 263.53 s and the
+4 KiB probe took 281.09 s. The order by write time depends on which runs are
+paired. The 16 KiB files used 4,300,800 additional bytes in both pairs, and
+both 16 KiB trials had a larger WAL peak and lower harness RSS. The 4 KiB
+probes provide the release baseline for these Store experiments.
+
+The 100k trial stored 99,900 fetched Pages and 46,553,400 Links after 100
+intentional primary-key errors. It left zero partial rows and zero foreign-key
+violations, with `integrity_check` returning `ok`. The 4,875,894,784 B file
+used 4,875,890,688 allocated bytes according to `stat`. Allocated bytes
+matched file length in all four 10k trials. The observed 100k rate includes
+two short overlaps with local checks, from 19:35:20 to 19:36:09 (focused
+tests) and 19:36:20 to 19:37:30 (static checks), UTC+03:00.
+
+```bash
+root=${OPENLINX_BENCH_DIR:-.cache/writer-sqlite}
+mkdir -p "$root"
+probe=0
+for page_size in 4096 16384 16384 4096; do
+  probe=$((probe + 1))
+  uv run --locked python scripts/writer_throughput.py --pages 10000 \
+    --sqlite-page-size "$page_size" --no-reader --work-dir "$root" \
+    > "$root/sqlite-10k-$probe.json" || exit
+done
+uv run --locked python scripts/writer_throughput.py --pages 100000 \
+  --sqlite-page-size 4096 --no-reader --work-dir "$root" \
+  > "$root/sqlite-100k.json"
+```
+
+### Zstandard dictionary for HTML
+
+Render the D6 synthetic HTML locally, with no HTTP requests and no faults.
+The generator and its fixture dependencies come from commit
+`dfde00e4886df0ce3ed056ad9fb3f02c24bca855`, including generator blob
+`f4427348466add452aa3782a26a8b2b73db8c5e4`. The 256 training Pages and 1,024
+held-out Pages use disjoint ordinals from one deterministic permutation. Each
+held-out Page is compressed into its own level-3 frame. The total includes the
+16 KiB dictionary once, and every frame is checked against its original HTML.
+RSS is the process high-water mark to that point in the run. The experiment
+estimates the effect on raw payload bytes for a single templated site. HTML storage is scheduled for v0.2.
+
+### Zstandard results, 2026-12-11
+
+Zstandard 1.6.0 compressed 50,944,125 B of held-out HTML. The 16,384 B
+training dictionary reduced the total by 799,678 B (28.05%), including its
+own bytes. Training took 307.0 ms. Both dictionary trials took about 2.4× as
+long to compress as the plain trials. All 4,096 frame round trips reproduced
+the original bytes. Total wall time was 1.408 s, with a harness RSS high-water
+mark of 104.4 MiB. The first snapshot at 19:05:49 UTC+03:00 recorded the
+performance governor.
+
+| Trial | Dictionary | Frames (B) | Total (B) | Compress (ms) | Decompress (ms) | RSS high-water (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | No | 2,850,922 | 2,850,922 | 50.87 | 21.92 | 104.4 |
+| 2 | Yes | 2,034,860 | 2,051,244 | 121.63 | 17.57 | 104.4 |
+| 3 | Yes | 2,034,860 | 2,051,244 | 120.27 | 17.21 | 104.4 |
+| 4 | No | 2,850,922 | 2,850,922 | 49.45 | 20.31 | 104.4 |
+
+SHA-256 of the length-prefixed training HTML is
+`2e84b635a82b624c1b4343852b0c2fa8de4754cb5be07408e697fd7bf61cd1f5`.
+The held-out HTML digest is
+`9903896c1588b977a0d9e2d3d3f7fc90f78c0b803099a8f64e0a0570d58c2943`,
+and the dictionary digest is
+`4cab5f37f006fc9b5d3014bdb8e5f03a236939820b55d52716772977f55926c3`.
+
+Run the reproduction on Linux with Python 3.14.
+
+```bash
+scratch=${OPENLINX_HTML_BENCH_DIR:-.cache/html-fixture}
+mkdir -p "$scratch"
+git archive dfde00e4886df0ce3ed056ad9fb3f02c24bca855 -- \
+  tests/__init__.py tests/fixture_site/__init__.py \
+  tests/fixture_site/routes.py tests/fixture_site/synthetic | tar -xf - -C "$scratch"
+cat > "$scratch/measure_dictionary.py" <<'PY'
+"""Compare standalone frames on held-out HTML from the D6 synthetic site."""
+
+import argparse
+import hashlib
+import json
+import resource
+from compression import zstd
+from time import perf_counter
+
+from tests.fixture_site.synthetic.site import SyntheticSite
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--train", type=int, default=256)
+parser.add_argument("--held-out", type=int, default=1024)
+args = parser.parse_args()
+if args.train <= 0 or args.held_out <= 0 or args.train + args.held_out > 10_000:
+    parser.error("sample counts must be positive and sum to at most 10,000")
+started = perf_counter()
+site = SyntheticSite(seed=42, pages=10_000, shares={})
+samples = [site.render(index * 7919 % 10_000) for index in range(args.train + args.held_out)]
+training = samples[: args.train]
+held_out = samples[args.train :]
+
+
+def digest(documents):
+    checksum = hashlib.sha256()
+    for document in documents:
+        checksum.update(len(document).to_bytes(8, "big"))
+        checksum.update(document)
+    return checksum.hexdigest()
+
+
+before = perf_counter()
+dictionary = zstd.train_dict(training, 16_384)
+training_seconds = perf_counter() - before
+trials = []
+for chosen in (None, dictionary, dictionary, None):
+    before = perf_counter()
+    frames = [zstd.compress(body, level=3, zstd_dict=chosen) for body in held_out]
+    compression_seconds = perf_counter() - before
+    before = perf_counter()
+    for body, frame in zip(held_out, frames, strict=True):
+        if zstd.decompress(frame, zstd_dict=chosen) != body:
+            raise RuntimeError("the compressed frame does not reproduce the original HTML")
+    decompression_seconds = perf_counter() - before
+    frame_bytes = sum(map(len, frames))
+    trials.append(
+        {
+            "dictionary": chosen is not None,
+            "frame_bytes": frame_bytes,
+            "total_bytes": frame_bytes + (len(dictionary.dict_content) if chosen else 0),
+            "compression_seconds": compression_seconds,
+            "decompression_seconds": decompression_seconds,
+            "peak_rss_kib_so_far": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        }
+    )
+    del frames
+
+report = {
+    "zstd": zstd.zstd_version,
+    "training_samples": len(training),
+    "training_sha256": digest(training),
+    "training_seconds": training_seconds,
+    "held_out_samples": len(held_out),
+    "held_out_bytes": sum(map(len, held_out)),
+    "held_out_sha256": digest(held_out),
+    "dictionary_bytes": len(dictionary.dict_content),
+    "dictionary_sha256": hashlib.sha256(dictionary.dict_content).hexdigest(),
+    "trials": trials,
+    "wall_seconds": perf_counter() - started,
+    "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+}
+print(json.dumps(report, indent=2))
+PY
+uv run --locked python "$scratch/measure_dictionary.py" > "$scratch/zstd.json"
+```
+
 ## HTTP Crawl with 10,000 seeded Page URLs
 
 `python -m scripts.crawl_500k` uses `linx crawl --in-process` and measures
@@ -252,10 +462,11 @@ robots.txt. The 10 Page URLs returning HTTP 500 each take three attempts and
 produce no Page row. The other 9,990 Page URLs return HTTP 200 and are parsed.
 
 The host was an AMD Ryzen 5 5500U with six physical cores, 12 logical CPUs,
-16 GB RAM and btrfs, running Linux `7.3.6-11-omarchy`, Python 3.14.10 and
-SQLite 3.54.1. Both measurement trees use [Links layout A](#links-layout):
-the rowid table with primary key `(source_url_id, ordinal)` and secondary
-indexes on `(target_url_id)` and `(type, target_url_id)`.
+16 GB RAM, Btrfs, Python 3.14.10 and SQLite 3.54.1. The in-process Crawl ran
+on Linux `7.3.6-11-omarchy` and the default pool on `7.3.6-17-omarchy`.
+Both measurement trees use [Links layout A](#links-layout), the rowid
+table with primary key `(source_url_id, ordinal)` and secondary indexes
+on `(target_url_id)` and `(type, target_url_id)`.
 
 | Run | Crawl time (s) | Parsed Pages | Links | Crawl RSS Q2 / Q4 / growth (bytes) | Peak WAL (bytes) | Closed Store (bytes) |
 | --- | ---: | ---: | ---: | --- | ---: | ---: |
@@ -290,6 +501,41 @@ with its scoped mmap limit, up from 8.06 s. The paired HTTP results cover the
 release fixture, in-process baseline and default pool rerun. Evaluation of the
 URL-to-ID cache and Link extractor variants is pending. The 500,000-URL
 in-process and pool Crawls and the worker-count comparison follow v0.1.
+
+### Excluded D6 trials, 2026-12-12
+
+The completed trials used the same seeded HTTP fixture, four default workers and
+[Links layout A](#links-layout). A is the default CLI tree
+`0c10284d6563c94621ab59b4227270853e1712f2`. B uses a bounded Writer
+URL-to-ID cache on `49147537f9a353f937d8a404ba76ef80a14ae880`. C uses
+early Link extractor branches and `gc=False` for `DiscoveredLink` on
+`e3d50d80a69e7a29e91622656b7f3ba10b3f45cb`.
+The host ran Linux `7.3.6-17-omarchy` in `performance` on mains power
+with CPU affinity 0–11 for the completed trials.
+
+| Series start (UTC+03:00) | Trial | Crawl time (s) | Verification |
+| --- | --- | ---: | --- |
+| 15:43:02 | 01-A | 274.73 | Passed |
+| 15:43:02 | 02-B | 271.75 | Passed |
+| 15:43:02 | 03-C | 271.56 | Passed |
+| 15:43:02 | 04-C | 274.69 | Passed |
+| 15:43:02 | 05-B | — | Interrupted by reboot |
+| 15:43:02 | 06-A | — | Unstarted |
+| 19:16:11 | 01-A | — | Interrupted by reboot |
+| 19:35:57 | 01-A | — | `linx init` exited on SIGSEGV |
+| 19:35:57 | 02-B | — | Stopped after 01-A failed |
+| 19:40:19 | 01-A | 271.40 | Passed |
+| 19:40:19 | 02-B | 263.92 | Passed |
+| 19:40:19 | 03-C | 264.97 | Passed |
+| 19:40:19 | 04-C | 268.28 | Passed |
+| 19:40:19 | 05-B | 263.50 | Passed |
+| 19:40:19 | 06-A | — | Interrupted by reboot |
+
+Every completed trial matched the fixture counts and full Link digest above
+and passed the Crawl RSS and Store integrity checks. The series are excluded
+from the D6 speed comparison. A complete interleaved series requires both
+control trials in the same boot. The final control's Summary and Rule SQL
+readings are pending.
 
 ## v0.1 full-pipeline HTTP qualification
 

@@ -273,6 +273,84 @@ def test_fetching_waits_while_page_preparation_is_behind_by_its_backlog(
     ]
 
 
+def test_a_retry_waits_for_preparation_room_after_its_backoff(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock = FakeClock()
+    seed = "http://site.test/"
+    page = FakePage("<title>Page</title>")
+    fetcher = FakeFetcher(
+        clock,
+        {
+            seed: FakePage("".join(f'<a href="/p{n}">P</a>' for n in range(1, 5))),
+            "/p1": [FakePage("", fails="connection_error"), page],
+            "/p2": page,
+            "/p3": page,
+            "/p4": page,
+        },
+    )
+    pool = SlowPool(clock)
+
+    result = crawl_result(seed, pages=lambda: pool, clock=clock, fetcher=fetcher, concurrency=1)
+
+    # The first failure leaves no Page for the pool. The other three fill it until 20.
+    assert [(path, at) for path, at in fetcher.path_starts if path.startswith("/p")] == [
+        ("/p1", 10),
+        ("/p2", 10),
+        ("/p3", 10),
+        ("/p4", 10),
+        ("/p1", 20),
+    ]
+    assert pool.most_preparing == 3
+    assert fetcher.most_in_flight == 1
+    assert query(
+        result.crawl_file,
+        "SELECT parsed, attempt_count FROM urls WHERE crawl_depth = 1 ORDER BY id",
+    ) == [(1, 2), (1, 1), (1, 1), (1, 1)]
+
+
+def test_a_pause_ends_a_retry_waiting_for_preparation_room(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock, reporter = FakeClock(), Collected()
+    seed = "http://site.test/"
+    failed = [f"http://h{index}.site.test/failed" for index in range(8)]
+    links = [*(f"/p{n}" for n in range(1, 5)), *failed]
+    page = FakePage("<title>Page</title>")
+    fetcher = FakeFetcher(
+        clock,
+        {
+            seed: [FakePage("".join(f'<a href="{url}">P</a>' for url in links)), page],
+            "/p1": [FakePage("", fails="connection_error"), page],
+            "/p2": page,
+            "/p3": page,
+            "/p4": page,
+            **{url: FakePage("", fails="connection_error", delay=2) for url in failed},
+        },
+    )
+
+    result = crawl_result(
+        seed,
+        clock=clock,
+        fetcher=fetcher,
+        reporter=reporter,
+        scope="subdomains",
+        pages=lambda: SlowPool(clock),
+        concurrency=1,
+    )
+
+    # /p1's retry is due at 11, while Page preparation occupies its host through 20.
+    # Eight failed URLs on other hosts pause the Crawl at 12 and a probe answers at 17.
+    assert [at for url, at in fetcher.starts if url == seed] == [0, 17]
+    assert [data["urls"] for name, data in reporter.events if name == "crawl_paused"] == [failed]
+    assert [at for path, at in fetcher.path_starts if path == "/p1"] == [10, 20]
+    assert query(
+        result.crawl_file,
+        "SELECT parsed, attempt_count FROM urls WHERE url = ?",
+        [seed + "p1"],
+    ) == [(1, 1)]
+
+
 def test_stopping_a_crawl_with_a_full_preparation_window_leaves_unsubmitted_urls_queued(
     temp_workspace: TempWorkspace,
 ) -> None:

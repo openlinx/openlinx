@@ -96,3 +96,66 @@ def test_headers_are_stored_in_the_order_received(
         ["X-Frame-Options", "DENY"],
         ["Set-Cookie", "theme=***; Max-Age=31536000"],
     ]
+
+
+def test_folded_cookie_values_do_not_reach_response_headers_or_page_data(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    first, second, nameless, fourth, expiry_cookie = (
+        "cookie-first-witness",
+        "cookie-second-witness",
+        "cookie-nameless-witness",
+        "cookie-suffix-witness",
+        "cookie-expiry-witness",
+    )
+    markers = (first, second, nameless, fourth, expiry_cookie)
+    expiry = "Wed, 21 Oct 2026 07:28:00 GMT"
+    server = fixture_site(
+        Site(
+            {
+                "/": Page(
+                    body="<title>Your basket</title>",
+                    headers=[
+                        ("Set-Cookie", f"a={first}; Path=/, b={second}; Secure"),
+                        ("X-Frame-Options", "DENY"),
+                        ("set-cookie", f"theme={expiry_cookie}; Expires={expiry}; Path=/shop"),
+                        ("Set-Cookie", f"{nameless}, sid={fourth}; Path=/"),
+                        ("Set-Cookie", f"z={first}; Path=/, {nameless}; Path=/{second}"),
+                    ],
+                )
+            }
+        )
+    )
+
+    crawl_file = crawled(server.url("/"), "--in-process")
+
+    [(headers,)] = query(crawl_file, "SELECT headers FROM response_headers")
+    cookies = query(crawl_file, "SELECT * FROM cookies ORDER BY ordinal")
+    pages = query(crawl_file, "SELECT * FROM pages")
+    records = {"response_headers": headers, "cookies": repr(cookies), "pages": repr(pages)}
+    assert {
+        name: [marker for marker in markers if marker in value] for name, value in records.items()
+    } == {name: [] for name in records}
+    files = crawl_file.parent.glob(f"{crawl_file.name}*")
+    assert all(
+        not any(marker.encode() in data for marker in markers)
+        for data in (file.read_bytes() for file in files)
+    )
+    assert [
+        pair for pair in json.loads(headers) if pair[0].lower() in {"set-cookie", "x-frame-options"}
+    ] == [
+        ["Set-Cookie", "a=***; Path=/, b=***; Secure"],
+        ["X-Frame-Options", "DENY"],
+        ["set-cookie", f"theme=***; Expires={expiry}; Path=/shop"],
+        ["Set-Cookie", "***, sid=***; Path=/"],
+        ["Set-Cookie", "z=***; Path=/, ***"],
+    ]
+    assert query(
+        crawl_file, "SELECT name, path, expires, secure FROM cookies ORDER BY ordinal"
+    ) == [
+        ("a", None, None, 1),
+        ("theme", "/shop", "2026-10-21T07:28:00.000Z", 0),
+        ("", "/", None, 0),
+        ("z", None, None, 0),
+    ]
+    assert query(crawl_file, "SELECT title_1, set_cookie_count FROM pages") == [("Your basket", 4)]

@@ -1,8 +1,17 @@
 # The crawl file schema
 
-Every Crawl is one SQLite file, and its tables are a public, versioned contract ([ADR-0002](adr/0002-sqlite-crawl-store-public-schema.md)): agents and people may query them directly with read-only SQL. This page is the reference for those tables. Terms follow [CONTEXT.md](../CONTEXT.md).
+Every Crawl is one SQLite file. Its public tables form a versioned contract
+and support direct queries with read-only SQL.
+[ADR-0002](adr/0002-sqlite-crawl-store-public-schema.md) explains the contract.
+Terms follow [CONTEXT.md](../CONTEXT.md).
 
 This page is written by hand, for people and agents. A test compares it with the schema the tool declares, so the two cannot drift apart. Where crawl files live and how they are written is in [crawl-store.md](crawl-store.md).
+
+Names starting with `_` identify internal tables, which `linx schema` omits.
+`_seed_chain_pages` and `_seed_chain_cookies` hold rows excluded by Scope when a
+Seed's Redirect Chain settles without a final response. The Crawl creates these
+tables only when it needs to keep excluded rows for Continue. It drops them
+when the chain settles with a response or the Crawl completes.
 
 ## How to read a table section
 
@@ -56,7 +65,7 @@ Every public table, column and index follows the conventions of [ADR-0005](adr/0
 
 ## How to add a table
 
-A change that stores new data adds its tables and columns in the slice whose scenario first needs them:
+A change that stores new public data adds its tables and columns in the slice whose scenario first needs them:
 1. **Declare it** with `public_table(name, *columns, comment=..., change=<n>)` in `openlinx.store.schema`, the only definition of the schema, with the change's number as `change`. It makes the table `STRICT` and adds the CHECKs of its enumerations and flags, so no CHECK is written by hand.
    - Give every column a `comment`, and use the shared column types for timestamps (`Timestamp`), JSON (`Json`) and booleans (`Flag`).
    - Declare a real number with `sqlalchemy.REAL`: `Float` and `Double` declare `FLOAT` and `DOUBLE`, which STRICT refuses.
@@ -65,8 +74,6 @@ A change that stores new data adds its tables and columns in the slice whose sce
 2. **Document it here, in the same commit:** a ``## Table `<name>` `` section, placed in change order, with the same description, one row per column, and an Indexes table when it has secondary indexes. The contract test compares this page with `linx schema --limit 1000`, so it is never red between commits.
 3. **Follow the [conventions](#conventions).** Tests over `linx schema` and the declaration check names, descriptions, types, booleans, enumeration values, references, index names, unique rules declared as indexes, that derived and later columns may hold NULL, that a column ending in `_at` has the format `timestamp`, and that each `<x>_message` column has a column `<x>` with values, for every table, including new ones. Review checks the rest of ADR-0005, such as `is_` and `has_` for booleans, the unit suffixes and `_count`, since their exceptions, such as a header's name, look like mistakes to a test.
 4. **No migration before v0.1.** Until the first release the schema is not yet public: a change edits the declared tables directly, and `schema_version` stays `1`. From v0.1 on, a schema change adds 1 to `schema_version` and brings a migration, with a test from every published schema version.
-
-A table whose name starts with `_` is internal: it is left out of `linx schema` and of this page.
 
 ## Compatibility with earlier Crawl files
 

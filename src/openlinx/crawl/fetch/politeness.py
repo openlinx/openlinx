@@ -34,22 +34,16 @@ class RateGate:
         self._next_starts[host] = start + self._interval
         return start - now
 
-    def pause_left(self, host: str) -> float:
-        """The seconds left of the host's pause."""
-        return max(0.0, self._paused_until.get(host, 0.0) - self._clock.monotonic())
-
-    async def started(self, host: str) -> None:
-        """With the global permit held and the host's pause over: waits out what is left of the
-        interval since the host's last start, which only a wait for the permit leaves."""
-        if self._interval is None:
-            return
+    def start_wait(self, host: str) -> float:
+        """Recheck the host's limits once the caller holds the global permit."""
         now = self._clock.monotonic()
         last = self._last_starts.get(host)
-        start = now if last is None else max(now, last + self._interval)
-        # Taken before the wait, so the next caller counts from this start.
-        self._last_starts[host] = start
-        if start > now:
-            await self._clock.sleep(start - now)
+        turn = now if last is None or self._interval is None else last + self._interval
+        return max(0.0, turn - now, self._paused_until.get(host, now) - now)
+
+    def started(self, host: str) -> None:
+        if self._interval is not None:
+            self._last_starts[host] = self._clock.monotonic()
 
 
 def global_cap(concurrency: int) -> int:
@@ -71,7 +65,8 @@ class RequestLimits:
         self._tasks = asyncio.Semaphore(global_cap(concurrency) + backlog)
         self._host_cap = concurrency + backlog if backlog else None
         self._hosts: dict[str, int] = {}
-        self._task_ended = asyncio.Event()
+        self._without_host: set[NormalizedUrl] = set()
+        self._host_room = asyncio.Event()
         self._max_urls = max_urls
         self._started = started
         self._refused: int | None = None
@@ -123,24 +118,53 @@ class RequestLimits:
     def host_full(self, host: str | None) -> bool:
         return host is not None and self._hosts.get(host, 0) == self._host_cap
 
-    def watch_task_ends(self) -> asyncio.Event:
-        """The dispatcher watches for task endings since the start of its pass."""
-        self._task_ended.clear()
-        return self._task_ended
+    def watch_host_room(self) -> asyncio.Event:
+        """A host reservation returned after the caller last checked for room."""
+        # A waiter keeps its event even if another waiter begins after a release.
+        if self._host_room.is_set():
+            self._host_room = asyncio.Event()
+        return self._host_room
 
-    async def reserve_task(self, host: str | None) -> None:
-        """The single dispatcher has checked host room; wait for global room before
-        reserving both for a new task."""
+    async def reserve_task(self, url: NormalizedUrl) -> bool:
+        """Wait for global room and check the host again: a retry can take its room meanwhile."""
         await self._tasks.acquire()
+        host = self.task_host(url)
+        if self.host_full(host):
+            self._tasks.release()
+            return False
         if host is not None:
             self._hosts[host] = self._hosts.get(host, 0) + 1
+        return True
 
-    def task_ended(self, host: str | None) -> None:
-        if host is not None:
-            left = self._hosts[host] - 1
-            if left:
-                self._hosts[host] = left
-            else:
-                del self._hosts[host]
-            self._task_ended.set()
+    def release_retry_host(self, url: NormalizedUrl) -> bool:
+        """An attempt without an HTTP response has no Page to hold during backoff."""
+        host = self.task_host(url)
+        if host is None:
+            return False
+        self._without_host.add(url)
+        self._release_host(host)
+        return True
+
+    async def reserve_retry_host(self, url: NormalizedUrl) -> None:
+        """The retry needs room for a possible Page before it can send again."""
+        host = host_key(url)
+        while self.host_full(host):
+            await self.watch_host_room().wait()
+        self._without_host.remove(url)
+        self._hosts[host] = self._hosts.get(host, 0) + 1
+
+    def task_ended(self, url: NormalizedUrl) -> None:
+        host = self.task_host(url)
+        if url in self._without_host:
+            self._without_host.remove(url)
+        elif host is not None:
+            self._release_host(host)
         self._tasks.release()
+
+    def _release_host(self, host: str) -> None:
+        left = self._hosts[host] - 1
+        if left:
+            self._hosts[host] = left
+        else:
+            del self._hosts[host]
+        self._host_room.set()

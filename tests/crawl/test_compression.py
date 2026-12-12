@@ -1,11 +1,12 @@
 """Verify compressed responses over HTTP."""
 
+import gzip
 from pathlib import Path
 
 import pytest
 
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Robots, Site
+from tests.fixture_site.routes import Bytes, Page, Robots, Site
 from tests.fixture_site.sites.exact import site as exact
 from tests.support.crawling import crawled
 from tests.support.crawls import query
@@ -153,6 +154,44 @@ def test_stacked_encodings_are_decoded_in_reverse_order(
         "SELECT size_bytes, content_encoding FROM urls WHERE url = ?",
         [server.url("/app.js")],
     ) == [(10000, "gzip, br")]
+
+
+def test_gzip_members_after_an_empty_one_set_size_or_response_error(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    packed = (
+        gzip.compress(b"A", mtime=0) + gzip.compress(b"", mtime=0) + gzip.compress(b"B", mtime=0)
+    )
+    server = fixture_site(
+        Site(
+            {
+                "/": Page(body='<script src="/bundle.js"></script><script src="/cut.js"></script>'),
+                "/bundle.js": Bytes(
+                    body=packed,
+                    content_type="text/javascript",
+                    headers=[("Content-Encoding", "gzip")],
+                ),
+                "/cut.js": Bytes(
+                    body=packed[:-1],
+                    content_type="text/javascript",
+                    headers=[("Content-Encoding", "gzip")],
+                ),
+            }
+        )
+    )
+
+    crawl_file = crawled(server.url("/"), "--retries", "0")
+
+    assert query(
+        crawl_file,
+        "SELECT size_bytes, transferred_bytes, fetch_state, fetch_error FROM urls WHERE url = ?",
+        [server.url("/bundle.js")],
+    ) == [(2, 62, "fetched", None)]
+    assert query(
+        crawl_file,
+        "SELECT fetch_state, fetch_error FROM urls WHERE url = ?",
+        [server.url("/cut.js")],
+    ) == [("error", "invalid_response")]
 
 
 def test_a_corrupt_compressed_body_is_an_invalid_response(

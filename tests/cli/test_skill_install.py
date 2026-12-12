@@ -2,13 +2,15 @@
 
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from tests.support.cli import run_cli, run_cli_process
+from tests.support.cli import CliResult, run_cli, run_cli_process
 from tests.support.permissions import unwritable_folder
+from tests.support.processes import python_command
 
 _FILES = [
     "SKILL.md",
@@ -502,6 +504,222 @@ def test_commas_inside_a_metadata_value_keep_hand_made_files(
     assert result.exit_code == 1
     assert result.json()["targets"][0]["reason"] == "not_generated"
     assert _files(folder) == previous
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        b'  generator: openlinx\n    manual\n  version: "0.0.1"\n',
+        b"  generator: openlinx\n  version: 0.0.1\n    local\n",
+        b"  generator: openlinx\n  # note\r  generator: manual\n  version: 0.0.1\n",
+    ],
+    ids=["generator-continuation", "version-continuation", "bare-cr-in-comment"],
+)
+def test_ambiguous_metadata_keeps_hand_made_files(
+    locations: tuple[Path, Path], metadata: bytes
+) -> None:
+    _, project = locations
+    folder = project / ".agents/skills/openlinx"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_bytes(
+        b"---\nname: openlinx\ndescription: My work\nmetadata:\n" + metadata + b"---\nMy text\n"
+    )
+    (folder / "notes.md").write_bytes(b"Author notes\r\n")
+    previous = _files(folder)
+
+    ordinary = run_cli_process("commands")
+    result = run_cli_process("skill", "install", "--target", "codex", "--project")
+
+    assert _files(folder) == previous
+    assert ordinary.exit_code == 0
+    assert ordinary.stderr == b""
+    assert result.exit_code == 1, result.stdout
+    (target,) = result.json()["targets"]
+    assert (target["status"], target["reason"], target["previous_version"]) == (
+        "skipped",
+        "not_generated",
+        None,
+    )
+    assert [error["code"] for error in result.errors()] == ["skill_install_incomplete"]
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        b"metadata: {generator: openlinx, version: 0.0}\n",
+        b"metadata:\n  generator: openlinx\n  version: 0\n",
+    ],
+    ids=["inline-float", "block-integer"],
+)
+def test_numeric_stamp_keeps_hand_made_files(locations: tuple[Path, Path], metadata: bytes) -> None:
+    home, _ = locations
+    folder = home / ".agents/skills/openlinx"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_bytes(b"---\n" + metadata + b"---\nManual content\n")
+    (folder / "keep.txt").write_bytes(b"Keep local edits\r\n")
+    before = _files(folder)
+
+    result = run_cli_process("skill", "install", "--target", "codex")
+
+    assert _files(folder) == before
+    assert result.exit_code == 1, result.stdout
+    (target,) = result.json()["targets"]
+    assert (target["status"], target["reason"], target["previous_version"]) == (
+        "skipped",
+        "not_generated",
+        None,
+    )
+
+
+_REPLACE_BEFORE_RENAME = """
+import os
+import runpy
+import sys
+from pathlib import Path
+
+mode, target_name, occupied, generator = sys.argv[1:]
+target = Path(target_name)
+original = target.with_name('saved-original')
+replacement = target.with_name('prepared-replacement')
+swapped = False
+
+def on_rename(event, args):
+    global swapped
+    if event != 'os.rename':
+        return
+    source, destination, *_ = args
+    if not swapped and Path(source) == target and Path(destination).name == 'previous':
+        swapped = True
+        if mode == 'populate':
+            previous = target.stat()
+            (target / 'local.txt').write_bytes(b'Keep local edits\\r\\n')
+            os.utime(target, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        else:
+            target.rename(original)
+            replacement.rename(target)
+    elif occupied == 'True' and Path(source).name == 'previous' and Path(destination) == target:
+        target.mkdir()
+        (target / 'new-arrival.txt').write_bytes(b'Another edit\\n')
+
+sys.addaudithook(on_rename)
+if mode == 'install':
+    sys.argv = ['openlinx', 'skill', 'install', '--project', '--target', 'codex']
+    runpy.run_module('openlinx', run_name='__main__')
+else:
+    sys.argv = [generator, str(target)]
+    runpy.run_path(generator, run_name='__main__')
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory rename semantics")
+@pytest.mark.parametrize(
+    ("mode", "occupied"),
+    [("install", False), ("install", True), ("generate", False), ("populate", False)],
+    ids=["install", "install-destination-occupied-on-restore", "generate-empty", "populated"],
+)
+def test_changes_at_rename_preserve_local_files(
+    locations: tuple[Path, Path], mode: str, occupied: bool
+) -> None:
+    _, project = locations
+    folder = project / ".agents/skills/openlinx"
+    if mode == "install":
+        original = _write_old_skill(folder, "0.0.1")
+    else:
+        folder.mkdir(parents=True)
+        original = {}
+    prepared = folder.with_name("prepared-replacement")
+    replacement = {"local.txt": b"Keep local edits\r\n"}
+    if mode != "populate":
+        prepared.mkdir()
+        (prepared / "local.txt").write_bytes(replacement["local.txt"])
+    generator = Path(__file__).resolve().parents[2] / "scripts/generate_skill.py"
+    command = python_command(
+        "-c", _REPLACE_BEFORE_RENAME, mode, str(folder), str(occupied), str(generator)
+    )
+
+    process = subprocess.run(
+        command.argv, env=command.env, capture_output=True, check=False, timeout=30
+    )
+
+    saved = folder.with_name("saved-original")
+    if mode != "populate":
+        assert saved.is_dir()
+        assert _files(saved) == original
+    assert not prepared.exists()
+    if occupied:
+        assert _files(folder) == {"new-arrival.txt": b"Another edit\n"}
+        (stage,) = folder.parent.parent.glob(".openlinx-staging-*")
+        assert _files(stage / "previous") == replacement
+        error_text = str(stage / "previous")
+    else:
+        assert _files(folder) == replacement
+        assert not list(folder.parent.parent.glob(".openlinx-staging-*"))
+        error_text = "destination changed"
+    assert process.returncode == 1, (process.stdout, process.stderr)
+    if mode == "install":
+        result = CliResult(process.returncode, process.stdout, process.stderr)
+        (target,) = result.json()["targets"]
+        assert target["status"] == "failed"
+        assert target["error"]["code"] == "skill_write_failed"
+        assert error_text in target["error"]["message"]
+        assert [error["code"] for error in result.errors()] == ["skill_install_incomplete"]
+    else:
+        assert process.stdout == b""
+        assert b"destination changed" in process.stderr
+        assert os.fsencode(folder) in process.stderr
+
+
+_EDIT_OPEN_SKILL_BEFORE_PUBLISH = """
+import runpy
+import sys
+from pathlib import Path
+
+target = Path(sys.argv[1])
+with (target / 'SKILL.md').open('r+b') as old_skill:
+    def on_rename(event, args):
+        if event != 'os.rename':
+            return
+        source, destination, *_ = args
+        if Path(source).name == 'incoming' and Path(destination) == target:
+            content = old_skill.read().replace(b'0.0.1', b'999.0.0')
+            old_skill.seek(0)
+            old_skill.write(content)
+            old_skill.truncate()
+            old_skill.flush()
+
+    sys.addaudithook(on_rename)
+    sys.argv = ['openlinx', 'skill', 'install', '--target', 'codex']
+    runpy.run_module('openlinx', run_name='__main__')
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory rename with an open file")
+def test_edit_of_moved_stamp_keeps_backup_after_publish(locations: tuple[Path, Path]) -> None:
+    home, _ = locations
+    folder = home / ".agents/skills/openlinx"
+    old = _write_old_skill(folder, "0.0.1")
+    command = python_command("-c", _EDIT_OPEN_SKILL_BEFORE_PUBLISH, str(folder))
+
+    process = subprocess.run(
+        command.argv, env=command.env, capture_output=True, check=False, timeout=30
+    )
+    result = CliResult(process.returncode, process.stdout, process.stderr)
+
+    assert result.exit_code == 0, (result.stdout, result.stderr)
+    assert sorted(_files(folder)) == _FILES
+    assert b'version: "' + result.json()["version"].encode() + b'"' in _files(folder)["SKILL.md"]
+    (target,) = result.json()["targets"]
+    assert (target["status"], target["previous_version"]) == ("updated", "0.0.1")
+    stages = list(folder.parent.parent.glob(".openlinx-staging-*"))
+    assert len(stages) == 1, "The moved Skill and its late edit must survive cleanup"
+    (stage,) = stages
+    backup = stage / "previous"
+    assert _files(backup) == {**old, "SKILL.md": old["SKILL.md"].replace(b"0.0.1", b"999.0.0")}
+    (warning,) = result.stderr_json_lines()
+    assert (warning["level"], warning["code"]) == ("warning", "skill_cleanup_failed")
+    assert warning["details"] == {"path": str(stage), "target": "codex"}
+    assert str(backup) in warning["message"]
+    assert str(stage) in warning["hint"]
 
 
 @pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["lf", "crlf"])

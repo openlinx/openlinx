@@ -313,3 +313,23 @@ def test_status_reports_a_run_start_without_a_timezone_as_invalid(
     (error,) = reply.errors()
     assert (error["code"], error["details"]["file"]) == ("crawl_file_invalid", str(path))
     assert sha256_of(path) == fingerprint
+
+
+@pytest.mark.parametrize("command", ["status", "stop"])
+@pytest.mark.parametrize("recorded_id", ["bad/id", ""], ids=["separator", "empty"])
+def test_a_file_with_an_invalid_recorded_crawl_id_is_rejected(
+    temp_workspace: TempWorkspace, command: str, recorded_id: str
+) -> None:
+    path = create_any_crawl(temp_workspace).path
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("UPDATE crawl SET id = ?", (recorded_id,))
+    fingerprint = sha256_of(path)
+
+    reply = run_cli(command, "--crawl", str(path))
+
+    assert (reply.exit_code, reply.stdout) == (6, b""), reply.stderr
+    (error,) = reply.errors()
+    assert (error["code"], error["details"]["file"]) == ("crawl_file_invalid", str(path))
+    assert sha256_of(path) == fingerprint
+    assert query(path, "SELECT id, end_state FROM crawl_runs") == [(1, None)]
+    assert query(path, "SELECT id FROM control_requests") == []

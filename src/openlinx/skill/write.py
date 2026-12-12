@@ -78,15 +78,21 @@ def replace_skill(
             raise OSError(f"The Skill destination changed during installation: {target}")
         if current.directory is not None:
             _check_backup_cleanup(target)
-        _replace(incoming, target, backup, exists=current.directory is not None)
+        expect_empty = not install and current.version is None
+        _replace(incoming, current, backup, expect_empty=expect_empty)
     except BaseException:
         # Keep the old copy available for recovery if the filesystem also refuses rollback.
-        if not backup.exists():
+        if not os.path.lexists(backup):
             shutil.rmtree(stage, ignore_errors=True)
         raise
 
-    # The new Skill is installed. Cleanup can already have removed part of the backup.
+    # A writer with an open descriptor can reach the old Skill after the move.
+    # Verify the moved entry again before starting destructive cleanup.
     try:
+        if current.directory is not None and not _moved_destination_matches(
+            current, backup, expect_empty=expect_empty
+        ):
+            raise OSError(f"The moved Skill at {backup} changed after validation.")
         shutil.rmtree(stage)
     except OSError as error:
         return CleanupFailure(stage, error)
@@ -103,6 +109,12 @@ def _same_destination(before: Destination, after: Destination) -> bool:
     )
 
 
+def _moved_destination_matches(before: Destination, backup: Path, *, expect_empty: bool) -> bool:
+    return _same_destination(before, inspect_destination(backup)) and (
+        not expect_empty or not any(backup.iterdir())
+    )
+
+
 def _check_backup_cleanup(target: Path) -> None:
     # On POSIX a rename can succeed even when a nested directory bars unlinking its children.
     # Refuse before the swap rather than discover this after partly deleting the backup.
@@ -116,20 +128,34 @@ def _walk_error(error: OSError) -> None:
     raise error
 
 
-def _replace(incoming: Path, target: Path, backup: Path, *, exists: bool) -> None:
+def _replace(incoming: Path, destination: Destination, backup: Path, *, expect_empty: bool) -> None:
+    target = destination.path
+    exists = destination.directory is not None
     if exists:
         _rename(target, backup)
     try:
-        _rename(incoming, target)
+        # Only the actual moved entry can confirm the identity and the empty-folder permission.
+        if exists and not _moved_destination_matches(
+            destination, backup, expect_empty=expect_empty
+        ):
+            raise OSError(f"The Skill destination changed during installation: {target}")
+        _rename_to_target(incoming, target)
     except OSError:
         if exists:
             try:
-                _rename(backup, target)
+                _rename_to_target(backup, target)
             except OSError as error:
                 raise OSError(
-                    f"Cannot restore {target}. Previous Skill remains at {backup}."
+                    f"Cannot restore {target}. The moved entry remains at {backup}."
                 ) from error
         raise
+
+
+def _rename_to_target(source: Path, target: Path) -> None:
+    # POSIX rename can replace a directory that is already present but empty.
+    if os.path.lexists(target):
+        raise FileExistsError(f"Skill destination is occupied: {target}")
+    _rename(source, target)
 
 
 def _rename(source: Path, destination: Path) -> None:

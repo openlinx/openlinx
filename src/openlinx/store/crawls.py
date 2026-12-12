@@ -23,16 +23,19 @@ from openlinx.output.codes import CRAWL_FILE_INVALID, CRAWL_ID_TAKEN, WORKSPACE_
 from openlinx.output.diagnostics import Diagnostic, OpenLinxError, decode_recorded_warnings
 from openlinx.store.claim import claim_writer
 from openlinx.store.connections import connect, not_writable_name, opening
-from openlinx.store.identity import check_crawl_id, identify_file
+from openlinx.store.identity import check_crawl_id
 from openlinx.store.ids import Choice, crawl_log_path, crawl_path, new_crawl_id
 from openlinx.store.journal import JournalChoice, confirm_journal_mode
+from openlinx.store.pages import discard_seed_pages, reconcile_seed_pages
 from openlinx.store.preview import is_historical_preview, missing_health_columns
 from openlinx.store.reading import decode_crawl_mode, reading, reading_selected
 from openlinx.store.records import (
     CrawlFile,
+    CrawlFileIdentity,
     CrawlState,
     CrawlSummary,
     NewCrawl,
+    Reclassified,
     RecordedCrawl,
     RecordedScope,
     RunEndState,
@@ -52,7 +55,7 @@ from openlinx.store.schema import (
     seeds,
 )
 from openlinx.store.transitions import check_transition
-from openlinx.store.urls import requeue_for_a_continue, url_counts
+from openlinx.store.urls import reclassify_urls, requeue_for_a_continue, url_counts
 from openlinx.workspace.creation import as_workspace_not_writable, create_data_folder
 
 FIRST_RUN_ID = 1
@@ -150,11 +153,8 @@ def create_crawl_file(
             )
             crawl_file = ownership.enter_context(claim)
             try:
-                crawl_file = replace(crawl_file, identity=identify_file(crawl_file.path))
                 with _sqlite_not_writable(crawl_file.path):
-                    journal, granted = _set_journal_mode(
-                        crawl_file.path, journal, workspace.data_dir
-                    )
+                    journal, granted = _set_journal_mode(crawl_file, journal, workspace.data_dir)
                     counts = _write_new_file(
                         crawl_file,
                         request,
@@ -163,9 +163,8 @@ def create_crawl_file(
                         seed,
                         detached=chosen_id is not None,
                     )
-            except BaseException:
-                # A claimed file left empty would break --crawl latest in this Workspace.
-                crawl_file.path.unlink()
+            except BaseException as error:
+                _remove_incomplete_file(crawl_file, error)
                 raise
         yield crawl_file, journal, RunAdmission(FIRST_RUN_ID, counts, True)
 
@@ -185,6 +184,8 @@ def set_state(
     connection.execute(
         update(crawl).values(state=state, completed_at=completed_at, stop_reason=stop_reason)
     )
+    if state == "completed":
+        discard_seed_pages(connection)
 
 
 def record_state(
@@ -198,12 +199,17 @@ def record_state(
     return unit
 
 
-def record_scope(scope: RecordedScope) -> Callable[[Connection], None]:
-    """A unit that records the Scope again, once a Seed's Redirect Chain widened it."""
-    statement = update(crawl).values(scope=dict(scope))
+def settle_seed_chain(
+    decisions: Sequence[Reclassified], scope: RecordedScope | None, *, can_resume: bool
+) -> Callable[[Connection], None]:
+    """Commit the settled Scope and the chain's matching URL, Page and cookie rows."""
+    reclassify = reclassify_urls(decisions)
 
     def unit(connection: Connection) -> None:
-        connection.execute(statement)
+        reclassify(connection)
+        reconcile_seed_pages(connection, decisions, can_resume=can_resume)
+        if scope is not None:
+            connection.execute(update(crawl).values(scope=dict(scope)))
 
     return unit
 
@@ -385,10 +391,13 @@ def has_runs(connection: Connection) -> bool:
 
 def current_run_id(selected: CrawlFile) -> int | None:
     with reading_selected(selected) as connection:
-        if not has_runs(connection):
-            return None
-        run_id: int | None = connection.execute(select(_LAST_RUN_ID)).scalar_one()
-        return run_id
+        return last_run_id(connection) if has_runs(connection) else None
+
+
+def last_run_id(connection: Connection) -> int | None:
+    """Read the latest ID in the caller's snapshot of an existing run table."""
+    run_id: int | None = connection.execute(select(_LAST_RUN_ID)).scalar_one()
+    return run_id
 
 
 def has_run_progress(connection: Connection) -> bool:
@@ -495,10 +504,10 @@ def _claim_new_file(crawls_dir: Path, started_at: datetime, choice: Choice) -> I
                 ownership.enter_context(claim_writer(crawl_file, exclusive=True))
                 if log.exists():
                     continue
-                path.open("xb").close()
+                created = _reserve_file(crawl_file)
             except FileExistsError:
                 continue
-            yield crawl_file
+            yield created
             return
 
 
@@ -514,18 +523,43 @@ def _claim_chosen_file(crawls_dir: Path, crawl_id: str) -> Iterator[CrawlFile]:
         raise taken
     with claim_writer(file):
         try:
-            file.path.open("xb").close()
+            created = _reserve_file(file)
         except FileExistsError as error:
             raise taken from error
-        yield file
+        yield created
+
+
+def _reserve_file(crawl_file: CrawlFile) -> CrawlFile:
+    # Resolve the directory before creation and identify the descriptor that won O_EXCL.
+    path = crawl_file.path.parent.resolve(strict=True) / crawl_file.path.name
+    with path.open("xb") as file:
+        status = os.fstat(file.fileno())
+    return replace(crawl_file, identity=CrawlFileIdentity(path, status.st_dev, status.st_ino))
+
+
+def _remove_incomplete_file(crawl_file: CrawlFile, failure: BaseException) -> None:
+    identity = crawl_file.identity
+    if identity is None:
+        return
+    try:
+        # Cleanup owns only the database created under this claim. SQLite owns its sidecars.
+        status = identity.path.lstat()
+        if (status.st_dev, status.st_ino, status.st_nlink) == (identity.device, identity.inode, 1):
+            identity.path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        failure.add_note(f"Could not remove the incomplete crawl file: {error}")
 
 
 def _set_journal_mode(
-    path: Path, journal: JournalChoice, location: Path
+    crawl_file: CrawlFile, journal: JournalChoice, location: Path
 ) -> tuple[JournalChoice, str]:
     """The confirmed choice, and the mode SQLite granted."""
     # The journal mode belongs to the file, so it is set once, outside any transaction.
-    with closing(connect(path)) as connection:
+    with closing(
+        connect(crawl_file.path, identity=crawl_file.identity, single_link=True, new_file=True)
+    ) as connection:
         (granted,) = connection.execute(f"PRAGMA journal_mode = {journal.mode}").fetchone()
         confirmed = confirm_journal_mode(journal, granted, location)
         if granted != confirmed.mode:

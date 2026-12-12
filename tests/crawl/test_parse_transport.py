@@ -9,7 +9,7 @@ from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 import msgspec
 import psutil
@@ -148,3 +148,80 @@ async def _replace_stalled_worker(before_suspend: Callable[[], None] | None = No
             with suppress(psutil.NoSuchProcess):
                 worker.resume()
         await asyncio.wait_for(pool.close(), 10)
+
+
+class _TransportOptions(msgspec.Struct, frozen=True):
+    folder: Path
+
+
+class _GatedOutput(msgspec.Struct, frozen=True):
+    pid: int
+    gate: Path | None
+
+    def __reduce__(
+        self,
+    ) -> tuple[Callable[[int, Path | None], "_GatedOutput"], tuple[int, Path | None]]:
+        return _decode_after_release, (self.pid, self.gate)
+
+
+def _wait_for_marker(path: Path, seconds: float) -> None:
+    deadline = monotonic() + seconds
+    while not path.exists():
+        if monotonic() >= deadline:
+            raise TimeoutError(f"Missing observation: {path.name}")
+        sleep(0.01)
+
+
+def _decode_after_release(pid: int, folder: Path | None) -> _GatedOutput:
+    if folder is not None:
+        (folder / "decoding").touch()
+        _wait_for_marker(folder / "release", 8)
+    return _GatedOutput(pid, None)
+
+
+def _transport_probe(
+    tree: LexborHTMLParser, page: PageInput, config: _TransportOptions
+) -> _GatedOutput:
+    if page.url.endswith("/slow"):
+        (config.folder / "slow-pid").write_text(str(os.getpid()), encoding="ascii")
+        threading.Event().wait(8)
+    return _GatedOutput(os.getpid(), config.folder if page.url.endswith("/decode") else None)
+
+
+@pytest.mark.parametrize(
+    ("path", "error"),
+    [
+        pytest.param("/ok", None, id="under-deadline"),
+        pytest.param("/slow", "parse_timeout", id="over-deadline"),
+    ],
+)
+async def test_another_worker_keeps_its_deadline_during_outcome_decoding(
+    tmp_path: Path,
+    path: str,
+    error: str | None,
+) -> None:
+    hook = extractor("transport_probe", _transport_probe, _TransportOptions(tmp_path))
+    pool = PoolExecutor(2, deadline=1)
+    await pool.start(PageSettings(scope=scope_rules(_URL), extractors=(hook,), strip_params=None))
+    first = asyncio.create_task(pool.prepare(NormalizedUrl(f"{_URL}decode"), _RESPONSE))
+    try:
+        await asyncio.to_thread(_wait_for_marker, tmp_path / "decoding", 5)
+        second = await asyncio.wait_for(
+            pool.prepare(NormalizedUrl(f"{_URL.rstrip('/')}{path}"), _RESPONSE), 4
+        )
+        assert second.parse_error == error
+        assert not first.done()
+        if error is not None:
+            slow_pid = int((tmp_path / "slow-pid").read_text(encoding="ascii"))
+            replacement = await asyncio.wait_for(pool.prepare(_URL, _RESPONSE), 4)
+            assert replacement.parse_error is None
+            observed = hook.output(dict(replacement.outputs))
+            assert observed is not None
+            assert observed.pid != slow_pid
+    finally:
+        (tmp_path / "release").touch()
+        try:
+            decoded = await asyncio.wait_for(first, 4)
+        finally:
+            await pool.close()
+    assert decoded.parse_error is None

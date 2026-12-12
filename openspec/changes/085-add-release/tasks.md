@@ -47,13 +47,19 @@
 - [x] 3.1 At seam 8, drive “The release smoke uses one wheel on three native
   systems” red → green through the release smoke plan, verifying the pinned
   Python line and wheel identity on all three hosts.
-- [ ] 3.2 At seam 8, drive “Windows runs the installed console script” red →
+- [x] 3.2 At seam 8, drive “Windows runs the installed console script” red →
   green with a real native install in a path containing a space. Assert the
   installed process's exit code and version output.
-- [ ] 3.3 At seams 8 and 3, drive “Doctor passes from the installed wheel”
+- [x] 3.3 At seams 8 and 3, drive “Doctor passes from the installed wheel”
   red → green after 080. Run the installed Command in a temporary Workspace
   against the loopback fixture. Check exit 0, the release version and zero
   failed checks on each native host.
+  [Run 48820963170, attempt 1](https://github.com/openlinx/openlinx/actions/runs/48820963170/attempts/1)
+  verified 3.2 and 3.3 for source `af9c3a71`. The installed Windows executable
+  ran from a path containing a space. Doctor reported zero failures on all
+  three hosts using wheel SHA-256
+  `107e4d26f06e66622b0a3bc70aed4d756ed43dc1381d0aaf808abd42608fab67`.
+  Task 5.4 requires fresh evidence for the final revision.
 - [x] 3.4 Review the smoke commits on Standards and Spec axes. Apply fixes
   and rerun the project suite.
 

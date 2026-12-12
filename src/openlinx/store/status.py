@@ -5,9 +5,10 @@ from datetime import datetime
 
 from msgspec import DecodeError
 from msgspec.json import Decoder
-from sqlalchemy import Connection, case, func, select
+from sqlalchemy import Connection, select
 from sqlalchemy.exc import DBAPIError, MultipleResultsFound, NoResultFound
 
+from openlinx.json_numbers import decode_json_object
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.store.control import has_pending_stop
 from openlinx.store.crawls import (
@@ -22,21 +23,7 @@ from openlinx.store.records import CrawlFile, CrawlSummary, RunTiming, UrlCounts
 from openlinx.store.schema import crawl, crawl_runs
 from openlinx.store.urls import url_counts
 
-_LIMITS = select(
-    crawl.c.completed_at,
-    case(
-        (
-            func.json_type(crawl.c.config, "$.crawl.max_urls") == "integer",
-            func.json_extract(crawl.c.config, "$.crawl.max_urls"),
-        )
-    ).label("max_urls"),
-    case(
-        (
-            func.json_type(crawl.c.config, "$.crawl.max_depth") == "integer",
-            func.json_extract(crawl.c.config, "$.crawl.max_depth"),
-        )
-    ).label("max_depth"),
-)
+_STATUS_METADATA = select(crawl.c.completed_at, crawl.c.config)
 _CURRENT_PROGRESS = (
     select(
         crawl_runs.c.discovered_count,
@@ -173,7 +160,11 @@ def read_status(selected: CrawlFile) -> CrawlStatus:
     try:
         with reading_selected(selected) as connection:
             summary = crawl_summary()(connection)
-            completed_at, max_urls, max_depth = connection.execute(_LIMITS).one()
+            completed_at, config = connection.execute(_STATUS_METADATA).one()
+            # SQLite's json_extract coerces integers outside its signed range to REAL.
+            settings = decode_json_object(config).get("crawl")
+            max_urls = settings.get("max_urls") if isinstance(settings, dict) else None
+            max_depth = settings.get("max_depth") if isinstance(settings, dict) else None
             runs = _run_timing(connection)
             heartbeat = has_run_progress(connection)
             last_run = _last_run(connection, summary, heartbeat=heartbeat)
@@ -189,8 +180,8 @@ def read_status(selected: CrawlFile) -> CrawlStatus:
         completed_at=completed_at,
         counts=counts,
         rate=rate,
-        max_urls=max_urls,
-        max_depth=max_depth,
+        max_urls=max_urls if type(max_urls) is int else None,
+        max_depth=max_depth if type(max_depth) is int else None,
         runs=runs,
         last_run=last_run,
     )

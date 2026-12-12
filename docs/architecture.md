@@ -84,7 +84,8 @@ Frontier ──► Engine ──► Requester ──► Fetcher ──► Page e
 - **Process model:**
   - `crawl` runs in the foreground by default.
   - `--detach` starts a separate background process (`CREATE_NO_WINDOW` on Windows and `start_new_session` on POSIX).
-  - On Windows, the pool starts its guardian, workers and replacements with `CREATE_NO_WINDOW`. The foreground Crawl handles even a console-wide Ctrl+Break during bootstrap because parse children start outside its console. At process creation, each child joins a Job Object whose kill-on-close handle belongs to the Crawl owner. This covers abrupt owner exit before the child is ready. Redirected file and pipe streams stay usable in the children.
+  - On Windows, the pool starts its guardian, workers and replacements with `CREATE_NO_WINDOW`. The foreground Crawl handles even a console-wide Ctrl+Break during bootstrap because parse children start outside its console. At process creation, each child joins a Job Object whose kill-on-close handle belongs to the Crawl owner. This covers abrupt owner exit before the child is ready. Worker startup and Stop can proceed while the guardian is still bootstrapping. Redirected file and pipe streams stay usable in the children.
+  - On POSIX, the launcher creates a private process group for the guardian before its interpreter starts. The guardian watches the owner without running application startup hooks. It ends the group's workers if the owner exits during the launch handover.
   - `status` reads run snapshots from the Store. `stop` writes a control request to the Store.
   - In `060`, the detach launcher reserves an ID for a new Crawl, starts the child and confirms startup. The child owns the writer claim and runs the same Crawl Service as a foreground Command.
   - The resume adapter resolves the Crawl and supplies per-run inputs. The lifecycle Service checks writer ownership, records a lost owner and decides whether Resume may admit a new run. The writer claim spans admission, the run, its passes and the final commit. A continued run uses the same `CrawlContext` and Engine as a first run. A separate Service starts detached processes and waits for their committed admission. The Engine owns frontier dispatch and requests. [Functional core and dependency boundaries](adr/0006-functional-core-frozen-records-protocols.md)
@@ -102,8 +103,8 @@ Frontier ──► Engine ──► Requester ──► Fetcher ──► Page e
       including on failure. `default_page_executor()` in `openlinx.services.hooks` builds the
       pool, which uses `spawn` on every platform. The pool subtracts two from the physical core
       count, using half the logical count as a fallback and capping the core count at the
-      process's available CPU count where known. It starts at least one worker and respects
-      the platform's process waiter limit. Each worker receives one `PageSettings` snapshot
+      process's available CPU count where known. It starts at least one worker and caps the
+      count at 62 on Windows before Python 3.13. Each worker receives one `PageSettings` snapshot
       with the final Scope and registered extractors at startup, before accepting any Pages.
       Each work item carries a URL and its response, and each worker prepares one Page at a
       time. Both executors use the same extractor and handler interfaces. Per-response handlers
@@ -111,14 +112,18 @@ Frontier ──► Engine ──► Requester ──► Fetcher ──► Page e
       reference run.
 
       The pool exposes a backlog of `2 × workers`. The Engine bounds outstanding URL tasks by
-      `min(100, max(20, 4 × concurrency)) + backlog` globally and `concurrency + backlog` per
-      host. A URL task holds its permit through preparation, so slow preparation can hold back
-      fetching.
+      `min(100, max(20, 4 × concurrency)) + backlog` globally and reserves room for
+      `concurrency + backlog` responses per host. A task keeps its room through preparation.
+      A retry after a transport failure returns its host reservation during backoff and takes
+      it again before sending. It keeps its global reservation throughout.
 
-      The fixed 30-second preparation deadline uses real elapsed time from the worker's
-      `TAKEN` acknowledgement. The budget gives typical Pages ample time and bounds worker
-      stalls from slow inputs, including deeply nested HTML. If a worker dies with a Page
-      assigned, the Store records only that URL with `parsed=0` and `parse_error=worker_crashed`.
+      The fixed 30-second preparation deadline uses the worker's monotonic clock from the
+      instant it takes the Page. Each worker reports when preparation ends and transfers its
+      outcome independently. A large outcome or a delayed decode cannot hold up another
+      worker's notices. The budget bounds worker stalls from slow inputs, including deeply
+      nested HTML. If a worker dies with a Page assigned, the Store records only that URL
+      with `parsed=0` and `parse_error=worker_crashed`. On POSIX this includes cases where
+      a descendant keeps the worker's channel open after the worker exits.
       If preparation reaches its deadline, the pool kills that worker and the Store records
       `parsed=0` and `parse_error=parse_timeout` for its URL. In both cases, the pool starts a
       replacement and continues processing other Pages.

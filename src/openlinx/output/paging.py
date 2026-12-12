@@ -13,6 +13,7 @@ from openlinx.output.codes import INVALID_CURSOR, INVALID_VALUE, UNKNOWN_FIELD
 from openlinx.output.diagnostics import OpenLinxError
 
 CURSOR_VERSION = 1
+_OFFSET_CURSOR_VERSION = 4
 CURSOR_CHARACTERS = re.compile(r"[A-Za-z0-9_-]+")
 ALL_FIELDS = "all"
 
@@ -42,16 +43,13 @@ def paginate(
     cursor: str | None,
     fingerprint: str,
     fields: Sequence[str],
+    order_digest: str | None = None,
 ) -> Page:
-    # A static list never changes under the reader, so the keyset can be the next index.
-    start = 0 if cursor is None else decode_cursor(cursor, fingerprint)
-    # The fingerprint matched, so only a hand-made cursor gets here with another keyset.
-    if type(start) is not int or start < 0:
-        raise invalid_cursor()
+    start = 0 if cursor is None else decode_cursor(cursor, fingerprint, order_digest=order_digest)
     end = start + limit
     # A limit of 0 asks only for the count, so there is no next page to point to.
     more = limit > 0 and end < len(items)
-    next_cursor = encode_cursor(fingerprint, end) if more else None
+    next_cursor = _encode_offset_cursor(fingerprint, end, order_digest) if more else None
     return Page(project(items[start:end], fields), len(items), next_cursor)
 
 
@@ -95,11 +93,42 @@ def encode_cursor(fingerprint: str, keyset: Any, *, version: int = CURSOR_VERSIO
     return base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
 
 
-def decode_cursor(cursor: str, fingerprint: str) -> Any:
+def _encode_offset_cursor(fingerprint: str, position: int, order_digest: str | None) -> str:
+    keys: list[int | str] = [position]
+    if order_digest is not None:
+        keys.append(order_digest)
+    payload = orjson.dumps([_OFFSET_CURSOR_VERSION, fingerprint, *keys])
+    checksum = hashlib.sha256(payload).hexdigest()
+    return encode_cursor(fingerprint, [*keys, checksum], version=_OFFSET_CURSOR_VERSION)
+
+
+def decode_cursor(cursor: str, fingerprint: str, *, order_digest: str | None = None) -> int:
+    """Validate the cursor envelope, with a list order check once the rows are available."""
     payload = cursor_payload(cursor, fingerprint)
-    if payload.get("v") != CURSOR_VERSION:
+    keys = payload["k"]
+    # Earlier offsets had no checksum, so a changed index looked like another valid cursor.
+    if (
+        payload.get("v") != _OFFSET_CURSOR_VERSION
+        or not isinstance(keys, list)
+        or len(keys) not in (2, 3)
+    ):
         raise invalid_cursor()
-    return payload["k"]
+    position = keys[0]
+    saved_order = keys[1] if len(keys) == 3 else None
+    if type(position) is not int or position < 1:
+        raise invalid_cursor()
+    if saved_order is not None and not isinstance(saved_order, str):
+        raise invalid_cursor()
+    # Canonical encoding also checks the version type, checksum and base64 pad bits.
+    if _encode_offset_cursor(fingerprint, position, saved_order) != cursor:
+        raise invalid_cursor()
+    if order_digest is not None and saved_order != order_digest:
+        raise OpenLinxError(
+            INVALID_CURSOR,
+            "The cursor does not match the current order and membership of the list.",
+            hint="Repeat the same query without --cursor.",
+        )
+    return position
 
 
 def cursor_payload(cursor: str, fingerprint: str) -> dict[str, Any]:

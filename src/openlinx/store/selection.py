@@ -19,6 +19,7 @@ from openlinx.output.codes import (
 )
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.store.claim import claim_writer
+from openlinx.store.connections import requires_rollback
 from openlinx.store.identity import check_crawl_id, identify_file
 from openlinx.store.ids import CRAWL_FILE_SUFFIX, crawl_path, is_crawl_id, start_second
 from openlinx.store.reading import invalid_crawl_file, read_metadata, reading
@@ -77,11 +78,24 @@ def _selected(path: Path, crawl_id: str | None = None) -> tuple[CrawlFile, dict[
             raise
         raise invalid_crawl_file(path) from error
     except (OSError, DBAPIError, NoResultFound, MultipleResultsFound) as error:
-        raise invalid_crawl_file(path) from error
-    found_id: str = metadata["id"]
+        raise _unreadable_metadata(path, error) from error
+    found_id = metadata["id"]
     if crawl_id is not None:
         check_crawl_id(path, crawl_id, found_id)
+    if not isinstance(found_id, str) or not is_crawl_id(found_id):
+        raise invalid_crawl_file(path)
     return CrawlFile(found_id, path, identity=identity), metadata
+
+
+def _unreadable_metadata(path: Path, error: BaseException) -> OpenLinxError:
+    if requires_rollback(error):
+        return OpenLinxError(
+            CRAWL_FILE_INVALID,
+            f"The crawl file {path} has a rollback journal that requires recovery.",
+            hint="Keep the file and journal together. Recover a verified copy on its own.",
+            details={"file": str(path)},
+        )
+    return invalid_crawl_file(path)
 
 
 def _is_crawl_file(path: Path) -> bool:
@@ -120,7 +134,9 @@ def _latest_candidate(file: CrawlFile) -> tuple[CrawlFile, dict[str, Any]] | Non
     try:
         return _selected(file.path, file.id)
     except OpenLinxError as error:
-        if error.code != CRAWL_FILE_INVALID.code:
+        if error.code != CRAWL_FILE_INVALID.code or (
+            error.__cause__ is not None and requires_rollback(error.__cause__)
+        ):
             raise
 
     # Metadata was unavailable. The creation transaction publishes user_version
@@ -129,7 +145,7 @@ def _latest_candidate(file: CrawlFile) -> tuple[CrawlFile, dict[str, Any]] | Non
         with reading(file.path, snapshot=True) as connection:
             unpublished: bool = connection.exec_driver_sql("PRAGMA user_version").scalar_one() == 0
     except DBAPIError as error:
-        raise invalid_crawl_file(file.path) from error
+        raise _unreadable_metadata(file.path, error) from error
     if unpublished:
         try:
             with claim_writer(file):

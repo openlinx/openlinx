@@ -10,7 +10,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from ipaddress import ip_address
 from time import monotonic
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import unquote
 
 from yarl import URL
@@ -22,6 +22,9 @@ from openlinx.crawl.fetch.tls import tls_context_with_source
 from openlinx.diagnostics.check import Check
 from openlinx.proxy_urls import split_absolute_url
 from openlinx.store.redaction import SecretValues, redact_proxy_url
+
+if TYPE_CHECKING:
+    from openlinx.crawl.settings import CrawlSettings
 
 _TIMEOUT = 10
 _NETWORK_HINT = (
@@ -133,25 +136,30 @@ async def _handshake(
     await writer.start_tls(context, server_hostname=_host(target).rstrip("."))
 
 
+def _tls_not_checked(reason: str) -> Check:
+    details: dict[str, object] = {"trust_source": None}
+    with suppress(ImportError, OSError):
+        _, details["trust_source"] = tls_context_with_source()
+    return Check(
+        id="tls",
+        status="warn",
+        message=f"TLS was not checked because {reason}.",
+        hint=None,
+        details=details,
+    )
+
+
 async def _tls_check(
     target: URL,
     route: _Route,
     proxy: URL | None,
     connected: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None,
 ) -> Check:
-    details: dict[str, object] = {"trust_source": None}
-    skip = "the target uses HTTP" if target.scheme == "http" else "the network check failed"
     if connected is None or target.scheme == "http":
-        with suppress(ImportError, OSError):
-            _, details["trust_source"] = tls_context_with_source()
-        return Check(
-            id="tls",
-            status="warn",
-            message=f"TLS was not checked because {skip}.",
-            hint=None,
-            details=details,
-        )
+        skip = "the target uses HTTP" if target.scheme == "http" else "the network check failed"
+        return _tls_not_checked(skip)
 
+    details: dict[str, object] = {"trust_source": None}
     try:
         context, source = tls_context_with_source()
         details["trust_source"] = source
@@ -235,8 +243,19 @@ async def _network_checks(
         connected[1].transport.abort()
 
 
-def network_checks(url: str, normalized: str, configured_proxy: str | None) -> tuple[Check, Check]:
-    """Use one connection for TCP reachability and, if needed, a verified TLS handshake."""
+def network_checks(
+    url: str, normalized: str, settings: "CrawlSettings | None"
+) -> tuple[Check, Check]:
+    """Probe a known Crawl route for TCP reachability and, if needed, TLS verification."""
+    if settings is None:
+        network = Check(
+            id="network",
+            status="warn",
+            message="The network check was skipped because Workspace settings could not be loaded.",
+            hint="See the workspace check for the settings error.",
+            details={"url": url, "elapsed_ms": None, "proxy": {"source": None, "url": None}},
+        )
+        return network, _tls_not_checked("the network route is unknown")
     return asyncio.run(
-        _network_checks(url, normalized, configured_proxy, os.environ), loop_factory=loop_factory
+        _network_checks(url, normalized, settings.proxy, os.environ), loop_factory=loop_factory
     )

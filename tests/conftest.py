@@ -11,6 +11,7 @@ from openlinx.aio import loop_factory
 pytest_plugins = [
     "pytester",
     "tests.fixture_site.plugin",
+    "tests.support.doctor",
     "tests.support.isolation",
     "tests.support.workspace",
 ]

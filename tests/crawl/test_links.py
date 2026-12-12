@@ -141,6 +141,24 @@ def test_a_relative_link_is_resolved_against_the_base_href() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("base", "target"),
+    [
+        ("docs//", "http://site.test/shop/docs//guide"),
+        ("docs//..", "http://site.test/shop/docs/guide"),
+        ("docs//%2E%2e", "http://site.test/shop/docs/guide"),
+        ("https://other.test/docs/..", "https://other.test/guide"),
+    ],
+)
+def test_the_base_path_is_resolved_before_merging_an_html_link(base: str, target: str) -> None:
+    links = _links(
+        f'<base href="{base}"><a href="guide">Guide</a>',
+        NormalizedUrl("http://site.test/shop/page?q=1"),
+    )
+
+    assert [(link.ordinal, link.target) for link in links] == [(1, target)]
+
+
 def test_each_link_comes_with_its_element_and_the_element_that_places_it() -> None:
     # A responsive image, a reference that resolves to nothing, and a tracking pixel in a
     # footer's noscript, whose Link comes from the noscript's text.

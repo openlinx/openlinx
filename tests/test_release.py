@@ -7,6 +7,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tarfile
 import zipfile
 from hashlib import sha256
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from openlinx import __version__
 from scripts import release, smoke_release
 from tests.support.cli import PROCESS_TIMEOUT, REPO_ROOT
 from tests.support.processes import python_command
@@ -631,6 +633,7 @@ def test_github_rechecks_the_current_tag_before_each_release_write(
                         {
                             "draft": not published and "edit" not in writes,
                             "tag_name": "v0.1.0rc1",
+                            "prerelease": True,
                             "target_commitish": "main",
                             "assets": assets,
                         }
@@ -644,6 +647,7 @@ def test_github_rechecks_the_current_tag_before_each_release_write(
         if operation == "create":
             assert "--verify-tag" in argv
             assert "--draft" in argv
+            assert "--prerelease" in argv
         if operation == "upload":
             asset = Path(argv[3])
             if asset.suffix != ".whl" and interrupt_sdist:
@@ -709,6 +713,38 @@ def test_github_rechecks_the_current_tag_before_each_release_write(
         assert writes == order[: order.index(next_write)]
 
 
+@pytest.mark.parametrize("draft", [True, False], ids=["draft", "public"])
+@pytest.mark.parametrize(
+    ("tag", "prerelease", "allowed"),
+    [
+        ("v0.1.0rc1", True, True),
+        ("v0.1.0rc1", False, False),
+        ("v0.1.0rc1", None, False),
+        ("v0.1.0rc1", 1, False),
+        ("v0.1.0", False, True),
+        ("v0.1.0", True, False),
+        ("v0.1.0+build.rc1", False, True),
+    ],
+)
+def test_github_release_requires_the_prerelease_state_implied_by_its_tag(
+    draft: bool, tag: str, prerelease: bool | int | None, allowed: bool
+) -> None:
+    document: dict[str, object] = {"tag_name": tag, "draft": draft, "assets": []}
+    if prerelease is not None:
+        document["prerelease"] = prerelease
+
+    def github(*argv: str) -> str:
+        assert argv[0] == "api"
+        assert argv[-1] == "repos/openlinx/openlinx/releases?per_page=100"
+        return json.dumps([[document]])
+
+    if allowed:
+        assert release._github_release("openlinx/openlinx", tag, github) == document
+    else:
+        with pytest.raises(ValueError, match=rf"{re.escape(tag)}.*prerelease"):
+            release._github_release("openlinx/openlinx", tag, github)
+
+
 @pytest.mark.parametrize(
     ("target", "enforcement", "excluded", "rules", "bypasses", "allowed"),
     [
@@ -766,6 +802,88 @@ def test_installed_smoke_does_not_inherit_proxy_settings(
     assert {name: value for name, value in env.items() if name.lower().endswith("_proxy")} == {
         "NO_PROXY": "127.0.0.1"
     }
+
+
+@pytest.mark.parametrize(
+    ("changed", "diagnostic"),
+    [
+        (None, None),
+        ("missing marker", r"init.*Workspace"),
+        ("other path", r"Doctor.*Workspace"),
+        ("global fallback", r"Doctor.*Workspace"),
+        ("missing checks", r"Doctor.*checks"),
+        ("wrong counts", r"Doctor.*counts"),
+        ("other URL", r"Doctor.*network"),
+        ("network warning", r"Doctor.*network"),
+    ],
+)
+def test_installed_doctor_checks_the_workspace_prepared_by_smoke(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str | None, diagnostic: str | None
+) -> None:
+    linx = Path(sys.executable).parent / ("linx.exe" if os.name == "nt" else "linx")
+    workspace, home = tmp_path / "Workspace", tmp_path / "smoke-home"
+    workspace.mkdir()
+    home.mkdir()
+    env = smoke_release._cli_environment(linx, home)
+    run = subprocess.run
+
+    def observe_command(
+        command: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str] | None,
+        stdin: int,
+        capture_output: bool,
+        check: bool,
+        timeout: int,
+    ) -> subprocess.CompletedProcess[bytes]:
+        result = run(
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=stdin,
+            capture_output=capture_output,
+            check=check,
+            timeout=timeout,
+        )
+        assert result.returncode == 0, result.stderr
+        if command[1] == "init":
+            if changed == "missing marker":
+                Path(json.loads(result.stdout)["settings_file"]).unlink()
+            return result
+        report = json.loads(result.stdout)
+        checks = {item["id"]: item for item in report["checks"]}
+        if changed == "other path":
+            checks["workspace"]["details"]["path"] = str(home)
+        elif changed == "global fallback":
+            checks["workspace"]["details"]["source"] = "global"
+        elif changed == "missing checks":
+            del report["checks"]
+        elif changed == "wrong counts":
+            report["counts"]["ok"] += 1
+        elif changed == "other URL":
+            checks["network"]["details"]["url"] = "http://127.0.0.1:1/"
+        elif changed == "network warning":
+            checks["network"]["status"] = "warn"
+            report["counts"]["ok"] -= 1
+            report["counts"]["warn"] += 1
+        return subprocess.CompletedProcess(command, 0, json.dumps(report).encode(), result.stderr)
+
+    monkeypatch.setattr(subprocess, "run", observe_command)
+    if diagnostic is None:
+        report = smoke_release._doctor(linx, workspace, env, __version__)
+        assert isinstance(report, dict)
+        checks = {item["id"]: item for item in report["checks"]}
+        assert checks["workspace"]["details"] == {
+            "path": str(workspace.resolve()),
+            "source": "local",
+            "exists": True,
+        }
+        assert checks["network"]["status"] == "ok"
+        assert checks["tls"]["status"] == "warn"
+    else:
+        with pytest.raises(ValueError, match=diagnostic):
+            smoke_release._doctor(linx, workspace, env, __version__)
 
 
 @pytest.mark.parametrize("changed", [None, "event", "source", "wheel", "sdist"])

@@ -515,6 +515,11 @@ def verify_tag_rules(repository: str, tag: str, github: Callable[..., str]) -> N
     raise ValueError(f"tag {tag!r} requires an active ruleset restricting updates and deletion")
 
 
+def _is_prerelease(tag: str) -> bool:
+    # A local version label does not affect the public version's release phase.
+    return re.search(r"(?:a|b|rc|\.dev)[0-9]+", tag.partition("+")[0]) is not None
+
+
 def _github_release(
     repository: str, tag: str, github: Callable[..., str]
 ) -> dict[str, object] | None:
@@ -524,7 +529,14 @@ def _github_release(
     matches = [item for item in records if item.get("tag_name") == tag]
     if len(matches) > 1:
         raise ValueError(f"GitHub has multiple releases for {tag}")
-    return matches[0] if matches else None
+    if not matches:
+        return None
+    release = matches[0]
+    expected = _is_prerelease(tag)
+    actual = release.get("prerelease")
+    if actual is not expected:
+        raise ValueError(f"GitHub release {tag!r} has prerelease={actual!r}, expected {expected}")
+    return release
 
 
 def _github_assets(release: dict[str, object], bundle: Publication) -> set[str]:
@@ -571,7 +583,7 @@ def publish_github(bundle: Publication, repository: str, github: Callable[..., s
     release = _github_release(repository, bundle.tag, github)
     if release is None:
         verify_before_write()
-        prerelease = ["--prerelease"] if re.search(r"(?:a|b|rc|\.dev)[0-9]+", bundle.tag) else []
+        prerelease = ["--prerelease"] if _is_prerelease(bundle.tag) else []
         github(
             "release",
             "create",

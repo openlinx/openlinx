@@ -1,8 +1,11 @@
 """Verify Crawl file creation within a Workspace."""
 
 import errno
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +24,77 @@ from tests.support.permissions import unwritable_folder
 from tests.support.processes import python_command
 from tests.support.randomness import scripted_choice
 from tests.support.workspace import TempWorkspace
+
+
+def test_creation_refuses_and_preserves_a_replacement_opened_by_sqlite(
+    temp_workspace: TempWorkspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = resolve_workspace(cwd=temp_workspace.root, flag=None, home=temp_workspace.home)
+    destination = workspace.crawls_dir / "20260927-140312-k3f9.sqlite"
+    original = destination.with_name("original.sqlite")
+    foreign = temp_workspace.root / "foreign.sqlite"
+    with closing(sqlite3.connect(foreign)) as connection, connection:
+        connection.execute("CREATE TABLE retained (value TEXT)")
+        connection.execute("INSERT INTO retained VALUES ('foreign data')")
+    before = foreign.read_bytes()
+    sqlite_connect = sqlite3.connect
+
+    def replace_before_open(database: str, *, uri: bool, timeout: float) -> sqlite3.Connection:
+        if not original.exists():
+            destination.rename(original)
+            foreign.rename(destination)
+        return sqlite_connect(database, uri=uri, timeout=timeout)
+
+    with monkeypatch.context() as system:
+        system.setattr(sqlite3, "connect", replace_before_open)
+        with (
+            pytest.raises(OpenLinxError) as caught,
+            create_crawl(
+                replace(new_crawl(workspace), journal_setting="wal"),
+                FakeClock(start=STARTED_AT),
+                Collected(),
+                scripted_choice("k3f9"),
+            ),
+        ):
+            pass
+
+    assert original.read_bytes() == b""
+    assert (destination.is_file(), destination.read_bytes() if destination.exists() else None) == (
+        True,
+        before,
+    )
+    assert (caught.value.code, caught.value.diagnostic.details) == (
+        "crawl_not_writable",
+        {"file": str(destination)},
+    )
+    assert query(destination, "PRAGMA journal_mode") == [("delete",)]
+    assert query(destination, "SELECT value FROM retained") == [("foreign data",)]
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
+def test_creation_preserves_an_existing_sqlite_sidecar(
+    temp_workspace: TempWorkspace, suffix: str
+) -> None:
+    workspace = resolve_workspace(cwd=temp_workspace.root, flag=None, home=temp_workspace.home)
+    workspace.crawls_dir.mkdir(parents=True)
+    file = workspace.crawls_dir / "20260927-140312-k3f9.sqlite"
+    sidecar = file.with_name(file.name + suffix)
+    sidecar.write_bytes(b"belongs to a prior file")
+
+    with (
+        pytest.raises(OpenLinxError) as caught,
+        create_crawl(
+            new_crawl(workspace), FakeClock(start=STARTED_AT), Collected(), scripted_choice("k3f9")
+        ),
+    ):
+        pass
+
+    assert (caught.value.code, caught.value.diagnostic.details) == (
+        "crawl_not_writable",
+        {"file": str(file)},
+    )
+    assert not file.exists()
+    assert sidecar.read_bytes() == b"belongs to a prior file"
 
 
 def test_location_of_a_crawl_file(temp_workspace: TempWorkspace) -> None:

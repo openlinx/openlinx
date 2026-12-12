@@ -1,4 +1,4 @@
-"""Provide fixtures for CLI contract tests."""
+"""Provide isolated Doctor invocations and their loopback URL."""
 
 import sys
 from pathlib import Path
@@ -7,15 +7,6 @@ import pytest
 
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Site
-from tests.support.workspace import TempWorkspace
-
-
-@pytest.fixture
-def shop(temp_workspace: TempWorkspace, monkeypatch: pytest.MonkeyPatch) -> Path:
-    folder = temp_workspace.root / "shop"
-    folder.mkdir()
-    monkeypatch.chdir(folder)
-    return folder
 
 
 @pytest.fixture

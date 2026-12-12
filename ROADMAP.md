@@ -23,7 +23,7 @@ Each milestone ships as a set of OpenSpec changes in `openspec/changes/`. Change
 A deep, local technical crawler for agents. Other tools already ship a crawler with a CLI, an MCP server and a Skill, and a SQLite store or no telemetry alone sets none apart; the open all-in-one SEO suites offer the audit as one capped module on top of a paid data API. The roadmap targets these capabilities.
 - **Your crawl is a database:** arbitrary read-only SQL over a public, versioned schema, with every Issue reproducible by a query. Each Crawl is a SQLite file with a documented schema ([ADR-0002](docs/adr/0002-sqlite-crawl-store-public-schema.md)). The planned `linx sql` Command will support reads while a background Crawl writes.
 - **A contract-tested CLI for agents:** one JSON result per Command, a registry of diagnostics and error codes, and cursor paging.
-- **Local diff and crawl continue:** 060 will let a stopped or interrupted Crawl continue where it ended. Crawl Diff (v0.2) will compare two local crawl files.
+- **Local diff and crawl continue:** The candidate can resume a stopped or interrupted Crawl from its saved state. Crawl Diff (v0.2) will compare two local crawl files.
 - **Built for large sites, with no page cap:** a full crawl of every URL in Scope, never a sample, at the scale target of about 500k URLs. Checking 50 pages is a commodity; a complete crawl of a large site, run in the background for hours and queried while it runs, is the job. The frontier lives in the crawl file. The post-release 026 soak test will measure memory at the scale target.
 - **No account, no paid API keys, no telemetry, no LLM calls** ([ADR-0004](docs/adr/0004-tool-never-calls-an-llm.md)).
 
@@ -31,8 +31,11 @@ We deliberately do not claim these as unique: the MCP server, the Skill, the CI 
 
 ## v0.1: first public pre-release
 
-The foreground Crawl in Follow links mode from a single URL Seed already records a crawl file
-and supports both Issues Commands. List and Sitemap modes belong to the
+The [unpublished candidate](docs/releases/v0.1.0rc1.md) supports foreground
+and detached Crawls from a single URL Seed in Follow links mode.
+The table distinguishes implementation from acceptance. See the
+[development checkpoint](docs/development-state.md#release-checkpoint)
+for the source revisions and checks. List and Sitemap modes belong to the
 [024 draft for v0.2](openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
 
 | # | Change | Capabilities (specs) | Commands | Status |
@@ -47,13 +50,13 @@ and supports both Issues Commands. List and Sitemap modes belong to the
 | 022 | `022-add-fetch-policy` | `fetching` | `crawl` fetch flags | All 156 tasks complete and [archived](openspec/changes/archive/2026-11-18-022-add-fetch-policy/tasks.md) in [PR #42](https://github.com/openlinx/openlinx/pull/42). |
 | 023 | `023-fix-code-audit` | `workspace`, `cli-contract`, `crawl-store`, `crawling` (modified) | existing Commands | merged and archived |
 | | `rename-crawl-mode-links` | `crawling`, `crawl-store` (modified) | `crawl`, `status`, `summary`, `schema` | Follow links mode reports `links` and supports earlier crawl files. [Archived tasks](openspec/changes/archive/2026-12-06-rename-crawl-mode-links/tasks.md). |
-| 030 | `030-add-page-data` | `page-data` | none (data only) | Page data used by Rules in main. [PR #85](https://github.com/openlinx/openlinx/pull/85) covers meta refresh. Links layout, writer-capacity proof and whole-change review remain open. |
+| 030 | `030-add-page-data` | `page-data` | none (data only) | The candidate uses Links layout C. The Writer measurements are recorded. Final review and integration checks remain open. |
 | 040 | `040-add-rules` | `rules` | `rules` | All 42 Rules and saved and live Issue readers in main through [PR #83](https://github.com/openlinx/openlinx/pull/83). Health Score merged in [PR #84](https://github.com/openlinx/openlinx/pull/84). [Archived tasks](openspec/changes/archive/2026-11-28-040-add-rules/tasks.md) and [Rules specification](openspec/specs/rules/spec.md). |
-| 050 | `050-add-query-and-segments` | `querying` | `summary`, `pages`, `page`, `issues`, `sql` | Both Issues Commands, read-only `sql`, `summary`, `page` and filtered and sorted `pages` are in main. Affected URL filtering and sorting and v0.1 acceptance remain open. |
-| 026 | `026-add-parse-pool` | `crawl-performance` | none | Main prepares Pages in-process. Integrate the pool and qualify bounded shutdown and the 10k HTTP run for v0.1. |
-| 060 | `060-add-crawl-control` | `crawl-control` | `crawl --detach` (Follow links mode), `status`, `stop`, `resume` | Foreground `stop` and heartbeat-backed `status` are in main. Interrupted recovery, CLI `resume`, `crawl --detach` and cross-platform acceptance remain open. |
-| 080 | `080-add-agent-skill` | `agent-skill`, `diagnostics` | `skill install`, `doctor` | draft, v0.1 min |
-| 085 | [`085-add-release`](openspec/changes/085-add-release/tasks.md) | tag, wheel, Skill and native smoke | none (release workflow) | in progress |
+| 050 | `050-add-query-and-segments` | `querying` | `summary`, `pages`, `page`, `issues`, `sql` | The candidate adds filtering and sorting for Affected URLs. Cross-platform acceptance remains open. |
+| 026 | `026-add-parse-pool` | `crawl-performance` | none | The candidate prepares Pages in a process pool. The 10k HTTP results are recorded. D6 comparisons and shutdown checks remain open. |
+| 060 | `060-add-crawl-control` | `crawl-control` | `crawl --detach` (Follow links mode), `status`, `stop`, `resume` | The candidate includes Detach, Stop, Resume and interrupted-run recovery. Concurrent control and native acceptance remain open. |
+| 080 | `080-add-agent-skill` | `agent-skill`, `diagnostics` | `skill install`, `doctor` | The candidate includes both Commands. Skill preservation, proxy handling and the Claude Code walkthrough remain open. |
+| 085 | [`085-add-release`](openspec/changes/085-add-release/tasks.md) | tag, wheel, Skill and native smoke | none (release workflow) | Packaging and native smoke checks exist. The final revision, release settings, publication and verification remain open. |
 
 085 will publish v0.1 to PyPI for installation with `uv tool install` or `pipx`. The install scripts come with 100 in v0.2.
 

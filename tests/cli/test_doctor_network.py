@@ -1,9 +1,13 @@
 """Measure Doctor against real loopback connections and the OS probe boundaries."""
 
 import asyncio
+import errno
+import os
+import socket
 import ssl
 import sys
 from pathlib import Path
+from select import select
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -182,6 +186,93 @@ def test_proxy_from_the_environment_is_reported_and_redacted(
         "url": f"http://alice:***@127.0.0.1:{port}",
     }
     assert proxy.requests == ()
+
+
+@pytest.mark.parametrize("fallback", ["direct", "environment", "unreadable", "unreadable_implicit"])
+def test_unknown_workspace_route_opens_no_connection(
+    monkeypatch: pytest.MonkeyPatch, fallback: str
+) -> None:
+    settings = Path.cwd() / "openlinx.toml"
+    with socket.socket() as origin, socket.socket() as proxy:
+        for listener in (origin, proxy):
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+        origin_url = f"http://127.0.0.1:{origin.getsockname()[1]}/"
+        proxy_url = f"http://127.0.0.1:{proxy.getsockname()[1]}"
+        configured = f'[crawl]\nproxy = "{proxy_url}"\n'
+        settings.write_text(configured, encoding="utf-8")
+        if fallback == "environment":
+            monkeypatch.setenv("HTTP_PROXY", proxy_url)
+        workspace_args = () if fallback == "unreadable_implicit" else ("--workspace", ".")
+        args = ("doctor", "--url", origin_url, *workspace_args)
+
+        control = run_cli(*args)
+        assert control.exit_code == 0, control.stderr
+        assert _check(control, "network")["details"]["proxy"]["source"] == "settings"
+        assert select([origin, proxy], [], [], 0)[0] == [proxy]
+        client, _ = proxy.accept()
+        client.close()
+
+        if fallback.startswith("unreadable"):
+            stat = os.stat
+
+            def deny_settings_stat(
+                path: str | bytes | int | os.PathLike[str] | os.PathLike[bytes],
+                *,
+                dir_fd: int | None = None,
+                follow_symlinks: bool = True,
+            ) -> os.stat_result:
+                if not isinstance(path, int) and Path(os.fsdecode(path)) == settings:
+                    raise PermissionError(errno.EACCES, "Access denied", str(settings))
+                return stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+            monkeypatch.setattr(os, "stat", deny_settings_stat)
+        else:
+            settings.write_text(configured + "concurrency = 0\n", encoding="utf-8")
+        result = run_cli(*args)
+
+        assert select([origin, proxy], [], [], 0)[0] == [], "Doctor attempted an unknown route"
+
+    report = result.json()
+    assert (result.exit_code, report["status"], len(report["checks"])) == (1, "fail", 11)
+    (error,) = result.stderr_json_lines()
+    assert (error["level"], error["code"]) == ("error", "doctor_checks_failed")
+    workspace = _check(result, "workspace")
+    assert workspace["status"] == "fail"
+    if fallback == "unreadable_implicit":
+        assert workspace["details"] == {"path": None, "source": None, "exists": None}
+        assert str(settings) in workspace["message"]
+    assert _check(result, "wal")["details"] == {"setting": None, "journal_mode": None}
+    network = _check(result, "network")
+    assert network["status"] == "warn"
+    assert "workspace" in (network["hint"] or "").lower()
+    assert network["details"] == {
+        "url": origin_url,
+        "elapsed_ms": None,
+        "proxy": {"source": None, "url": None},
+    }
+    assert _check(result, "tls")["status"] == "warn"
+    assert "not checked" in _check(result, "tls")["message"]
+
+
+def test_a_blocked_data_directory_does_not_hide_the_configured_proxy() -> None:
+    (Path.cwd() / ".openlinx").write_bytes(b"occupied")
+    with socket.socket() as proxy:
+        proxy.bind(("127.0.0.1", 0))
+        proxy.listen()
+        proxy_url = f"http://127.0.0.1:{proxy.getsockname()[1]}"
+        (Path.cwd() / "openlinx.toml").write_text(
+            f'[crawl]\nproxy = "{proxy_url}"\n', encoding="utf-8"
+        )
+        result = run_cli("doctor", "--url", f"http://127.0.0.1:{closed_port()}/")
+
+        assert select([proxy], [], [], 0)[0] == [proxy]
+    assert result.exit_code == 1
+    assert _check(result, "workspace")["status"] == "fail"
+    assert _check(result, "network")["details"]["proxy"] == {
+        "source": "settings",
+        "url": proxy_url,
+    }
 
 
 def test_no_proxy_excludes_target(fixture_site: StartSite, monkeypatch: pytest.MonkeyPatch) -> None:

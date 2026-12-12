@@ -68,7 +68,7 @@ Join predicates with `and` to require every predicate to match.
 
 | Operator | Example expression |
 |---|---|
-| `=` | `is_internal = true` |
+| `=` | `canonical_relative = true` |
 | `!=` or `<>` | `status_code != 200` or `status_code <> 200` |
 | `<` | `word_count < 300` |
 | `<=` | `crawl_depth <= 2` |
@@ -108,6 +108,10 @@ and `--workspace` select the Crawl. The default format is JSON, with
 
 Completed or stopped Crawls read the recorded Issues. Running, failed and
 interrupted Crawls evaluate Issues against the committed rows on each call.
+If the filtered list gains, loses or reorders a Rule between pages,
+`linx issues` returns `invalid_cursor`. Repeat the same query without
+`--cursor` to read the updated list while the Crawl continues.
+Counts can change between pages if the filtered Rule IDs stay in the same order.
 
 ## List Affected URLs of a Rule
 
@@ -165,8 +169,9 @@ linx sql --file report.sql --crawl 20260927-140312-k3f9
 ```
 
 Supply exactly one query argument or `--file PATH`. Query files use UTF-8 and
-may start with a byte-order mark. A relative file path starts at the current
-folder. [Crawl selection](crawl-store.md#selecting-a-crawl) uses `--workspace`
+may start with a byte-order mark. The query keeps line endings inside SQL
+literals. A relative file path starts at the current folder.
+[Crawl selection](crawl-store.md#selecting-a-crawl) uses `--workspace`
 and `--crawl`. By default it selects the Crawl that started last.
 
 The Store opens the Crawl read-only. It accepts one read-only `SELECT` or

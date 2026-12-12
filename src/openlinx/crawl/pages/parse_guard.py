@@ -11,6 +11,7 @@ from contextlib import suppress
 from multiprocessing.connection import _ConnectionBase, wait
 from multiprocessing.process import BaseProcess
 from pathlib import Path
+from subprocess import Popen, TimeoutExpired
 from time import monotonic
 from typing import Any
 
@@ -19,7 +20,7 @@ import psutil
 from openlinx.clock import SystemClock
 
 if sys.platform != "win32":
-    from openlinx.crawl.pages.parse_launch import PosixWorker
+    from openlinx.crawl.pages.parse_launch import PosixWorker, start_posix_guard
 else:
     from openlinx.crawl.pages.parse_launch import WindowsChild
 
@@ -128,11 +129,13 @@ def _guard(commands: _PipeEnd, identity: Owner, lease: _PipeEnd | None) -> None:
     """End workers even if the owner leaves open, inherited pipe endpoints."""
     if sys.platform != "win32":
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-        os.setpgid(0, 0)
 
     owner = _same_process(*identity)
     workers: dict[int, psutil.Process] = {}
     try:
+        if sys.platform == "win32":
+            # Advisory only. Close can skip the command loop while bootstrap is stalled.
+            commands.send_bytes(b"ready")
         while owner is not None and _alive(owner):
             if not commands.poll(_POLL_SECONDS):
                 continue
@@ -166,7 +169,7 @@ class Guard:
     def __init__(self, clock: SystemClock) -> None:
         self._clock = clock
         self.owner: Owner = (os.getpid(), _start_time(psutil.Process()))
-        self._process: BaseProcess | None = None
+        self._process: BaseProcess | Popen[bytes] | None = None
         self._commands: _PipeEnd | None = None
         self._lease: _PipeEnd | None = None
         self._transaction = asyncio.Lock()
@@ -174,32 +177,34 @@ class Guard:
     async def start(self) -> None:
         spawn = multiprocessing.get_context("spawn")
         commands, reader = spawn.Pipe()
-        lease_reader = None
-        if sys.platform != "win32":
-            lease_reader, self._lease = spawn.Pipe(duplex=False)
-            child = spawn.Process
-        else:
-            child = WindowsChild
-        process = child(
-            target=_guard,
-            args=(reader, self.owner, lease_reader),
-            name="parse-worker-guard",
-            daemon=True,
-        )
         try:
-            with self._clock.off_loop():
-                await asyncio.to_thread(process.start)
+            if sys.platform != "win32":
+                lease_reader, self._lease = spawn.Pipe(duplex=False)
+                with lease_reader, self._clock.off_loop():
+                    self._process = await asyncio.to_thread(
+                        start_posix_guard, reader.fileno(), lease_reader.fileno(), self.owner
+                    )
+            else:
+                process = WindowsChild(
+                    target=_guard,
+                    args=(reader, self.owner, None),
+                    name="parse-worker-guard",
+                    daemon=True,
+                )
+                try:
+                    with self._clock.off_loop():
+                        await asyncio.to_thread(process.start)
+                except Exception:
+                    process.close()
+                    raise
+                self._process = process
         except Exception:
             commands.close()
-            process.close()
             self._close_lease()
             raise
         finally:
             reader.close()
-            if sys.platform != "win32" and lease_reader is not None:
-                lease_reader.close()
         self._commands = commands
-        self._process = process
         if sys.platform != "win32":
             await self._exchange("ready", 0, 0.0)
 
@@ -214,14 +219,17 @@ class Guard:
             return WindowsChild(target=target, args=args, name=name, daemon=True)
 
     async def enroll(self, pid: int) -> None:
-        try:
-            born = _start_time(psutil.Process(pid))
-        except psutil.NoSuchProcess:
-            return
-        await self._exchange("add", pid, born)
+        # Windows enlists the child in its Job at CreateProcessW, before Python.
+        if sys.platform != "win32":
+            try:
+                born = _start_time(psutil.Process(pid))
+            except psutil.NoSuchProcess:
+                return
+            await self._exchange("add", pid, born)
 
     async def remove(self, pid: int) -> None:
-        await self._exchange("remove", pid, 0.0)
+        if sys.platform != "win32":
+            await self._exchange("remove", pid, 0.0)
 
     async def _exchange(self, action: str, pid: int, started: _StartTime) -> None:
         async with self._transaction:
@@ -234,9 +242,12 @@ class Guard:
         if commands is None or process is None:
             raise RuntimeError("The parse guard was not started.")
         commands.send((action, pid, started))
-        ready = wait([commands, process.sentinel], _CONTROL_SECONDS)
-        if commands not in ready or commands.recv_bytes() != b"ok":
-            raise RuntimeError(f"The parse guard did not acknowledge {action}.")
+        try:
+            if commands.poll(_CONTROL_SECONDS) and commands.recv_bytes() == b"ok":
+                return
+        except (EOFError, OSError):
+            pass
+        raise RuntimeError(f"The parse guard did not acknowledge {action}.")
 
     def _close_lease(self) -> None:
         if self._lease is not None:
@@ -248,13 +259,23 @@ class Guard:
         if process is None or commands is None:
             return
         self._close_lease()
-        with suppress(OSError):
-            commands.send(("close", 0, 0.0))
-        commands.close()
+        with commands, suppress(OSError):
+            if isinstance(process, BaseProcess) and not commands.poll():
+                if process.exitcode is None:
+                    process.kill()
+            else:
+                commands.send(("close", 0, 0.0))
         with self._clock.off_loop():
             await asyncio.to_thread(self._join, process)
 
-    def _join(self, process: BaseProcess) -> None:
+    def _join(self, process: BaseProcess | Popen[bytes]) -> None:
+        if isinstance(process, Popen):
+            try:
+                process.wait(_CONTROL_SECONDS)
+            except TimeoutExpired:
+                process.kill()
+                process.wait(_CONTROL_SECONDS)
+            return
         if not wait_for_exit(process, self._clock.monotonic() + _CONTROL_SECONDS, self._clock):
             process.kill()
             if not wait_for_exit(process, self._clock.monotonic() + _CONTROL_SECONDS, self._clock):

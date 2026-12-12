@@ -2,26 +2,46 @@
 
 ## Release checkpoint
 
-The public release baseline is `c0162dc3` (6 December 2026). Follow links mode
-reads earlier Crawl files, `pages --sort` supports keyset paging and foreground
-`status` reads persisted heartbeat counters and timings. All nine platform and
-Python combinations passed. [Merged changes](https://github.com/openlinx/openlinx/compare/4cff0fc3...c0162dc3) · [CI](https://github.com/openlinx/openlinx/actions/runs/47593299970)
+**12 December 2026 · v0.1.0rc1 is unpublished.** Start with the
+[first contribution guide](../CONTRIBUTING.md#first-contribution) and
+[release notes](releases/v0.1.0rc1.md). Run `git status -sb` and
+`git log -1 --oneline` before choosing work. A task can be implemented
+on a candidate branch while its acceptance checkbox remains open.
 
-The 10 December scope moves both full 500k-URL Crawls and worker tuning after
-v0.1. The 10k HTTP comparison and the independent Writer check on 20k Pages
-remain in the release plan. [Release scope](../ROADMAP.md)
+| Revision | What the evidence covers |
+|---|---|
+| Public `main` at `c0162dc3` | [CI](https://github.com/openlinx/openlinx/actions/runs/47593299970) passed all nine combinations of Linux, macOS and Windows with Python 3.12–3.14. |
+| Candidate source `af9c3a71` | [Run 48820963170, attempt 1](https://github.com/openlinx/openlinx/actions/runs/48820963170/attempts/1) built twice and tested the same installed wheel on three systems. The full tests failed in five jobs. The macOS 3.13 job never started. |
+| Platform fixes at `6a391898` | The local Linux check passed with 3,970 tests passed and 42 skipped. The new revision still needs the native matrix. |
+| Subsequent Store work | The Writer benchmark checks WAL and page size. Focused tests passed. The full check for the integrated source is pending. |
 
-The release candidate runs Page preparation in a process pool by default. It
-adds detached Crawls, Resume, filters and sorting for Affected URLs, Doctor and
-Skill installation. New Crawl files use a `WITHOUT ROWID` Links table with an
-index on `(target_url_id, type)`. Configuration and Scope planning live in
-`openlinx.services.crawl_planning`. The Crawl service owns the Writer claim,
-Engine execution and finalization. [Crawl control](crawl-control.md) · [Storage schema](schema.md)
+### Work remaining for v0.1
 
-The public changes and coverage below refer to the 6 December baseline.
-The release candidate has its own acceptance tasks for the 10k HTTP Crawl,
-Writer capacity and testing one wheel on Windows, macOS and Linux.
-[Release acceptance](../openspec/changes/085-add-release/tasks.md)
+| Area | Check the task and evidence |
+|---|---|
+| [026 Page preparation](../openspec/changes/026-add-parse-pool/tasks.md) and [030 Page data](../openspec/changes/030-add-page-data/tasks.md) | The [10k HTTP and Writer measurements](benchmarks.md) are separate from the incomplete D6 comparison. Verify the integrated Store changes, repeat the comparison on a stable host and finish the physical Windows console checks. The ~500k-URL runs and tuning follow publication. |
+| [050 Query](../openspec/changes/050-add-query-and-segments/tasks.md) and [060 Crawl control](../openspec/changes/060-add-crawl-control/tasks.md) | Confirm native coverage for the final revision. Cover concurrent Stop and Resume and verify cursor and filter boundaries. |
+| [080 Skill and Doctor](../openspec/changes/080-add-agent-skill/tasks.md) | Check preservation of existing Skills and proxy routing with invalid settings. The Codex walkthrough is recorded. Claude Code still needs its own walkthrough. |
+| [085 Release](../openspec/changes/085-add-release/tasks.md) | Check recovery of a prerelease draft, repeat qualification for the final source, verify tag protection and trusted publishing and follow the [release checklist](releasing.md). |
+
+## Where to verify progress
+
+Use [README](../README.md) and `linx commands` for available behaviour, the
+[Roadmap](../ROADMAP.md) for release scope, and the OpenSpec task files for
+outstanding work. Check [public main](https://github.com/openlinx/openlinx/tree/main)
+and [pull requests](https://github.com/openlinx/openlinx/pulls) for merged work,
+[Actions](https://github.com/openlinx/openlinx/actions) for the checks on the
+specific revision, and [Releases](https://github.com/openlinx/openlinx/releases)
+for published releases. Before continuing a stream, read
+[AGENTS.md](../AGENTS.md), [CONTRIBUTING.md](../CONTRIBUTING.md) and
+[CONTEXT.md](../CONTEXT.md), then confirm its actual HEAD, diff and tasks.
+
+## Historical checkpoints
+
+The 022 checkpoint was verified on 2026-11-18. Other stream checkpoints date
+from 2026-11-15. The records below describe those checkpoints.
+
+### Public main on 6 December 2026
 
 [PR #83](https://github.com/openlinx/openlinx/pull/83) merged at `457a6d14`
 on 2026-11-28. The foreground Crawl records the catalogue of 42 built-in
@@ -56,23 +76,6 @@ contains 24 requirements and 140 scenarios.
 | [060 Crawl control](../openspec/changes/060-add-crawl-control/tasks.md) | Writer ownership tasks 0.1–0.10 merged in [PR #82](https://github.com/openlinx/openlinx/pull/82). Foreground `stop` and heartbeat-backed `status` are in main. Interrupted recovery, public `resume`, `crawl --detach` and group acceptance remain open. |
 | [080 Agent Skill](../openspec/changes/080-add-agent-skill/tasks.md) | The v0.1 Skill installation and `doctor` Commands are planned. |
 | [085 release](../ROADMAP.md#what-each-change-owns) | The v0.1 packaging and publication workflow is planned. |
-
-## Where to verify progress
-
-Use [README](../README.md) and `linx commands` for available behaviour, the
-[Roadmap](../ROADMAP.md) for release scope, and the OpenSpec task files for
-outstanding work. Check [public main](https://github.com/openlinx/openlinx/tree/main)
-and [pull requests](https://github.com/openlinx/openlinx/pulls) for merged work,
-[Actions](https://github.com/openlinx/openlinx/actions) for the checks on the
-specific revision, and [Releases](https://github.com/openlinx/openlinx/releases)
-for published releases. Before continuing a stream, read
-[AGENTS.md](../AGENTS.md), [CONTRIBUTING.md](../CONTRIBUTING.md) and
-[CONTEXT.md](../CONTEXT.md), then confirm its actual HEAD, diff and tasks.
-
-## Historical checkpoints
-
-The 022 checkpoint was verified on 2026-11-18. Other stream checkpoints date
-from 2026-11-15. The records below describe those checkpoints.
 
 ### Main and active streams
 

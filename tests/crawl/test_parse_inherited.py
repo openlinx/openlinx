@@ -39,19 +39,28 @@ class _WorkerId(msgspec.Struct, frozen=True):
 
 
 def _pid(tree: LexborHTMLParser, page: PageInput, config: _Options) -> _WorkerId:
-    if sys.platform != "win32" and page.url.endswith("/held"):
+    if sys.platform != "win32" and page.url.endswith(("/held", "/die")):
         child = os.fork()
         if child == 0:
             threading.Event().wait(15)
             os._exit(0)
         (config.folder / "holder").write_text(str(child), encoding="ascii")
+        if page.url.endswith("/die"):
+            os._exit(7)
         threading.Event().wait(15)
     return _WorkerId(os.getpid())
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Fork inherits the worker's descriptors")
-async def test_a_worker_over_its_deadline_is_replaced_while_a_child_holds_its_pipe(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("path", "error"),
+    [
+        pytest.param("/held", "parse_timeout", id="deadline"),
+        pytest.param("/die", "worker_crashed", id="exit"),
+    ],
+)
+async def test_worker_failure_is_contained_while_a_child_holds_its_pipe(
+    tmp_path: Path, path: str, error: str
 ) -> None:
     hook = extractor("worker_id", _pid, _Options(tmp_path))
     pool = PoolExecutor(1, deadline=1)
@@ -61,17 +70,20 @@ async def test_a_worker_over_its_deadline_is_replaced_while_a_child_holds_its_pi
         was = await asyncio.wait_for(pool.prepare(_URL, _RESPONSE), 10)
         first = hook.output(dict(was.outputs))
         assert first is not None
+        original = psutil.Process(first.pid)
         failed = await asyncio.wait_for(
-            pool.prepare(NormalizedUrl("http://127.0.0.1/held"), _RESPONSE), 10
+            pool.prepare(NormalizedUrl(f"{_URL.rstrip('/')}{path}"), _RESPONSE), 10
         )
-        assert failed.parse_error == "parse_timeout"
         holder = psutil.Process(int((tmp_path / "holder").read_text(encoding="ascii")))
         holder.create_time()
+        assert failed.parse_error == error
         prepared = await asyncio.wait_for(pool.prepare(_URL, _RESPONSE), 3)
         after = hook.output(dict(prepared.outputs))
         assert after is not None
         assert after.pid != first.pid
+        assert not original.is_running()
         assert holder.is_running()
+        assert holder.status() != psutil.STATUS_ZOMBIE
     finally:
         if holder is not None:
             with suppress(psutil.NoSuchProcess):

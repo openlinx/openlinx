@@ -12,7 +12,7 @@ Each Crawl is one SQLite file in the `crawls/` folder of the Workspace's data fo
 ```
 
 - The file name is the crawl id followed by `.sqlite`.
-- The file holds everything the Crawl recorded, with the public schema of [schema.md](schema.md), so it can be copied, archived or attached to a bug report on its own.
+- The Crawl uses the public schema of [schema.md](schema.md). Copy the `.sqlite` file on its own once the Crawl is closed and SQLite has checkpointed any WAL changes. Use SQLite's backup API for a consistent copy of a live Crawl.
 - Every new file is built from the schema the tool declares, and a test checks that its tables and columns are exactly the documented ones.
 
 ## Crawl ids
@@ -176,7 +176,9 @@ exclusively. An existing lock file, including one created by a racing process,
 makes creation draw another id before touching SQLite. A detached child opens the
 writer claim for the parent's reserved id and creates the SQLite file exclusively.
 If that crawl file already exists it reports `crawl_id_taken` (exit 5). Other claim
-callers open the existing lock file, creating it if absent.
+callers create an absent lock file exclusively. An existing lock file must be a
+regular file with one link. The claim verifies that its locked descriptor still
+matches the path. An unsafe lock file is refused as `crawl_not_writable`.
 
 `CrawlFile` holds an id and path, and selection records the resolved path and
 filesystem identity. The claim context owns the lock descriptor. `start_crawl`
@@ -239,6 +241,8 @@ can use that lock file once the operating system releases the claim.
   The replay checks what it can: a unit that raises, returns a different result or changes a different number of rows when it runs again ends the writer with no commit, because its caller already holds the first result. The failing unit's caller still gets its own error; later callers get `CrawlWriterClosedError`, caused by a `CrawlWriterReplayError` that names the unit and what differed. A file-level error inside a unit, such as a full disk, usually meets the replay again, so it ends the writer too. No test can check the contract for every unit, so the review of every change that adds units checks it.
 
   Two mistakes are refused at a unit's first run, before any replay needs them. A result that compares by identity, such as the `CursorResult` that `execute` returns, or a tuple, list, set, frozenset or dict holding one, fails the unit's caller with a `TypeError` that names the unit; the unit leaves no change, as a failing unit does. An enumeration member is a value. A unit that commits the writer's transaction ends the writer with a `RuntimeError` that names the unit: what it committed stays, its later changes are rolled back, the Futures of the units its commit made durable resolve, and later units fail with `CrawlWriterClosedError`; when that commit fails, nothing of the batch is in the file, and their Futures fail too, also when the unit rolled back after its failed commit. A unit that rolls back the transaction before any commit fails as a failing unit, with a `RuntimeError` that names it, raised from the unit's own error when it raised one: the batch before it runs again and is committed, and the writer goes on.
+
+  A unit leaves transaction control to the Writer. If SQLite ends the transaction and the Writer cannot establish its outcome, the Writer stops. Pending Futures fail and the batch is left as SQLite recorded it.
 - **Waiting for a unit, or submitting it.**
   - `run(unit)`, or `await run_async(unit)`, returns the unit's result once it has run, which may be before its commit. A `TempUnit` reads the Crawl and writes to the Writer connection's TEMP database. It runs in its own deferred transaction and returns after commit. In WAL mode a Stop can write to the Crawl during that work.
   - `await run_async(unit, commit=True)` returns after commit. The inlink pass uses it to publish all counts before Issues. At the end of the run the Crawl also uses it to check for a late Stop and sample the Clock while it holds the final write lock.
@@ -316,7 +320,7 @@ A new crawl file gets its SQLite journal mode once, when it is created, and `cra
 Every crawl file records its schema version twice: in `crawl.schema_version` and in SQLite's `user_version`, which a tool reads before any table.
 - **A file from a newer tool is refused** with `crawl_schema_too_new` (exit code 6), with `details.file_schema_version` and `details.tool_schema_version`, and the file is left unchanged. The hint says to upgrade.
 - **No upgrades before v0.1.** Until the first release the schema is not yet public and stays at version `1`: changes edit the tables directly, and a crawl file made by an earlier development build may fail as `crawl_file_invalid`; crawl again. From v0.1 on, every schema change adds 1 to the version and brings an in-place upgrade of older files.
-- **Original Rules preview.** A file with the original 18-Rule schema and both recorded Rule snapshots, including the three exact placeholder queries, supports Continue and Issue reads without a migration. The schema still lacks all four Health fields, so there is no stored Health to read. A current file missing those fields is still invalid.
+- **Original Rules preview.** A file with the original 18-Rule schema and both recorded Rule snapshots, including the three exact placeholder queries, supports Issue reads and foreground `linx resume` without a migration. `linx resume --detach` returns `crawl_file_invalid` for this preview. The schema lacks all four Health fields, so there is no stored Health to read. A current file missing those fields is still invalid.
 
 ## Not measured is NULL
 

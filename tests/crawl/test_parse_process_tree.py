@@ -611,7 +611,11 @@ def _windows_bootstrap_case(site: StartSite, folder: Path, phase: str, delivery:
             assert worker_status in (0x10000, signal.SIGTERM), (
                 f"worker exited with {worker_status:#x}"
             )
-            assert guard_status == 0, f"guardian exited with {guard_status:#x}"
+            if phase == "guardian":
+                assert not (folder / "release_guardian").exists()
+                assert guard_status in (0x10000, signal.SIGTERM)
+            else:
+                assert guard_status == 0, f"guardian exited with {guard_status:#x}"
             members = set(json.loads(read_record(folder / "console_pids")))
             assert members == {console.owner_pid, console.broker.pid}
             assert console.broker.wait(timeout=5) == 130
@@ -663,7 +667,6 @@ def _await_windows_interrupt(folder: Path, owner: int, worker: int, worker_pid: 
                     if (folder / "stopping").read_text(encoding="ascii") == "interrupt":
                         stopping_observed_ns = monotonic_ns()
                         deadline = stopping_observed_ns + shutdown_budget_ns
-                        (folder / "release_guardian").touch()
             sleep(0.01)
 
 
@@ -689,52 +692,15 @@ import os
 import sys
 from pathlib import Path
 
-def observe_group_sweep(folder):
-    import psutil
-
-    guardian = os.getpid()
-    process_init = psutil.Process.__init__
-    getpgid = os.getpgid
-
-    def candidates():
-        worker = int((folder / "worker_sitecustomize").read_text(encoding="ascii"))
-        (folder / "swept").touch()
-        return [0, guardian, worker]
-
-    def check(pid):
-        if pid in (0, guardian):
-            (folder / "invalid_sweep_pid").write_text(str(pid), encoding="ascii")
-            raise ProcessLookupError(pid)
-
-    def observe_process(process, pid=None):
-        check(pid)
-        process_init(process, pid)
-
-    def observe_group(pid):
-        check(pid)
-        return getpgid(pid)
-
-    psutil.pids = candidates
-    psutil.Process.__init__ = observe_process
-    os.getpgid = observe_group
-
 if "--multiprocessing-fork" in sys.argv:
     folder = Path(os.environ["OPENLINX_PROBE_BOOTSTRAP"])
     try:
-        # The guardian reads its start payload before the owner can spawn the next child.
-        with (folder / "guard_sitecustomize").open("x", encoding="ascii") as marker:
-            marker.write(str(os.getpid()))
-    except FileExistsError:
-        try:
-            with (folder / "bootstrap_gate").open("rb", buffering=0) as gate:
-                (folder / "worker_sitecustomize").write_text(str(os.getpid()), encoding="ascii")
-                ctypes.PyDLL(None).read(gate.fileno(), ctypes.create_string_buffer(1), 1)
-        finally:
-            # site ignores ordinary exceptions. An unexpected return must abort startup.
-            raise SystemExit("The bootstrap gate returned before worker shutdown.")
-    else:
-        # Model macOS enumeration without looking up PID 0 or inspecting foreign processes.
-        observe_group_sweep(folder)
+        with (folder / "bootstrap_gate").open("rb", buffering=0) as gate:
+            (folder / "worker_sitecustomize").write_text(str(os.getpid()), encoding="ascii")
+            ctypes.PyDLL(None).read(gate.fileno(), ctypes.create_string_buffer(1), 1)
+    finally:
+        # site ignores ordinary exceptions. An unexpected return must abort startup.
+        raise SystemExit("The bootstrap gate returned before worker shutdown.")
 """,
         encoding="utf-8",
     )
@@ -757,11 +723,13 @@ if "--multiprocessing-fork" in sys.argv:
     ):
         try:
             file = Path(_observed(tmp_path / "crawl_file"))
-            guard_pid = int(_observed(tmp_path / "guard_sitecustomize"))
             # The worker reports its identity after opening the reader. Keep the writer
             # open and empty so its native read cannot release the bootstrap gate.
             gate.callback(os.close, _open_bootstrap_gate(fifo))
             worker_pid = int(_observed(tmp_path / "worker_sitecustomize"))
+            guard_pid = 0
+            if sys.platform != "win32":
+                guard_pid = os.getpgid(worker_pid)
             assert worker_pid != guard_pid
             children = psutil.Process(process.pid).children(recursive=True)
             worker = next(child for child in children if child.pid == worker_pid)
@@ -799,9 +767,6 @@ if "--multiprocessing-fork" in sys.argv:
                 stderr_text = (tmp_path / "stderr").read_text(encoding="utf-8", errors="replace")
                 error.add_note(f"Process stderr:\n{stderr_text[-8192:]}")
                 raise
-            assert (tmp_path / "swept").exists(), "the guardian did not sweep for workers"
-            unexpected = tmp_path / "invalid_sweep_pid"
-            assert not unexpected.exists(), f"the guardian inspected PID {unexpected.read_text()}"
             record = crawl_row(file)
             if second_interrupt:
                 assert (record["state"], record["stop_reason"]) == ("running", None)
@@ -813,3 +778,72 @@ if "--multiprocessing-fork" in sys.argv:
         finally:
             _cleanup_interrupted_tree(process, children)
     _assert_recovery_pages(fixture_site, tmp_path / "recovery")
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(sys.platform not in {"linux", "darwin"}, reason="Uses POSIX signals and a FIFO")
+@pytest.mark.parametrize("abrupt", [False, True], ids=["stop", "owner-death"])
+def test_guardian_is_independent_of_application_bootstrap(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, tmp_path: Path, abrupt: bool
+) -> None:
+    site = fixture_site(Site(routes={"/": Page(body="Bootstrap")}))
+    fifo = tmp_path / "guard_gate"
+    if sys.platform != "win32":
+        os.mkfifo(fifo)
+    (tmp_path / "sitecustomize.py").write_text(
+        """
+import os
+from pathlib import Path
+
+if os.environ.get("OPENLINX_TEST_SPAWN_NAME") == "parse-worker-guard":
+    folder = Path(__file__).parent
+    with (folder / "guard_gate").open("rb", buffering=0) as gate:
+        (folder / "guard_in_site").write_text(str(os.getpid()), encoding="ascii")
+        gate.read(1)
+""",
+        encoding="utf-8",
+    )
+    argv, env = _fixture_command(site.url("/"), tmp_path, "guardian_bootstrap")
+    # Keep the original multiprocess preparation above the pipe's capacity.
+    long_paths = [str(tmp_path / f"{index:04d}" / ("x" * 176)) for index in range(340)]
+    env["PYTHONPATH"] = os.pathsep.join([str(tmp_path), env["PYTHONPATH"], *long_paths])
+    children: list[psutil.Process] = []
+    with (
+        subprocess.Popen(
+            argv,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as process,
+        ExitStack() as gate,
+    ):
+        try:
+            file = Path(_observed(tmp_path / "crawl_file"))
+            # Keep both ends open even when no child enters sitecustomize.
+            if sys.platform != "win32":
+                gate.callback(os.close, os.open(fifo, os.O_RDONLY | os.O_NONBLOCK))
+                gate.callback(os.close, os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            deadline = monotonic() + 5
+            while not ((tmp_path / "blocked").exists() or (tmp_path / "guard_in_site").exists()):
+                assert monotonic() < deadline, "No parse child reached its bootstrap barrier"
+                sleep(0.01)
+            children = psutil.Process(process.pid).children(recursive=True)
+            states = "SELECT url, fetch_state, parsed FROM urls"
+            expected = [(site.url("/"), "queued", 0)]
+            while query(file, states) != expected:
+                assert monotonic() < deadline
+                sleep(0.01)
+            process.send_signal(signal.SIGINT)
+            assert _observed(tmp_path / "stopping") == "interrupt"
+            if abrupt:
+                process.send_signal(signal.SIGINT)
+            assert process.wait(timeout=2 if abrupt else 14) == 130
+            _ended(children, 10)
+            assert not (tmp_path / "guard_in_site").exists()
+            record = crawl_row(file)
+            if not abrupt:
+                assert (record["state"], record["stop_reason"]) == ("stopped", "interrupt")
+            assert query(file, states) == expected
+        finally:
+            _cleanup_interrupted_tree(process, children)

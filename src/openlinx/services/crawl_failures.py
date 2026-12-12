@@ -16,6 +16,7 @@ from openlinx.output.codes import (
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.store.failures import write_failure_cause
 from openlinx.store.records import CrawlFile, StopReason
+from openlinx.store.redaction import SecretValues
 
 
 def _seed_unreachable(
@@ -58,19 +59,26 @@ NETWORK_FAILURES: Mapping[
 }
 
 
-def write_failed(crawl_file: CrawlFile, cause: BaseException | None) -> OpenLinxError:
+def write_failed(
+    crawl_file: CrawlFile, cause: BaseException | None, secrets: SecretValues
+) -> OpenLinxError:
     # A file another connection holds is reported as the writer raised it (exit 5).
     if isinstance(cause, OpenLinxError):
         return cause
     if cause is not None:
         cause = write_failure_cause(cause)
-    error = f"{type(cause).__name__}: {cause}"
+    reason = str(cause)
+    # Outcomes has already masked the per-URL failure in this error.
+    recording_failed = isinstance(cause, RecordingFailedError)
+    if not recording_failed:
+        reason = secrets.redact(reason)
+    error = f"{type(cause).__name__}: {reason}"
     details = {"crawl_file": str(crawl_file.path), "error": error}
-    if isinstance(cause, RecordingFailedError):
+    if recording_failed:
         # Rows that fail for one URL after another are a bug, which free space would not fix.
         return OpenLinxError(
             CRAWL_WRITE_FAILED,
-            f"{cause}, so the Crawl ended failed.",
+            f"{reason}, so the Crawl ended failed.",
             hint="Rows that fail for one URL after another come from a bug in a handler or in "
             f"{PRODUCT_NAME} itself: the record_failed warning names the first URL. Once it is "
             f"fixed, continue the Crawl with: {_resume(crawl_file)}",

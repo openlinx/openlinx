@@ -211,13 +211,13 @@ The `urls` table is the queue, and nothing else is: a URL leaves `queued` only i
 
 - no Page is half-recorded: every URL that a Page with `parsed` = 1 links to has its row
 - every URL that was in flight, or not yet requested, is still `queued`
-- the crawl file stays `running`, which `060` reports as `interrupted`
+- the crawl file stays `running` until a control Command confirms that the writer claim is free and records `interrupted`
 
 ### Continuing a Crawl
 
-The Crawl Service continues a `stopped` or `failed` Crawl using its recorded settings and
-fresh secret inputs. The `linx resume` Command, including support for `interrupted` Crawls,
-is planned in `060` and is not implemented yet. A continue:
+Use [`linx resume`](crawl-control.md#resume-a-crawl) to continue a `stopped`,
+`failed` or `interrupted` Crawl with its recorded settings and fresh secret
+inputs. The Crawl Service takes these steps.
 
 1. builds the Crawl from the file: the `[crawl]` settings from `crawl.config`, the Scope from `crawl.scope` and the Seed from `seeds`, none of them decided again
 2. in one unit, sets `crawl.state` back to `running` with `stop_reason` NULL, writes the settings it runs with into `crawl.config`, and queues again every `error` URL and every URL skipped as `robots_unreachable`, since those outcomes are usually transient

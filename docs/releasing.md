@@ -1,17 +1,33 @@
-# Qualify an OpenLinx release
+# Qualify and publish an OpenLinx release
 
-The [release workflow](../.github/workflows/release.yml) starts from a push of a
-`v*` tag. The tag must match the package version in `pyproject.toml`, and the pushed
-commit must contain the generated Skill. Use the same revision for the build,
-three native wheel smokes and the [release checklist](../openspec/changes/085-add-release/tasks.md).
+The [release workflow](../.github/workflows/release.yml) starts with a push of a
+`v*` tag. For this release, use `v0.1.0rc1` and package version `0.1.0rc1`.
+Follow the [release acceptance tasks](../openspec/changes/085-add-release/tasks.md)
+for the required evidence.
 
-## Rehearse locally
+## Pin and rehearse the candidate
 
-Use a disposable checkout with a local `origin` for tag inputs. Set `TAG` to the
-version tag and `EVENT_SHA` to the pushed Git object SHA. Keep the staged wheel,
-sdist and build record in a fresh bundle directory outside the source checkout.
+- Record the approved full commit SHA as `SOURCE_SHA` and its Git tree SHA as
+  `SOURCE_TREE`. Verify that the commit contains the intended version in
+  `pyproject.toml` and `uv.lock`, the generated Skill and the release workflow.
+  Make sure the public `main` branch contains [the crawler page](crawler.md)
+  linked from the default User-Agent.
+- Record the seeded 10,000-Page HTTP Crawl and its checks in
+  [benchmarks.md](benchmarks.md). Keep the approximately 500k-URL comparison
+  and worker-count sweep for after v0.1.
+- The release owner signs off on the candidate and authorizes external
+  actions. Maintainers can prepare the evidence in a disposable checkout
+  with a temporary local bare `origin` and a local tag for the pinned commit.
+  Set `TAG` to the version tag and `EVENT_SHA` to the tag's triggering
+  Git object or commit SHA. Use fresh `BUNDLE` and `REBUILD` directories.
 
 ```sh
+set -e
+export OPENSPEC_TELEMETRY=0
+git check-ref-format "refs/tags/$TAG"
+test "$(git rev-parse 'HEAD^{commit}')" = "$SOURCE_SHA"
+test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+
 uv sync --locked
 uv run --locked python scripts/release.py verify-source --tag "$TAG" --event-sha "$EVENT_SHA"
 uv run --locked python scripts/release.py verify-skill
@@ -23,10 +39,15 @@ uv run --locked python scripts/release.py build --tag "$TAG" --event-sha "$EVENT
 diff -r "$BUNDLE" "$REBUILD"
 ```
 
-Record the build source and both SHA-256 digests from the first `build.json` before
-copying or handing off the bundle. Pass those values as the expected build
-outputs when checking the copy. On each host, run the wheel smoke with the Python
-line from `.python-version`.
+Record the build source and both SHA-256 digests from the first `build.json`
+before handing off the bundle. Keep the two matching build records and their
+tool, platform and timestamp inputs. With the local origin and dependencies
+already cached, the rehearsal can run offline using `UV_OFFLINE=1` and
+`UV_PYTHON_DOWNLOADS=never`.
+
+Run the following on each native host using the pinned checkout and the
+original bundle. Set `BUILD_SOURCE_SHA`, `WHEEL_SHA256` and `SDIST_SHA256` from
+the retained build outputs.
 
 ```sh
 uv run --locked python scripts/release.py verify-publication --tag "$TAG" \
@@ -38,38 +59,97 @@ uv run --locked python scripts/smoke_release.py --tag "$TAG" \
   --wheel-sha256 "$WHEEL_SHA256"
 ```
 
-Retain separate logs for Linux, macOS and Windows. Each log must identify one
-common wheel hash and show the installed version and a passing Doctor result.
-Record the seeded 10,000-Page HTTP result in [benchmarks.md](benchmarks.md).
-Run the approximately 500k-URL comparison and worker-count sweep after v0.1.
+Keep a passing CI record for all nine OS and Python combinations and three
+installed-wheel smoke logs for the approved source. Each smoke must use the
+same wheel SHA-256, show the installed version and report zero failed Doctor
+checks. If a hosted qualification workflow uses a separate carrier commit,
+record its SHA, the source commit and tree, the run ID and attempt, and the
+artifact IDs and hashes.
 
-## Approve publication
+## Authorize the tag push
 
-Before the release push, check that the active GitHub tag ruleset applies to the
-exact release ref, restricts updates and deletion, and has no writer bypass.
-Keep the rules active through GitHub publication. The workflow rechecks the
-active rules and current tag before each destination write. GitHub only exposes
-the bypass list to identities with write access to the ruleset, so verify that
-list in repository settings when approving the release. Use `~ALL` or
-`refs/tags/` patterns with literal characters, `*`, `?` and `**/`. A ruleset
-with a pattern the release check cannot interpret cannot establish protection.
-[GitHub rulesets API](https://docs.github.com/en/rest/repos/rules#get-a-repository-ruleset)
+1. Confirm with the repository and PyPI owners that the release tag and PyPI
+   version are available. Confirm that GitHub has an active tag ruleset
+   covering the exact ref with both update and deletion restrictions. Inspect
+   the bypass list with an identity that can read it and require an empty list.
+   Keep the ruleset active through GitHub publication. Use `~ALL` or simple
+   `refs/tags/` patterns with literal characters, `*`, `?` and leading
+   `**/`. [GitHub rulesets API](https://docs.github.com/en/rest/repos/rules#get-a-repository-ruleset)
+2. Configure PyPI Trusted Publishing for the `openlinx` project, owner and
+   repository `openlinx/openlinx`, workflow filename `release.yml` and
+   environment `pypi`. Configure an authorized reviewer for that GitHub
+   environment. The PyPI job exchanges an OIDC token for upload access. The
+   GitHub release job uses its own `contents: write` permission.
+   [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/)
+3. Verify the fetch and push URLs with `git remote get-url --all origin` and
+   `git remote get-url --push --all origin`. Both must identify the public
+   release repository. Read the exact remote tag with
+   `git ls-remote --refs --tags origin "refs/tags/$TAG"`. Proceed only after a
+   successful read with no matching ref and confirmation that the tag is
+   absent locally. If a GitHub Release or draft already exists for this tag,
+   resolve it with the release owner before pushing.
+4. After the release owner authorizes publication, the authorized maintainer
+   creates and pushes the one approved tag from the release checkout.
 
-Bind the PyPI trusted publisher to the repository, `release.yml` workflow and
-`pypi` environment. Approve the environment only after checking the native
-smoke results, candidate inputs and tag protection. PyPI receives the two
-verified distributions through OIDC. GitHub publication follows PyPI success.
-[PyPI trusted publishing](https://docs.pypi.org/trusted-publishers/)
+```sh
+git tag -a "$TAG" "$SOURCE_SHA" -m "OpenLinx ${TAG#v}" &&
+  test "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" = "$SOURCE_SHA" &&
+  git push origin "refs/tags/$TAG:refs/tags/$TAG"
+```
 
-If the GitHub job stops after creating a draft, rerun that failed job with the
-original bundle and push SHA. It verifies already attached assets and resumes a
-matching draft. If GitHub reports an empty `starter` asset after an upload
-failure, confirm the release is still a draft for the expected tag, and confirm
-the reported asset ID and filename, `state: starter`, zero size and empty digest.
-Remove only that placeholder from the draft, then rerun the failed GitHub job.
-Leave uploaded assets in place. A moved or missing tag, an uploaded asset
-with a mismatched digest, or a public release with incomplete assets requires
-maintainer review. [GitHub release asset recovery](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
+## Approve the PyPI job
 
-For acceptance, compare the actual PyPI and GitHub assets with the original
-digests and resolve the published GitHub tag to the push commit.
+- Match the tag-triggered run to the approved commit and record its ID,
+  attempt, bundle artifact ID and both digests. Check the tag and Skill gates,
+  passing tests, reproducible build and all three smoke jobs. Confirm that
+  their installed version and wheel digest match the bundle for that run.
+- Confirm the active tag ruleset and bypass list again. Approve the `pypi`
+  environment only when those checks pass. PyPI receives the verified wheel
+  and sdist. The GitHub release job starts after PyPI succeeds and rechecks
+  the tag and bundle before each write.
+
+If PyPI fails, inspect the project version and its file hashes before
+authorizing a retry. If PyPI succeeded and the GitHub job failed, preserve
+the original build, bundle and event SHA. Resume only the failed GitHub job.
+For an existing draft of a release candidate, confirm that GitHub shows it as
+a prerelease before resuming. Correct its state with the release owner before
+retrying if needed.
+
+If GitHub reports an empty `starter` asset, an authorized maintainer confirms
+the expected draft, filename, asset ID, zero size and empty digest, then
+removes just that placeholder. Leave uploaded assets in place. Stop for
+maintainer review if the tag is missing or moved, an uploaded asset differs
+from the build or a public release has incomplete assets.
+[GitHub release asset recovery](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
+
+## Verify both destinations
+
+1. Read the tag ref and its peeled ref from the release repository. The peeled
+   commit must be `SOURCE_SHA`. For a lightweight tag, compare the direct ref.
+   Confirm that the GitHub Release is public and marked as a prerelease.
+
+   ```sh
+   git ls-remote --exit-code --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}"
+   ```
+
+2. Download the wheel and sdist from the public GitHub Release attachments
+   and from the [PyPI release's files](https://pypi.org/project/openlinx/0.1.0rc1/#files).
+   Keep each destination in a separate directory and verify both against
+   the original build outputs.
+
+   ```sh
+   VERSION=${TAG#v}
+   WHEEL="openlinx-$VERSION-py3-none-any.whl"
+   SDIST="openlinx-$VERSION.tar.gz"
+   for destination in "$GITHUB_DOWNLOAD" "$PYPI_DOWNLOAD"; do
+     (
+       cd "$destination" || exit 1
+       printf '%s  %s\n' "$WHEEL_SHA256" "$WHEEL" "$SDIST_SHA256" "$SDIST" |
+         sha256sum --strict -c -
+     ) || exit 1
+   done
+   ```
+
+3. Record the release and workflow links, tag and peeled commit, both
+   downloaded digests and the review verdict. Complete the release acceptance
+   tasks after all comparisons pass.

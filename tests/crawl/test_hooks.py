@@ -492,12 +492,16 @@ def _unwritable(result: UrlResult) -> tuple[Unwritable, ...]:
     return (Unwritable(result.url_id),) if result.url.endswith("/boom") else ()
 
 
-def _refuse(connection: Connection, rows: Sequence[Unwritable]) -> None:
-    raise ValueError(f"no row for {rows[0].url_id}")
+def _refuse(
+    connection: Connection, rows: Sequence[Unwritable], *, reason: str | None = None
+) -> None:
+    raise ValueError(reason if reason is not None else f"no row for {rows[0].url_id}")
 
 
-def _refuse_with_the_file(connection: Connection, rows: Sequence[Unwritable]) -> None:
-    raise sqlite3.OperationalError("disk I/O error")
+def _refuse_with_the_file(
+    connection: Connection, rows: Sequence[Unwritable], *, reason: str = "disk I/O error"
+) -> None:
+    raise sqlite3.OperationalError(reason)
 
 
 def _with_row_writer(writer: Callable[[Connection, Sequence[Unwritable]], None]) -> Hooks:
@@ -534,6 +538,32 @@ def test_a_url_whose_rows_cannot_be_written_is_recorded_as_an_error(
     )
 
 
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("X-Token", "ValueError: refused *** while writing the article"),
+        ("X-Env", "ValueError: refused synthetic-marker-n7 while writing the article"),
+    ],
+    ids=["sensitive", "harmless"],
+)
+def test_a_recording_failure_keeps_its_reason_with_secrets_masked(
+    fixture_site: StartSite, header: str, expected: str
+) -> None:
+    server = fixture_site(BOOM_SITE)
+    writer = partial(_refuse, reason="refused synthetic-marker-n7 while writing the article")
+    result = crawl_result(
+        server.url("/"), _with_row_writer(writer), header=[f"{header}: synthetic-marker-n7"]
+    )
+
+    assert result.summary.state == "completed"
+    assert query(
+        result.crawl_file,
+        "SELECT fetch_state, fetch_error, fetch_error_message, attempt_count FROM urls "
+        "WHERE url = ?",
+        [server.url("/boom")],
+    ) == [("error", "record_failed", expected, 1)]
+
+
 def _articles(count: int) -> Site:
     articles = range(1, count + 1)
     return Site(
@@ -556,24 +586,35 @@ def test_recording_that_fails_for_every_url_fails_the_crawl(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
     server = fixture_site(_articles(120))
-    hooks = Hooks()
-    hooks = replace(
-        hooks, handlers=(*hooks.handlers, handler("unwritable", _unwritable_but_the_seed, _refuse))
-    )
+    writer = partial(_refuse, reason="refused to record article for synthetic-marker-n7")
+    hooks = Hooks(handlers=(handler("unwritable", _unwritable_but_the_seed, writer),))
 
-    result = crawl_result(server.url("/"), hooks)
-    error = result.failure and result.failure.diagnostic
+    result = crawl_result(server.url("/"), hooks, header=["X-Token: synthetic-marker-n7"])
+    failure = result.failure
+    assert failure is not None
+    diagnostic = failure.diagnostic
+    hint = diagnostic.hint or ""
 
     # The Handler's row-writing code raises for each article, so the hint points to fixing the
     # code before resuming.
     assert (
         *_end_of(result),
-        error and error.code,
-        error and error.message.startswith("100 URLs in a row could not be recorded"),
-        error and "record_failed" in (error.hint or "") and "resume" in (error.hint or ""),
-        error and "in a handler or in OpenLinx itself" in (error.hint or ""),
-        result.failure and result.failure.exit_code,
+        diagnostic.code,
+        diagnostic.message.startswith("100 URLs in a row could not be recorded"),
+        "record_failed" in hint and "resume" in hint,
+        "in a handler or in OpenLinx itself" in hint,
+        failure.exit_code,
     ) == ("failed", "write_failed", "crawl_write_failed", True, True, True, 7)
+    cause = "ValueError: refused to record article for ***"
+    detail = diagnostic.details["error"]
+    assert isinstance(detail, str)
+    assert cause in diagnostic.message
+    assert cause in detail
+    assert "synthetic-marker-n7" not in diagnostic.message
+    assert "synthetic-marker-n7" not in detail
+    [(stored,)] = query(result.crawl_file, "SELECT error FROM crawl_runs")
+    assert isinstance(stored, str)
+    assert json.loads(stored) == diagnostic.to_json()
 
 
 @pytest.mark.parametrize(("articles", "state"), [(99, "completed"), (100, "failed")])
@@ -635,7 +676,10 @@ def test_a_unit_that_fails_with_the_file_fails_the_crawl(
 ) -> None:
     server = fixture_site(BOOM_SITE)
 
-    result = crawl_result(server.url("/"), _with_row_writer(_refuse_with_the_file))
+    writer = partial(_refuse_with_the_file, reason="disk I/O error writing synthetic-marker-n7")
+    result = crawl_result(
+        server.url("/"), _with_row_writer(writer), header=["X-Token: synthetic-marker-n7"]
+    )
     row = crawl_row(result.crawl_file)
 
     assert (row["state"], row["stop_reason"], result.failure and result.failure.code) == (
@@ -643,6 +687,14 @@ def test_a_unit_that_fails_with_the_file_fails_the_crawl(
         "write_failed",
         "crawl_write_failed",
     )
+    assert result.failure is not None
+    diagnostic = result.failure.diagnostic
+    assert diagnostic.details["error"] == "OperationalError: disk I/O error writing ***"
+    assert "disk I/O error writing ***" in diagnostic.message
+    assert "synthetic-marker-n7" not in diagnostic.message
+    [(stored,)] = query(result.crawl_file, "SELECT error FROM crawl_runs")
+    assert isinstance(stored, str)
+    assert json.loads(stored) == diagnostic.to_json()
 
 
 def _seen_then_boom(result: UrlResult) -> Iterator[Seen]:

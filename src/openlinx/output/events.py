@@ -4,11 +4,11 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-import orjson
+from openlinx.output.encoding import json_bytes
 
 
 def event_line(name: str, data: Mapping[str, Any], now: datetime) -> bytes:
-    return orjson.dumps({"event": name, "ts": timestamp_text(now), "data": data}) + b"\n"
+    return json_bytes({"event": name, "ts": timestamp_text(now), "data": data}) + b"\n"
 
 
 def timestamp_text(now: datetime) -> str:

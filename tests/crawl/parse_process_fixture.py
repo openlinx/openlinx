@@ -31,7 +31,9 @@ class Probe(msgspec.Struct, frozen=True):
     phase: str
 
     def __post_init__(self) -> None:
-        if self.phase == "starting" and os.environ.get("PARSE_OWNER_PID") != str(os.getpid()):
+        if self.phase in {"starting", "guardian_bootstrap"} and os.environ.get(
+            "PARSE_OWNER_PID"
+        ) != str(os.getpid()):
             block(self.folder)
 
 
@@ -123,7 +125,7 @@ def main(url: str, folder: Path, phase: str) -> int:
     if retain_sockets or hold_bootstrap:
         with _hold_spawn_handoff(folder, retain_sockets=retain_sockets):
             return _crawl(url, folder, phase)
-    if phase.startswith("windows_"):
+    if phase.startswith("windows_") or phase == "guardian_bootstrap":
         # Label the real OS spawn so sitecustomize can hold a specific interpreter.
         spawn = BaseProcess.start
 

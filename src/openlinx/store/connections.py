@@ -13,7 +13,7 @@ from sqlalchemy import Connection, Engine, create_engine, event
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 
-from openlinx.output.codes import CRAWL_BUSY
+from openlinx.output.codes import CRAWL_BUSY, CRAWL_NOT_WRITABLE
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.store.identity import verify_file_identity
 from openlinx.store.records import CrawlFileIdentity
@@ -52,6 +52,12 @@ def is_busy(error: BaseException) -> bool:
     return code is not None and code & 0xFF == sqlite3.SQLITE_BUSY
 
 
+def requires_rollback(error: BaseException) -> bool:
+    """Identify a hot rollback journal that SQLite could not recover read-only."""
+    _, code = _sqlite_code(error)
+    return code == sqlite3.SQLITE_READONLY_ROLLBACK
+
+
 def is_read_only(error: BaseException) -> bool:
     """Include extended SQLite READONLY codes without classifying other I/O errors."""
     _, code = _sqlite_code(error)
@@ -88,6 +94,7 @@ def connect(
     busy_seconds: float | None = None,
     identity: CrawlFileIdentity | None = None,
     single_link: bool = False,
+    new_file: bool = False,
 ) -> sqlite3.Connection:
     # rw, not SQLite's default rwc: a missing crawl file is an error, never a new empty file.
     resolved = path.resolve() if identity is None else identity.path
@@ -100,6 +107,8 @@ def connect(
     while True:
         if verify_identity:
             verify_file_identity(path, identity, at=resolved, single_link=single_link)
+        if new_file:
+            _require_unused_sidecars(path, resolved)
         try:
             connection = sqlite3.connect(uri, uri=True, timeout=busy_seconds)
         except sqlite3.Error as error:
@@ -113,6 +122,8 @@ def connect(
         try:
             if verify_identity:
                 verify_file_identity(path, identity, at=resolved, single_link=single_link)
+            if new_file:
+                _require_unused_sidecars(path, resolved)
             connection.execute("PRAGMA foreign_keys = ON")
             # The first read opens the WAL index (-shm), where a killed writer can still hold it.
             connection.execute("PRAGMA schema_version").fetchone()
@@ -126,6 +137,21 @@ def connect(
             time.sleep(SHM_RELEASE_CHECK_SECONDS)
         else:
             return connection
+
+
+def _require_unused_sidecars(path: Path, resolved: Path) -> None:
+    # SQLite associates these names with a database as soon as it first accesses it.
+    for suffix in ("-journal", "-wal", "-shm"):
+        sidecar = resolved.with_name(resolved.name + suffix)
+        try:
+            sidecar.lstat()
+        except FileNotFoundError:
+            continue
+        raise OpenLinxError(
+            CRAWL_NOT_WRITABLE,
+            f"Cannot initialize the crawl file {path} while {sidecar.name} already exists.",
+            details={"file": str(path)},
+        )
 
 
 def _shm_held(error: sqlite3.Error) -> bool:
@@ -152,8 +178,8 @@ def opening(
             read_only=read_only,
             busy_seconds=busy_seconds,
             identity=identity,
-            # The control role writes without the claim that normally checks hard links.
-            single_link=role == "control",
+            # Recheck the link count at writable open after a claim or before a control write.
+            single_link=role == "control" or (not read_only and identity is not None),
         ),
         poolclass=NullPool,
     )

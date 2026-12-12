@@ -9,14 +9,21 @@ class PauseGate:
     def __init__(self) -> None:
         self._open = asyncio.Event()
         self._open.set()
+        self._closed = asyncio.Event()
         self._at_gate = 0
         self._gate_drained = asyncio.Event()
 
     def close(self) -> None:
         self._open.clear()
+        self._closed.set()
 
     def open(self) -> None:
+        self._closed.clear()
         self._open.set()
+
+    async def wait_closed(self) -> None:
+        """A due retry waiting for a reservation wakes as soon as the network pauses."""
+        await self._closed.wait()
 
     @property
     def is_open(self) -> bool:

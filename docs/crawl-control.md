@@ -2,10 +2,96 @@
 
 ## Crawl State
 
-A new Crawl starts as `running`. Its process records `completed` when it reaches the end,
-`stopped` on a graceful stop, or `failed` if it cannot continue. A `completed` Crawl is final.
-Run `linx resume` to continue a `stopped`, `failed` or `interrupted` Crawl.
-It puts the Crawl back into `running` and clears its stop reason.
+A new Crawl starts as `running`. It can end as `completed`, `stopped` or `failed`.
+If the process ends before recording a result, Status can record the Crawl as
+`interrupted`. Resume continues a `stopped`, `failed` or `interrupted` Crawl.
+A `completed` Crawl is final.
+
+## Read Crawl status
+
+From the same Workspace, use the Crawl ID printed when you started the Crawl.
+
+```sh
+linx status --crawl 20261128-120000-a1b2
+```
+
+You can also pass a crawl file path. Omit `--crawl` to select the latest Crawl.
+Check `crawl_id`, `state` and `stop_reason` before acting. If you selected
+a file by path or used `--workspace`, keep the same path or Workspace on
+every subsequent Command. In this candidate, `hint` can omit that selection
+and an ID alone can refer to a different file.
+
+### Recover a Crawl whose process ended
+
+Run Status again by Crawl ID after the process has exited. For Crawl files with
+run history that supports recovery, Status records `interrupted` once the writer
+claim is free. The exact end time is unknown. The `pid` is the recorded process
+ID and may have been reused. A `heartbeat_stale` warning means the last heartbeat
+is over 60 seconds old and the Crawl still appears to have a writer. Recheck Status before deciding whether to stop or resume.
+
+If selection reports a rollback journal that requires recovery, keep the
+crawl file and its `-journal` sidecar in place. Once all processes using the
+original have exited, keep it closed. Recover a copy only if you know the
+journal belongs to that Crawl. Copy both files into a private directory
+outside the Workspace as `recovered.sqlite` and `recovered.sqlite-journal`.
+
+From that directory, open the copy with SQLite.
+
+```sh
+sqlite3 recovered.sqlite "PRAGMA integrity_check; SELECT id FROM crawl"
+```
+
+If SQLite reports `ok` and the expected Crawl ID, run Status on the copy.
+
+```sh
+linx status --crawl ./recovered.sqlite
+```
+
+If Status shows `interrupted`, use the same path with Resume. Keep the
+original as it was. If you cannot verify the pair, use a known-good backup
+or start a new Crawl.
+
+If Status reports `crawl_busy`, close any open read transactions on the crawl
+file and check again. Keep the crawl file and its sidecars, including the
+`.lock` file, in place. If the Crawl is still running and you want to end it,
+use [Stop](#stop-a-crawl). When Status shows `interrupted`, use
+[Resume](#resume-a-crawl) with the same Crawl ID. If an earlier development
+Crawl cannot record an interruption and Resume reports `crawl_file_invalid`,
+keep the old crawl file and start a new Crawl.
+
+### Read the result
+
+- `started_at` is the start of the first run. `completed_at` records when the
+  Crawl completed. For a failed Crawl, `error` gives its recorded diagnostic
+  when available.
+- `crawl_mode` is `links` for Follow links mode. `seed` gives the starting URL,
+  `seed_count` the number of Seeds, and `section_crawl` whether Scope is limited
+  to a site section.
+- `urls` gives the discovered, fetched, error, skipped and queued counts.
+  `status_classes` groups HTTP responses by class. A fetched 404 counts in
+  `fetched` and `4xx`. While running, the counts come from the latest committed
+  heartbeat or the starting snapshot, which includes the queued Seed for a new
+  Crawl. A busy Store can delay the five-second heartbeat. After the run ends,
+  Status counts directly from the Store.
+- `pid` and `detached` describe the last run. `log_file` gives the absolute
+  path if a background log exists. `heartbeat_age_s` is null until a heartbeat
+  is recorded. `paused_since` shows when the current network pause began, once
+  a heartbeat records it. `stop_requested` shows a pending Stop for the current
+  run. See `warnings` for Status diagnostics.
+- `rate` uses up to 60 seconds of recent activity. With a positive rate,
+  `eta_s` estimates the seconds needed for the queued URLs within the remaining
+  `max_urls` budget. The budget counts requests already in flight.
+  `eta_is_lower_bound` indicates that the Crawl can still discover URLs.
+  `rate` and `eta_s` are null after the run ends.
+- `elapsed_s` adds the time spent in all runs. An interrupted run contributes
+  time through its last heartbeat, or zero before its first heartbeat.
+  `average_rate` divides the number of distinct URLs with a recorded response
+  or error by the elapsed time. It is null when that time is zero. If any run
+  was interrupted, `elapsed_is_approximate` and `average_rate_is_approximate`
+  stay true after Resume. Earlier crawl files can omit the hint or report null
+  for unavailable timings and progress.
+
+### Writer ownership and timing
 
 When Status, Stop or Resume encounters a `running` Crawl, it checks the operating-system
 writer claim. If it acquires the claim, it rechecks the state under the SQLite write lock
@@ -14,112 +100,70 @@ The run's `ended_at` stays null. Files from before run timing keep their earlier
 When selecting the latest Crawl, a file with an unpublished schema and a held claim is
 still being created, so the Command selects the latest published Crawl.
 
-## Read Crawl status
-
-Run `linx status` for the latest Crawl, or use `linx status --crawl <ref>` with a Crawl ID
-or a crawl file path. Status reads the committed Store and records an interruption
-when it finds an unowned run.
-`crawl_id` identifies the selected Crawl, `state` gives its Crawl State, and
-`stop_reason` gives the recorded reason when one applies. `started_at` is the
-start of the first run. `crawl_mode` is `links` for Follow links mode, including
-supported earlier Crawl files. `seed` gives the starting URL in Follow links mode,
-`seed_count` gives the number of Seeds, and `section_crawl` indicates a Crawl whose
-Scope is limited to a site section.
-
-`urls` gives the discovered, fetched, error, skipped and queued counts.
-`status_classes` groups recorded HTTP responses by class, so a fetched 404 contributes
-to `fetched` and `4xx`. During a Crawl these counts come from the current run's
-latest committed heartbeat, or its admission snapshot before the first heartbeat.
-For a new Crawl, the admission snapshot already includes the queued Seed.
 The Writer attempts a heartbeat every five seconds. In rollback-journal mode, a reader
 holding a transaction can delay the commit. The previous snapshot stays visible until
 the reader releases the lock and the Writer commits the heartbeat, without waiting for
 another tick. The reader must release the lock within the Writer's 30-second wait.
 If the wait expires, the Writer reports `crawl_busy` under the
 [crawl store's busy-file rules](crawl-store.md#writing-a-crawl).
-A held writer claim keeps the Crawl `running`. If its heartbeat is older than
-60 seconds, Status includes a `heartbeat_stale` warning. `heartbeat_age_s` is the age
-of the last run's heartbeat, or null until one has been recorded. `pid` and `detached`
-describe the last run. `log_file` gives the absolute path when the background log exists.
-`stop_requested` is true while a committed Stop for the current run is waiting to be
-handled. `paused_since` gives the start of the active network pause from the latest
-heartbeat. It is null when that snapshot records no pause or the run has ended.
-`rate` is the request rate recorded at that heartbeat, based on up to 60 seconds
-of recent activity. For a running Crawl with a positive rate, `eta_s` divides the
-remaining queue by the rate and rounds to seconds. The remaining queue is capped by
-the number of requests that `max_urls` still allows, including requests already in
-flight. Status reads the effective `max_urls` from the Crawl's saved settings. The
-estimate is a lower bound when the running Crawl can still discover URLs, as indicated
-by `eta_is_lower_bound`.
-
-For a Crawl that has ended, the counts are exact and `rate` and `eta_s` are null.
-For a completed Crawl, `completed_at` gives the recorded completion time. For a failed
-Crawl, `error` contains the last run's recorded diagnostic, if available.
-
-`elapsed_s` adds the time spent in each run. A running run counts up to the
-current time. An interrupted run counts up to its last heartbeat, or contributes
-zero before its first heartbeat. `average_rate` divides the number of distinct
-URLs with a recorded response or error by that elapsed time. A retried URL
-contributes at most once. The rate is null when the elapsed time is zero.
-
-`warnings` lists Status diagnostics such as `heartbeat_stale`. `hint` points to
-Stop while running, Summary after completion, and Resume after a stop, failure or
-interruption. A stop at the URL limit includes `--max-urls <higher>` in the hint.
-Crawl files without run timing can omit the hint.
-
-Both `elapsed_is_approximate` and `average_rate_is_approximate` are true if any
-run was interrupted, including after a continuation. Older Crawl files without
-recorded run timing report null for elapsed time and average rate.
-Older files keep their layout. Missing heartbeat and terminal diagnostics read as null.
-Draft heartbeats without a request budget use the recorded counts of fetched and
-error URLs for a limited estimate.
 
 ## Stop a Crawl
 
-From another terminal in the Workspace, run:
+In another terminal in the Workspace, request a graceful stop.
 
 ```sh
 linx stop --crawl 20261128-120000-a1b2
 ```
 
-Use the Crawl ID printed by `linx crawl`. With no `--crawl` option, Stop selects `latest`.
-The Command records a stop request in the crawl file. The Crawl starts no new requests,
-gives requests in flight up to 10 seconds, stores their completed results and runs the
-post-crawl passes. Unfinished URLs stay `queued`. If the Crawl is waiting for the network,
-it ends the pause without waiting for the next Seed probe. An interrupt or failure that
-already determined the outcome retains its stop reason.
+The Crawl stops issuing new requests, gives requests in flight up to 10 seconds,
+stores their results and runs the post-crawl passes. Unfinished URLs stay queued.
+A network pause ends without waiting for the next Seed probe.
 
-After the request commits, Stop waits up to 60 seconds by default. Set `--wait <seconds>`
-to choose the wait or `--wait 0` to return after recording the request. The Command prints
-`crawl_id`, `state`, `stop_reason` and `stop_requested` and exits with code 0 on success.
+Stop waits up to 60 seconds by default after recording the request. Use
+`--wait <seconds>` to choose the wait or `--wait 0` to return as soon as the
+request is recorded. The result gives `crawl_id`, `state`, `stop_reason` and
+`stop_requested`. Use Status to confirm the outcome before resuming.
+A graceful stop normally records `stopped` with `stop_reason` set to
+`requested`. If the Crawl already ended, Stop reports its Crawl State.
 
-- When it observes a completed stop, the result has `state: stopped`, `stop_reason: requested`
-  and `stop_requested: false`. The Crawl prints its own result and exits with code 0.
-- With `--wait 0` or when the deadline expires while Stop is still waiting, the reply has
-  `state: running`, `stop_reason: null` and `stop_requested: true`. The recorded request
-  remains in the crawl file for the owner to act on.
-- If the Crawl has already ended, Stop reports its state. If the owner died,
-  Stop records `interrupted` and returns with `stop_requested` false.
+Finish the Stop request before starting Resume. In this candidate, if another
+process resumes the Crawl while Stop is waiting, Stop can report a pending
+request for the new run. Check `stop_requested` with Status.
 
 Before an otherwise normal end, the final write checks for a committed Stop under
 the same SQLite write lock that Stop uses. If it handles the request there, the
 [crawl file](crawl-store.md) records the handling time and run in the same commit
 as the end of the Crawl and run.
 
-
 ## Resume a Crawl
 
+Use the same Workspace and Crawl ID.
+
 ```sh
-linx resume --crawl 20261128-120000-a1b2 --max-urls 1000
+linx resume --crawl 20261128-120000-a1b2
 ```
 
-Omit `--crawl` to select the latest Crawl. Use `--max-urls` to raise a recorded URL limit
-and `--concurrency` or `--rate` to change politeness. Resume restores the saved Seeds,
-Scope and request policy. It reads proxy environment variables from the resuming process.
+Resume keeps the saved Seeds, Scope and request policy. It continues queued
+URLs, retries recorded errors and URLs skipped because robots.txt was
+unreachable, and fetches robots.txt again for each origin it requests. URLs with
+a recorded response keep their results. Proxy environment variables are read
+again from the resuming process.
+
+If the Crawl reached its URL limit, follow the hint from Status or
+`limit_reached` and pass a higher `--max-urls`. Use `--concurrency` or `--rate`
+to change politeness. If Resume reports `crawl_locked`, recheck Status and wait
+for the current owner to finish. If it reports `crawl_file_invalid`, use the
+reported path to identify the affected file.
+
+The result includes the new `run` number. To check the outcome, use Status with
+the same Crawl ID. Once it shows `completed`, check the URL counts and run
+`linx summary --crawl 20261128-120000-a1b2` for the recorded results. For a
+`stopped` or `failed` Crawl, check `stop_reason`, `error` and the background
+log if present.
+
 A Crawl recorded without a `content_area` table uses the default Content Area.
-A URL with a recorded response needs no repeat request. Resume fetches robots.txt again and
-requeues retryable outcomes. Admission publishes the requeue, configuration, run number and
-initial counters together. The foreground result includes the new `run` number.
+Admission publishes the requeue, configuration, run number and initial
+counters together.
 
 - `crawl_completed` (exit 1) gives a command for starting a new Crawl.
 - `limit_reached` (exit 2) gives the URL limit needed to proceed.
@@ -132,28 +176,27 @@ initial counters together. The foreground result includes the new `run` number.
 
 ```sh
 linx crawl https://site.test --detach
-linx status --crawl 20261128-120000-a1b2
 linx resume --crawl 20261128-120000-a1b2 --detach
 ```
 
-The parent validates the command and reserves a new id by opening `<id>.log` exclusively.
-The child owns the writer claim and publishes the Crawl and first run in one commit.
-For a resumed Crawl, the child publishes the new run using the existing crawl file.
-The parent reports the run number, the recorded process id and absolute paths to the
-crawl file and log after seeing the child's committed run. The child appends its output
-to the log, including progress events and diagnostics.
+Keep the returned `crawl_id` and `log_file`. The start result gives the run
+number, the background PID once confirmed, and absolute paths to the crawl
+file and log. The log contains progress and diagnostics. A detached Resume
+appends to an existing log. Use Status with the returned Crawl ID to check progress and
+confirm the final result.
 
-The child parses the original arguments with the caller's public launcher name.
-The Crawl records that invocation, including the launcher and any argument separators.
-Each run records the same arguments with the canonical launcher name `linx`.
+If the process exits before recording its run, `detach_failed` gives the log
+path. If the start is still unconfirmed after 10 seconds, `detach_unconfirmed`
+accompanies null values for `state` and `pid`. Check Status and the log before
+trying again. The crawl file may still be getting created.
 
-If the child exits before admission, the parent reports `detach_failed` (exit 1)
-and gives the log path. If admission is still pending after 10 seconds, the parent
-returns `state` and `pid` as null with `detach_unconfirmed`. Use Status to check again.
+A new detached Crawl reserves its ID by creating the log exclusively.
+The child owns the writer claim. It records the original invocation on the
+Crawl and uses the canonical `linx` launcher name in the run history.
 
-On Linux and macOS the child starts in a new session. On Windows it starts in a new
-process group with a hidden console. The parent reports `job_may_end_crawl` when the
-background process still belongs to a Windows Job or Windows cannot confirm it left
-every Job. Whether closing a Job ends the Crawl depends on that Job's settings. Some
-agent sandboxes also end their descendants. For a Crawl that needs to survive such a
-session, hand the command to the operator to start from a normal terminal.
+On Linux and macOS the child starts in a new session. On Windows it starts
+in a new process group with a hidden console.
+`job_may_end_crawl` warns that a Windows Job may end the background
+process when it closes. For a Crawl that must survive the launching session,
+use a normal terminal if you receive this warning or your environment ends
+background processes.

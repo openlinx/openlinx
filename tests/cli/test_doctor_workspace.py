@@ -1,5 +1,6 @@
 """Diagnose the selected Workspace through the Doctor adapter."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,43 @@ def test_invalid_settings(doctor_url: str) -> None:
     assert error["code"] == "doctor_checks_failed"
     assert "workspace" in error["message"]
     assert settings.read_bytes() == b"this is = = not toml\n"
+
+
+def test_invalid_setting_reports_the_key_and_reason(doctor_url: str) -> None:
+    settings = Path.cwd() / "openlinx.toml"
+    settings.write_text("[crawl]\nconcurrency = 0\n", encoding="utf-8")
+
+    result = run_cli("doctor", "--url", doctor_url)
+    check = _workspace_check(result, exit_code=1)
+
+    assert check["status"] == "fail"
+    assert str(settings) in check["message"]
+    minimum_one = r"(?:greater than or equal to|at least|minimum of) 1\b"
+    assert re.search(minimum_one, check["message"], re.IGNORECASE)
+    assert "crawl.concurrency" in check["message"]
+    (problem,) = check["details"]["errors"]
+    assert problem["key"] == "crawl.concurrency"
+    assert re.search(minimum_one, problem["message"], re.IGNORECASE)
+    (error,) = result.stderr_json_lines()
+    assert error["code"] == "doctor_checks_failed"
+    assert set(error) == {"level", "code", "message", "hint", "details"}
+
+
+def test_duplicate_table_spellings_report_the_same_problem_in_doctor(doctor_url: str) -> None:
+    settings = Path.cwd() / "openlinx.toml"
+    settings.write_text("[CRAWL]\nconcurrency = 2\n[crawl]\nmax_urls = 1\n", encoding="utf-8")
+
+    result = run_cli("doctor", "--url", doctor_url)
+    check = _workspace_check(result, exit_code=1)
+
+    reason = "Settings tables [CRAWL] and [crawl] differ only in letter case."
+    assert check["status"] == "fail"
+    assert check["details"]["errors"] == [{"key": "crawl", "message": reason}]
+    assert str(settings) in check["message"]
+    assert reason.rstrip(".") in check["message"]
+    (error,) = result.errors()
+    assert error["code"] == "doctor_checks_failed"
+    assert list(Path.cwd().iterdir()) == [settings]
 
 
 def test_nothing_written(doctor_cwd: Path, isolated_home: Path, fixture_site: StartSite) -> None:

@@ -392,7 +392,8 @@ def test_exit_before_inlinks_commit_keeps_the_result_until_the_same_store_is_rer
             assert parent.recv() == _RANGES
             during = query(path, _INLINK_ROWS)
             if phase == "calculation":
-                assert write_control(crawl, STARTED_AT, 123) == ("running", None)
+                stop = write_control(crawl, STARTED_AT, 123)
+                assert (stop.state, stop.reason, stop.run_id) == ("running", None, 1)
         finally:
             process.kill()
             process.join(10)

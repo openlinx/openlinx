@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from openlinx.diagnostics.check import Check
 from openlinx.naming import COMMAND_NAME
+from openlinx.output.codes import SETTINGS_INVALID
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.workspace.discovery import Workspace, resolve_workspace, target_workspace
 from openlinx.workspace.settings import Settings, load_settings
@@ -16,7 +17,7 @@ _WORKSPACE_HINT = f"Run {COMMAND_NAME} init in the project folder or pass --work
 
 @dataclass(frozen=True)
 class WorkspaceInspection:
-    workspace: Workspace
+    workspace: Workspace | None
     settings: Settings | None
     check: Check
 
@@ -39,12 +40,22 @@ def inspect_workspace(
     *, cwd: Path, home: Path, flag: Path | None, tables: SettingsTables
 ) -> WorkspaceInspection:
     """Use the normal Workspace precedence and measure writability without creating a Workspace."""
-    if flag is None:
-        workspace = resolve_workspace(cwd=cwd, home=home, flag=None)
-        source = "global" if workspace.is_global else "local"
-    else:
-        workspace = target_workspace(cwd=cwd, home=home, flag=flag)
-        source = "flag"
+    try:
+        if flag is None:
+            workspace = resolve_workspace(cwd=cwd, home=home, flag=None)
+            source = "global" if workspace.is_global else "local"
+        else:
+            workspace = target_workspace(cwd=cwd, home=home, flag=flag)
+            source = "flag"
+    except OSError as error:
+        check = Check(
+            id="workspace",
+            status="fail",
+            message=f"Workspace discovery from {cwd} failed ({str(error).rstrip('.')}).",
+            hint=_WORKSPACE_HINT,
+            details={"path": None, "source": None, "exists": None},
+        )
+        return WorkspaceInspection(None, None, check)
     location = workspace.data_dir if workspace.is_global else workspace.root
     details: dict[str, object] = {"path": str(location), "source": source, "exists": False}
 
@@ -54,10 +65,21 @@ def inspect_workspace(
         settings = load_settings(workspace, tables)
         _probe_writable(workspace.data_dir)
     except (OpenLinxError, OSError, ImportError) as error:
+        reason = str(error).rstrip(".")
+        if isinstance(error, OpenLinxError) and error.code == SETTINGS_INVALID.code:
+            errors = error.diagnostic.details["errors"]
+            details["errors"] = errors
+            problems = ", ".join(
+                f"{item['key']} ({item['message'].rstrip('.')})"
+                if item["key"] is not None
+                else item["message"].rstrip(".")
+                for item in errors
+            )
+            reason = f"{reason} [{problems}]"
         check = Check(
             id="workspace",
             status="fail",
-            message=f"Cannot use Workspace {location} ({str(error).rstrip('.')}).",
+            message=f"Cannot use Workspace {location} ({reason}).",
             hint=_WORKSPACE_HINT,
             details=details,
         )

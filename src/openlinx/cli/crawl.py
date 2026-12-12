@@ -6,7 +6,14 @@ from typing import Annotated, Any, cast
 import typer
 
 from openlinx.cli.meta import Example, command_meta
-from openlinx.cli.options import FormatOpt, OptionMeta, WorkspaceOpt, secret_flags, setting_flags
+from openlinx.cli.options import (
+    FormatOpt,
+    OptionMeta,
+    WorkspaceOpt,
+    option_arities,
+    secret_flags,
+    setting_flags,
+)
 from openlinx.cli.runner import Invocation
 from openlinx.crawl.setting_rules import (
     as_header,
@@ -320,6 +327,7 @@ def crawl(
         flags=setting_flags(ctx),
         subdomains=subdomains,
         secret_flags=secret_flags(ctx.command, invocation.settings_tables),
+        option_arities=option_arities(ctx.command),
     )
     plan = plan_crawl(request, invocation.settings_tables)
     clock = invocation.clock

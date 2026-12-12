@@ -376,11 +376,14 @@ class Peaks:
     def _sample(self) -> None:
         process = psutil.Process()
         while True:
+            # Sample once after stop is requested, while the Writer still holds the WAL.
+            stopping = self._stop.is_set()
             self.rss_bytes = max(self.rss_bytes, process.memory_info().rss)
             with contextlib.suppress(FileNotFoundError):
                 self.wal_bytes = max(self.wal_bytes, self._wal.stat().st_size)
-            if self._stop.wait(SAMPLE_SECONDS):
+            if stopping:
                 return
+            self._stop.wait(SAMPLE_SECONDS)
 
 
 def check_atomicity(
@@ -514,7 +517,30 @@ def measure_disk(path: Path, layout: str | None) -> dict[str, Any]:
     }
 
 
-def measure(folder: Path, page_count: int, layout: str | None = None) -> dict[str, Any]:
+def set_sqlite_page_size(path: Path, page_size: int) -> None:
+    # SQLite cannot change the page size of a WAL database. Rebuild the fresh, empty
+    # scratch schema in rollback mode, then restore WAL before timing any writes.
+    with contextlib.closing(sqlite3.connect(path, autocommit=True)) as connection:
+        if connection.execute("PRAGMA journal_mode").fetchone() != ("wal",):
+            raise RuntimeError("the SQLite page-size experiment requires WAL mode")
+        if connection.execute("PRAGMA journal_mode = DELETE").fetchone() != ("delete",):
+            raise RuntimeError("cannot switch the scratch Crawl to rollback mode")
+        connection.execute(f"PRAGMA page_size = {page_size}")
+        connection.execute("VACUUM")
+        if connection.execute("PRAGMA page_size").fetchone() != (page_size,):
+            raise RuntimeError("SQLite refused the requested page size")
+        if connection.execute("PRAGMA journal_mode = WAL").fetchone() != ("wal",):
+            raise RuntimeError("cannot restore WAL on the scratch Crawl")
+
+
+def measure(
+    folder: Path,
+    page_count: int,
+    layout: str | None = None,
+    *,
+    sqlite_page_size: int | None = None,
+    concurrent_reader: bool = True,
+) -> dict[str, Any]:
     workspace = resolve_workspace(cwd=folder, flag=folder, home=folder)
     with create_crawl(
         NewCrawl(
@@ -533,6 +559,13 @@ def measure(folder: Path, page_count: int, layout: str | None = None) -> dict[st
         SystemClock(),
         Collected(),
     ) as crawl:
+        if sqlite_page_size is not None:
+            set_sqlite_page_size(crawl.path, sqlite_page_size)
+        elif not concurrent_reader:
+            with reading(crawl.path) as connection:
+                journal: str = connection.exec_driver_sql("PRAGMA journal_mode").scalar_one()
+            if journal != "wal":
+                raise RuntimeError(f"the SQLite experiment requires WAL mode, got {journal}")
         layout_writer = install_layout(crawl.path, layout) if layout else None
         site = build_site(page_count, layout_trial=layout is not None)
         pages = prepare_pages(page_count)
@@ -551,18 +584,24 @@ def measure(folder: Path, page_count: int, layout: str | None = None) -> dict[st
         ready = spawn.Event()
         stop = spawn.Event()
         reader_result = folder / "reader.json"
-        reader = spawn.Process(
-            target=read_while_written,
-            args=(crawl.path, page_count, ready, stop, reader_result, layout),
+        reader = (
+            spawn.Process(
+                target=read_while_written,
+                args=(crawl.path, page_count, ready, stop, reader_result, layout),
+            )
+            if concurrent_reader
+            else None
         )
+        wal = crawl.path.with_name(crawl.path.name + "-wal")
         try:
             with CrawlWriter(crawl.path, SystemClock()) as writer:
                 writer.run(partial(seed_pages, site, page_count))
                 writer.flush()
-                reader.start()
-                if not ready.wait(timeout=30):
-                    raise RuntimeError("the reader did not complete its first round")
-                with Peaks(crawl.path.with_name(crawl.path.name + "-wal")) as peaks:
+                if reader is not None:
+                    reader.start()
+                    if not ready.wait(timeout=30):
+                        raise RuntimeError("the reader did not complete its first round")
+                with Peaks(wal) as peaks:
                     started = time.perf_counter()
                     for page in pages:
                         future: Future[None] = writer.submit(
@@ -585,15 +624,37 @@ def measure(folder: Path, page_count: int, layout: str | None = None) -> dict[st
             }
         finally:
             stop.set()
-            if reader.pid is not None:
+            if reader is not None and reader.pid is not None:
                 reader.join()
+        wal_after_close = 0
+        with contextlib.suppress(FileNotFoundError):
+            wal_after_close = wal.stat().st_size
         atomicity = check_atomicity(crawl.path, pages, failed, layout)
         reader_counts = (
             json.loads(reader_result.read_text(encoding="utf-8")) if reader_result.exists() else {}
         )
-        reader_ok = reader.exitcode == 0 and (
-            reader_counts.get("inlink_samples" if page_count == PAGES else "reads", 0) > 0
+        reader_ok = reader is None or (
+            reader.exitcode == 0
+            and reader_counts.get("inlink_samples" if page_count == PAGES else "reads", 0) > 0
         )
+        disk = measure_disk(crawl.path, layout)
+        failures = below_floor(
+            page_count / elapsed,
+            peaks,
+            reader_ok,
+            atomicity["ok"],
+            check_capacity=layout is None and concurrent_reader and sqlite_page_size is None,
+        )
+        if not concurrent_reader or sqlite_page_size is not None:
+            if disk["journal"] != "wal":
+                failures.append(f"the SQLite experiment requires WAL mode, got {disk['journal']}")
+            if peaks.wal_bytes <= 0:
+                failures.append("the SQLite experiment did not sample positive WAL bytes")
+            if sqlite_page_size is not None and disk["page_size"] != sqlite_page_size:
+                failures.append(
+                    f"SQLite page size after the experiment is {disk['page_size']}, "
+                    f"expected {sqlite_page_size}"
+                )
         return {
             "machine": machine(),
             "layout": layout or "declared",
@@ -605,17 +666,13 @@ def measure(folder: Path, page_count: int, layout: str | None = None) -> dict[st
             "pages_per_s_per_5k_window": window_rates(started, resolved_at),
             "link_rows_per_s": round(atomicity["link_rows"] / elapsed),
             "wal_peak_mib": round(peaks.wal_bytes / MIB, 1),
+            "wal_peak_bytes": peaks.wal_bytes,
+            "wal_bytes_after_close": wal_after_close,
             "rss_peak_mib": round(peaks.rss_bytes / MIB, 1),
-            "disk": measure_disk(crawl.path, layout),
-            "reader": {**reader_counts, "exit_code": reader.exitcode},
+            "disk": disk,
+            "reader": {**reader_counts, "exit_code": reader.exitcode} if reader else None,
             "atomicity": atomicity,
-            "below_floor": below_floor(
-                page_count / elapsed,
-                peaks,
-                reader_ok,
-                atomicity["ok"],
-                check_capacity=layout is None,
-            ),
+            "below_floor": failures,
         }
 
 
@@ -643,6 +700,10 @@ def main() -> None:
     )
     parser.add_argument("--layout", choices=LAYOUTS, help="test a scratch Links layout")
     parser.add_argument("--work-dir", type=Path, help="parent of the temporary Crawl directory")
+    parser.add_argument(
+        "--sqlite-page-size", type=int, choices=(4096, 16384), help="set the scratch page size"
+    )
+    parser.add_argument("--no-reader", action="store_true", help="measure the Writer alone")
     args = parser.parse_args()
     page_count = args.pages
     if page_count <= INTERNAL_TARGETS or page_count % INTERNAL_STRIDE == 0:
@@ -651,7 +712,13 @@ def main() -> None:
         )
     started = time.perf_counter()
     with tempfile.TemporaryDirectory(dir=args.work_dir, ignore_cleanup_errors=True) as folder:
-        report = measure(Path(folder), page_count, args.layout)
+        report = measure(
+            Path(folder),
+            page_count,
+            args.layout,
+            sqlite_page_size=args.sqlite_page_size,
+            concurrent_reader=not args.no_reader,
+        )
     report["wall_seconds"] = time.perf_counter() - started
     print(json.dumps(report, indent=2))
     sys.exit(1 if report["below_floor"] else 0)

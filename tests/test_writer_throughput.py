@@ -38,3 +38,33 @@ def test_the_writer_throughput_check_runs_on_the_declared_schema(
     assert report["atomicity"]["integrity_check"] == "ok"
     assert report["atomicity"]["foreign_key_violations"] == 0
     assert report["reader"]["reads"] > 0
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("page_size", "no_reader"),
+    [(None, True), (16_384, True), (16_384, False)],
+    ids=["database-default-no-reader", "16-kib-no-reader", "16-kib-with-reader"],
+)
+def test_the_writer_sqlite_experiment_measures_wal(page_size: int | None, no_reader: bool) -> None:
+    command = [sys.executable, str(SCRIPT), "--pages", "105"]
+    if page_size is not None:
+        command.extend(["--sqlite-page-size", str(page_size)])
+    if no_reader:
+        command.append("--no-reader")
+    run = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stderr or run.stdout
+    report = json.loads(run.stdout)
+
+    assert report["disk"]["journal"] == "wal"
+    if page_size is not None:
+        assert report["disk"]["page_size"] == page_size
+    assert report["wal_peak_bytes"] > 0
+    assert report["wal_bytes_after_close"] == 0
+    if no_reader:
+        assert report["reader"] is None
+    else:
+        assert report["reader"]["reads"] > 0
+    assert report["atomicity"]["ok"] is True
+    assert report["atomicity"]["pages_stored"] == 105
+    assert report["atomicity"]["link_rows"] == 48_930

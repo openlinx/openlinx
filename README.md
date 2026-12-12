@@ -2,24 +2,26 @@
 
 [![CI](https://github.com/openlinx/openlinx/actions/workflows/ci.yml/badge.svg)](https://github.com/openlinx/openlinx/actions/workflows/ci.yml)
 
-OpenLinx is an open-source, agent-first SEO crawler. It runs locally and stores each Crawl as a SQLite file with a public, versioned schema, so an agent can query it with read-only SQL through [`linx sql`](docs/querying.md), and every Issue it reports can be reproduced by a query. It has no GUI, no account and no telemetry. If you know desktop SEO crawlers such as Screaming Frog, the column names will be familiar.
+OpenLinx is an open-source SEO crawler for people and coding agents. Run
+`linx` locally, find technical SEO Issues and trace each one to the affected
+URLs. Each Crawl is a SQLite file with a [public schema](docs/schema.md).
+You can reproduce the results with [read-only SQL](docs/querying.md).
 
-OpenLinx runs as the `linx` command, and its Python package is `openlinx`.
+**[Run a two-Page example](docs/quickstart.md)** · [Commands and JSON](docs/cli.md#audit-command-reference) · [Troubleshooting](docs/troubleshooting.md) · [Contribute](CONTRIBUTING.md)
 
-AI agents drive it through a command-line tool, and a local MCP server is coming in v0.1.1:
-- They run a Crawl of a website.
-- They query what the Crawl recorded, including its Issues: the Rules that fired.
-- They turn the results into a Report for people.
-
-A Skill teaches the agent when and how to use each Command. The tool itself never calls an LLM ([ADR-0004](docs/adr/0004-tool-never-calls-an-llm.md)).
+OpenLinx needs no account, sends no telemetry and never calls an LLM
+([ADR-0004](docs/adr/0004-tool-never-calls-an-llm.md)). An agent can run
+the same CLI through its own shell.
 
 ## Status
 
-OpenLinx v0.1 is in release qualification.
+This checkout is an **unpublished v0.1.0rc1 candidate**. See the
+[changes](CHANGELOG.md) and [known limitations](docs/releases/v0.1.0rc1.md).
+For a local trial, use the [source checkout](#development-quick-start).
 
 - `linx crawl <url>` follows Links from one Seed and prepares Pages in a process pool. Use `--detach` to run a Crawl in the background. `linx status`, `linx stop` and `linx resume` work with the same crawl file. [Crawl control](docs/crawl-control.md)
 - A new Crawl evaluates 42 built-in Rules. Use `linx issues` to find which Rules fired and `linx issues <rule-id>` to page through their Affected URLs. The `summary`, `pages`, `page` and `sql` Commands read the recorded data. [Rules](docs/rules.md) · [Querying](docs/querying.md) · [Summary JSON contract](docs/contracts/summary.md)
-- `linx doctor` checks the installation, Workspace and reachability of a URL. `linx skill install` installs the generated Skill for Claude Code or Codex. [Doctor](docs/doctor.md) · [Skill](docs/skill.md)
+- `linx doctor` checks the installation, Workspace and reachability of a URL. Try the Skill for Claude Code or Codex only in a new, empty project. An existing Skill can be overwritten in this candidate. [Doctor](docs/doctor.md) · [Skill](docs/skill.md)
 
 The v0.1 qualification plan uses a 10,000-Page HTTP fixture and a separate 20,000-Page Writer check. A Crawl has no default URL limit. The full 500,000-URL measurements follow publication. [Release roadmap](ROADMAP.md)
 
@@ -64,33 +66,36 @@ Python 3.14 uses `compression.zstd` from the standard library.
 
 ## Using OpenLinx
 
-Make a folder a Workspace, the place where Crawls and settings live:
+The [Quick start](docs/quickstart.md) includes a tiny local site and the
+expected output. With that site running and `linx` on PATH, use a separate
+empty directory for your Workspace.
 
-```
+```sh
 linx init
+linx crawl http://127.0.0.1:8000/ --max-urls 10
+linx summary --top 3
+linx issues --fields rule_id,priority,affected_count --limit 10
+linx issues title-missing --fields address --limit 10
 ```
 
-It creates `.openlinx/` (Crawl data, git-ignored) and a commented `openlinx.toml`, and prints what it made as JSON:
+The last Command identifies `sale.html`. After you fix the title, run a new
+Crawl to verify the change. Use `--crawl` with the earlier Crawl ID to read
+the original results. Only crawl sites you own or have permission to crawl.
+Review [how requests are counted](docs/crawling.md#the-url-limit) and
+[how to limit the crawler](docs/crawler.md).
 
-```json
-{"workspace":"/home/me/shop","data_dir":"/home/me/shop/.openlinx","settings_file":"/home/me/shop/openlinx.toml","global":false,"created":["/home/me/shop/.openlinx","/home/me/shop/.openlinx/.gitignore","/home/me/shop/.openlinx/crawls","/home/me/shop/openlinx.toml"]}
-```
+## Work with an agent
 
-Ask the tool to describe itself, as an agent does before anything else:
+`linx commands` describes Commands, options, outputs and diagnostics as JSON.
+The [Skill guide](docs/skill.md) includes project-local installation steps and
+example prompts for Codex and Claude Code. The local MCP server is planned for
+v0.1.1.
 
-```
-linx commands
-```
+## Contribute
 
-It prints one JSON document with every Command, its options and output, the exit codes, every diagnostic code and the environment variables it honours. See [docs/cli.md](docs/cli.md) for the contract every Command follows and [docs/workspace.md](docs/workspace.md) for Workspaces and `openlinx.toml`.
-
-Crawl only sites you own or have permission to crawl; the defaults are polite, see [docs/crawler.md](docs/crawler.md).
-
-## Install the Skill
-
-With OpenLinx installed, run `linx skill install` to install its generated
-Skill for Claude Code and Codex. Use `--target` to select one agent and
-`--project` to install in the current project. [Skill guide](docs/skill.md)
+Start with the [first contribution guide](CONTRIBUTING.md#first-contribution)
+to locate a module, reproduce a problem and decide between an issue and a pull
+request. Agents also start with [AGENTS.md](AGENTS.md).
 
 ## Learn more
 

@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -9,14 +10,15 @@ import pytest
 from selectolax.lexbor import LexborHTMLParser
 from sqlalchemy import column, func, or_, select, table
 
+from openlinx.crawl.pages.parse_pool import PoolExecutor
 from openlinx.crawl.pages.preparation import Extractor, PageInput, extractor
 from openlinx.extract.page_data import PAGE_DATA, PageData
 from openlinx.extract.page_links import PAGE_LINKS, PageLinks
-from openlinx.services.hooks import default_hooks
+from openlinx.services.hooks import default_hooks, in_process_page_executor
 from openlinx.store.schema import public_tables
 from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Redirect, Site, Status
+from tests.fixture_site.routes import Bytes, Page, Redirect, Site, Status
 from tests.support.clock import FakeClock
 from tests.support.crawling import crawl_result, crawled
 from tests.support.crawls import query
@@ -36,6 +38,96 @@ def test_html_response_becomes_a_page(
     crawl_file = crawl_result(server.url("/about")).crawl_file
 
     assert query(crawl_file, "SELECT address FROM pages") == [(server.url("/about"),)]
+
+
+@pytest.mark.parametrize("active", [False, True], ids=["svg-noscript", "ordinary-meta"])
+def test_robots_meta_controls_only_links_of_the_page_it_applies_to(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, active: bool
+) -> None:
+    meta = '<meta name="robots" content="none">'
+    head = meta if active else ""
+    body = (
+        f"<svg><noscript><foreignObject>{meta}</foreignObject></noscript></svg>"
+        '<noscript><a href="/inside">Inside</a></noscript><a href="/ok">Link</a>'
+    )
+    server = fixture_site(
+        Site(
+            routes={
+                "/": Page(body=f"<head>{head}</head><body>{body}</body>"),
+                "/inside": Page(body="<title>Inside</title>"),
+                "/ok": Page(body="<title>Reached</title>"),
+            }
+        )
+    )
+
+    crawl = crawl_result(server.url("/"), pages=in_process_page_executor)
+
+    assert query(
+        crawl.crawl_file,
+        "SELECT meta_robots, meta_robots_noindex, meta_robots_nofollow, indexability, "
+        "indexability_status FROM pages WHERE address = ?",
+        [server.url("/")],
+    ) == (
+        [("none", 1, 1, "non_indexable", "noindex")]
+        if active
+        else [(None, 0, 0, "indexable", None)]
+    )
+    assert query(
+        crawl.crawl_file,
+        "SELECT target.url, links.followed FROM links "
+        "JOIN urls AS target ON target.id = links.target_url_id ORDER BY ordinal",
+    ) == [(server.url(path), int(not active)) for path in ("/inside", "/ok")]
+    assert {request.path for request in server.requests} - {"/", "/robots.txt"} == (
+        set() if active else {"/inside", "/ok"}
+    )
+
+
+@pytest.mark.parametrize("workers", [0, 1], ids=["in-process", "pool"])
+@pytest.mark.parametrize(
+    ("content_type", "body", "encoded_next"),
+    [
+        (
+            'text/html; charset=""',
+            b"<meta charset=windows-1251><title>\xf2\xe5\xf1\xf2</title>",
+            "/next?q=%E9",
+        ),
+        (
+            r'text/html; note="x\"; charset=windows-1251; y"; charset=utf-8',
+            "<meta charset=windows-1252><title>тест</title>".encode(),
+            "/next?q=%D0%B9",
+        ),
+    ],
+    ids=["empty-charset", "quoted-note"],
+)
+def test_crawl_uses_the_applicable_charset_for_page_text_and_links(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    workers: int,
+    content_type: str,
+    body: bytes,
+    encoded_next: str,
+) -> None:
+    server = fixture_site(
+        Site(
+            routes={
+                "/": Bytes(
+                    body=body + b'<a href="/next?q=&#1081;">Next</a>', content_type=content_type
+                ),
+                "/next": Page(body="<title>Next</title>"),
+            }
+        )
+    )
+    pages = partial(PoolExecutor, workers=workers) if workers else in_process_page_executor
+
+    crawl = crawl_result(server.url("/"), pages=pages)
+
+    assert (crawl.summary.state, crawl.summary.stop_reason) == ("completed", None)
+    assert query(
+        crawl.crawl_file,
+        "SELECT urls.url, urls.parsed, urls.parse_error, pages.title_1 "
+        "FROM pages JOIN urls ON urls.id = pages.url_id ORDER BY urls.url",
+    ) == [(server.url("/"), 1, None, "тест"), (server.url(encoded_next), 1, None, "Next")]
+    assert [request.path for request in server.requests] == ["/robots.txt", "/", encoded_next]
 
 
 def test_crawl_stores_the_width_of_the_normalised_first_meta_description(

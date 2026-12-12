@@ -75,8 +75,71 @@ def _cli_environment(launcher: Path, home: Path) -> dict[str, str]:
     return env
 
 
+def _verify_doctor(report: object, version: str, workspace: Path, url: str) -> None:
+    if not isinstance(report, dict) or report.get("version") != version:
+        raise ValueError(f"expected Doctor {version}, got {report!r}")
+    items = report.get("checks")
+    if not isinstance(items, list) or not items:
+        raise ValueError("Doctor did not report its checks")
+    checks: dict[str, dict[str, object]] = {}
+    counts = {"ok": 0, "warn": 0, "fail": 0}
+    for item in items:
+        check_id = item.get("id") if isinstance(item, dict) else None
+        status = item.get("status") if isinstance(item, dict) else None
+        if (
+            not isinstance(check_id, str)
+            or not check_id
+            or check_id in checks
+            or not isinstance(status, str)
+            or status not in counts
+        ):
+            raise ValueError(f"Doctor reported invalid or duplicate checks: {item!r}")
+        checks[check_id] = item
+        counts[status] += 1
+    reported = report.get("counts")
+    if (
+        not isinstance(reported, dict)
+        or any(type(count) is not int for count in reported.values())
+        or reported != counts
+        or counts["fail"] != 0
+    ):
+        raise ValueError(f"Doctor check counts {reported!r} do not confirm zero failures: {counts}")
+
+    local = checks.get("workspace", {})
+    details = local.get("details")
+    location = details.get("path") if isinstance(details, dict) else None
+    if (
+        local.get("status") != "ok"
+        or not isinstance(details, dict)
+        or details.get("source") != "local"
+        or details.get("exists") is not True
+        or not isinstance(location, str)
+        or Path(location) != workspace
+    ):
+        raise ValueError(f"Doctor did not check the initialized local Workspace {workspace}")
+    network = checks.get("network", {})
+    details = network.get("details")
+    if network.get("status") != "ok" or not isinstance(details, dict) or details.get("url") != url:
+        raise ValueError(f"Doctor did not report a successful network check for {url}")
+    if report.get("status") != ("warn" if counts["warn"] else "ok"):
+        raise ValueError("Doctor status does not match its check counts")
+
+
 def _doctor(linx: Path, workspace: Path, env: dict[str, str], version: str) -> object:
-    _run([str(linx), "init"], workspace, timeout=30, env=env)
+    workspace = workspace.resolve()
+    initialized = json.loads(_run([str(linx), "init"], workspace, timeout=30, env=env))
+    root = initialized.get("workspace") if isinstance(initialized, dict) else None
+    marker = initialized.get("settings_file") if isinstance(initialized, dict) else None
+    if (
+        not isinstance(initialized, dict)
+        or initialized.get("global") is not False
+        or not isinstance(root, str)
+        or Path(root) != workspace
+        or not isinstance(marker, str)
+        or Path(marker).parent != workspace
+        or not Path(marker).is_file()
+    ):
+        raise ValueError(f"linx init did not create a local Workspace at {workspace}")
     with _FixtureServer() as fixture:
         thread = Thread(target=fixture.serve_forever)
         thread.start()
@@ -94,14 +157,7 @@ def _doctor(linx: Path, workspace: Path, env: dict[str, str], version: str) -> o
             fixture.shutdown()
             thread.join()
     report = json.loads(output)
-    counts = report.get("counts") if isinstance(report, dict) else None
-    if (
-        not isinstance(counts, dict)
-        or type(counts.get("fail")) is not int
-        or counts["fail"] != 0
-        or report.get("version") != version
-    ):
-        raise ValueError(f"expected Doctor {version} with zero failed checks, got {output!r}")
+    _verify_doctor(report, version, workspace, url)
     return report
 
 

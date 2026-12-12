@@ -1,12 +1,16 @@
 """Exercise declared secret forms through Crawl creation and real metadata recording."""
 
 import json
+from pathlib import Path
 
 import pytest
 
 from openlinx.store.records import SecretNames
 from openlinx.workspace.tables import SecretPolicy
-from tests.support.crawls import crawl_row, create_any_crawl
+from tests.fixture_site.plugin import StartSite
+from tests.fixture_site.routes import Page, Site
+from tests.support.cli import run_cli
+from tests.support.crawls import crawl_row, create_any_crawl, query
 from tests.support.workspace import TempWorkspace
 
 
@@ -66,6 +70,78 @@ def test_a_cookie_header_keeps_its_name_and_hides_its_value(temp_workspace: Temp
         "Cookie: ***",
     ]
     assert b"abc123" not in crawl.path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("option", "user_agent", "root_prefix"),
+    [("--header", "--header", ()), ("--auth", "--auth", ("--",)), ("--auth", "--", ())],
+)
+def test_cli_records_only_the_values_of_actual_secret_options(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    option: str,
+    user_agent: str,
+    root_prefix: tuple[str, ...],
+) -> None:
+    seed = fixture_site(Site({"/": Page(body="<title>Home</title>")})).url("/")
+    marker = "synthetic-redaction-witness"
+    secret = f"Cookie: sid={marker}" if option == "--header" else f"robot:{marker}"
+    recorded = "Cookie: ***" if option == "--header" else "***"
+    result = run_cli(
+        *root_prefix,
+        "crawl",
+        "--in-process",
+        "--user-agent",
+        user_agent,
+        option,
+        secret,
+        "--header=X-Env: staging",
+        "--header",
+        f"x-ToKeN: {marker}",
+        "--header=X-Env: audit",
+        f"--header=Cookie: sid={marker}",
+        "--",
+        seed,
+    )
+    assert result.exit_code == 0, result.stderr
+    file = Path(result.json()["crawl_file"])
+    expected_argv = [
+        "linx",
+        *root_prefix,
+        "crawl",
+        "--in-process",
+        "--user-agent",
+        user_agent,
+        option,
+        recorded,
+        "--header=X-Env: staging",
+        "--header",
+        "x-ToKeN: ***",
+        "--header=X-Env: audit",
+        "--header=Cookie: ***",
+        "--",
+        seed,
+    ]
+    row = crawl_row(file)
+    [(run_argv,)] = query(file, "SELECT command_argv FROM crawl_runs")
+    config = json.loads(row["config"])["crawl"]
+    expected_headers = ["X-Env: staging", "x-ToKeN: ***", "X-Env: audit", "Cookie: ***"]
+    if option == "--header":
+        expected_headers.insert(0, "Cookie: ***")
+    assert (config["user_agent"], config["auth"], config["header"]) == (
+        user_agent,
+        "***" if option == "--auth" else None,
+        expected_headers,
+    )
+    artifacts = [file, file.with_name(f"{file.name}-wal")]
+    assert (
+        marker in row["command_argv"],
+        marker in run_argv,
+        any(
+            marker.encode() in artifact.read_bytes() for artifact in artifacts if artifact.exists()
+        ),
+    ) == (False, False, False)
+    assert (json.loads(row["command_argv"]), json.loads(run_argv)) == (expected_argv, expected_argv)
 
 
 @pytest.mark.parametrize(

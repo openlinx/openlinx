@@ -7,10 +7,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, BinaryIO, Literal
 
-import orjson
-
-from openlinx.json_numbers import encode_json
 from openlinx.output.diagnostics import Diagnostic, OpenLinxError
+from openlinx.output.encoding import json_bytes
 from openlinx.output.table import TitledTables, render_items_table, render_table
 
 # Not a terminal: a fixed width, so the table is the same on every OS and in CI.
@@ -47,12 +45,12 @@ class Output:
         self._stderr_lock = threading.Lock()
 
     def text(self, text: str) -> None:
-        self._stdout.write(text.encode())
+        self._stdout.write(text.encode("utf-8", errors="backslashreplace"))
 
     def document(self, document: Document) -> None:
         if document.format is Format.JSONL:
             for item in document.value["items"]:
-                self._stdout.write(encode_json(item) + b"\n")
+                self._stdout.write(_json_line(item))
         elif document.format is Format.TABLE:
             width = shutil.get_terminal_size().columns if self._stdout.isatty() else TABLE_WIDTH
             if document.table_rows is not None:
@@ -63,9 +61,9 @@ class Output:
                 text = document.value.render(width)
             else:
                 text = render_table(document.value, width)
-            self._stdout.write(text.encode())
+            self.text(text)
         else:
-            self._stdout.write(encode_json(document.value) + b"\n")
+            self._stdout.write(_json_line(document.value))
 
     def rows(self, rows: Rows) -> None:
         for row in rows.rows:
@@ -85,4 +83,4 @@ class Output:
 
 
 def _json_line(value: Any) -> bytes:
-    return orjson.dumps(value) + b"\n"
+    return json_bytes(value) + b"\n"

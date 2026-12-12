@@ -3,7 +3,7 @@
 import asyncio
 import sqlite3
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from threading import Event, current_thread
@@ -23,6 +23,7 @@ from tests.support.cli import PROCESS_TIMEOUT, run_cli, run_cli_process
 from tests.support.clock import FakeClock
 from tests.support.crawls import create_any_crawl, query
 from tests.support.permissions import read_only_file
+from tests.support.sqlite_crash import leave_hot_journal
 from tests.support.workspace import TempWorkspace
 from tests.support.writer import replay_now
 
@@ -162,6 +163,109 @@ def test_stop_wait_expires_while_the_end_is_uncommitted(
     ]
 
 
+@pytest.mark.parametrize(
+    ("journal_setting", "leaves_hot_journal"),
+    [("wal", False), ("delete", False), pytest.param("delete", True, id="hot-delete")],
+)
+def test_stop_records_interruption_when_its_owner_dies_during_wait(
+    temp_workspace: TempWorkspace, journal_setting: str, leaves_hot_journal: bool
+) -> None:
+    from openlinx.services.control import StopRequest, request_stop
+
+    crawl_file = create_any_crawl(temp_workspace, journal_setting=journal_setting)
+    assert query(crawl_file.path, "PRAGMA journal_mode") == [(journal_setting,)]
+    with ExitStack() as owner:
+
+        class ExitingClock(FakeClock):
+            async def sleep(self, seconds: float) -> None:
+                if self.monotonic() == 0:
+                    assert query(crawl_file.path, "SELECT id FROM control_requests") == [(1,)]
+                    owner.close()
+                    if leaves_hot_journal:
+                        leave_hot_journal(crawl_file.path, crawl_file.id)
+                await super().sleep(seconds)
+
+        owner.enter_context(claim_writer(crawl_file))
+        clock = ExitingClock()
+        request = StopRequest(
+            cwd=temp_workspace.root,
+            home=temp_workspace.home,
+            workspace=None,
+            crawl=crawl_file.id,
+            wait_seconds=3,
+        )
+        result = request_stop(request, clock)
+
+    assert (result.state, result.stop_reason, result.stop_requested) == ("interrupted", None, False)
+    assert clock.monotonic() == 1
+    assert query(crawl_file.path, "SELECT state FROM crawl") == [("interrupted",)]
+    assert query(crawl_file.path, "SELECT id, end_state, ended_at FROM crawl_runs") == [
+        (1, "interrupted", None)
+    ]
+    assert query(crawl_file.path, "SELECT id, handled_at FROM control_requests") == [(1, None)]
+    if leaves_hot_journal:
+        assert not crawl_file.path.with_name(crawl_file.path.name + "-journal").exists()
+        assert query(crawl_file.path, "SELECT url FROM seeds") == [("https://example.com/",)]
+
+
+@pytest.mark.parametrize("run_status", [True, False], ids=["current", "earlier"])
+def test_stop_reports_its_ended_run_when_a_resume_finishes_admission_between_polls(
+    crawl_file: CrawlFile, temp_workspace: TempWorkspace, run_status: bool
+) -> None:
+    from openlinx.services.control import StopRequest, request_stop
+    from openlinx.services.status import show_status
+    from openlinx.store.control import latest_stop_request, record_end
+    from openlinx.store.crawls import admit_continue
+
+    if not run_status:
+        with closing(sqlite3.connect(crawl_file.path)) as connection, connection:
+            connection.execute("ALTER TABLE crawl_runs DROP COLUMN requested_count")
+
+    class ResumingClock(FakeClock):
+        async def sleep(self, seconds: float) -> None:
+            if self.monotonic() == 0:
+                with CrawlWriter(crawl_file.path, self, selected=crawl_file) as writer:
+                    _, summary = await record_end(
+                        writer, "completed", self, None, stop_after=0, run_id=1
+                    )
+                    assert (summary.state, summary.stop_reason) == ("stopped", "requested")
+                    assert latest_stop_request(crawl_file) == 1
+                    admitted = await writer.run_async(
+                        admit_continue({}, self.now(), run_pid=123, stop_after=1), commit=True
+                    )
+                    assert admitted.run_id == 2
+            await super().sleep(seconds)
+
+    request = StopRequest(
+        cwd=temp_workspace.root,
+        home=temp_workspace.home,
+        workspace=None,
+        crawl=crawl_file.id,
+        wait_seconds=3,
+    )
+    clock = ResumingClock()
+    with claim_writer(crawl_file):
+        result = request_stop(request, clock)
+        current = show_status(
+            request.cwd, request.home, workspace_dir=None, crawl=crawl_file.id, clock=clock
+        )
+
+    assert (current.state, current.stop_requested) == ("running", False)
+    assert query(
+        crawl_file.path, "SELECT id, end_state, stop_after FROM crawl_runs ORDER BY id"
+    ) == [(1, "stopped", 0), (2, None, 1 if run_status else None)]
+    assert query(crawl_file.path, "SELECT stop_reason FROM crawl_runs WHERE id = 1") == [
+        ("requested" if run_status else None,)
+    ]
+    assert query(crawl_file.path, "SELECT id, handled_by_run_id FROM control_requests") == [(1, 1)]
+    assert (result.state, result.stop_reason, result.stop_requested) == (
+        "stopped",
+        "requested",
+        False,
+    )
+    assert clock.monotonic() == 1
+
+
 def test_stop_racing_with_completion_observes_the_committed_state(
     crawl_file: CrawlFile, temp_workspace: TempWorkspace
 ) -> None:
@@ -246,6 +350,8 @@ def test_writer_check_ends_only_the_current_run(crawl_file: CrawlFile) -> None:
         clock.advance(60)
         assert writer.run(record_continue({}, clock.now(), run_pid=789)) == 2
 
+    assert check_writer(crawl_file, run_id=1, busy_seconds=0)
+    assert query(crawl_file.path, "SELECT state FROM crawl") == [("running",)]
     assert check_writer(crawl_file)
 
     assert query(crawl_file.path, "SELECT id, end_state, ended_at FROM crawl_runs ORDER BY id") == [

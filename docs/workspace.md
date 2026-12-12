@@ -161,7 +161,7 @@ To change a setting, uncomment its line and edit the value. Loading the untouche
 
 ### Validation and errors
 
-The whole file is checked whenever a Command loads settings, including the tables of every change. `linx init` checks an existing `openlinx.toml` before it creates anything. Commands that use no Workspace, such as `linx commands`, never read it.
+The whole file is checked whenever a Command loads settings, including values that a flag overrides. A root table may use a single spelling such as `[crawl]` or `[CRAWL]`. If the file uses both, the error names the two spellings. `linx init` checks an existing `openlinx.toml` before it creates anything. Commands that use no Workspace, such as `linx commands`, never read it.
 
 An invalid file fails with `settings_invalid`, exit code 3, and the Command does nothing else:
 

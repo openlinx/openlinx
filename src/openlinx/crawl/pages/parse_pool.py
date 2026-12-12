@@ -1,20 +1,20 @@
 """Prepare Pages in spawn workers and contain failures at the worker boundary."""
 
 import asyncio
-import multiprocessing
 import os
 import pickle
 import signal
 import socket
+import struct
 import sys
-import threading
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import dataclass
-from multiprocessing.connection import _ConnectionBase, wait
+from dataclasses import dataclass, replace
+from multiprocessing.connection import wait
 from multiprocessing.process import BaseProcess
-from typing import Any, BinaryIO
+from time import monotonic_ns
+from typing import BinaryIO
 
 import psutil
 
@@ -32,14 +32,18 @@ BACKLOG_PER_WORKER = 2
 PREPARE_DEADLINE_SECONDS = 30.0
 _SHUTDOWN_GRACE = 10.0
 _REAP_SECONDS = 5.0
+_EXIT_POLL_SECONDS = 0.1
 _WINDOWS_WAIT_HANDLES = 63
-# A worker's first answer; an outcome is a pickle, which never starts with these bytes.
-_READY = b"ready"
-_TAKEN = b"taken"
-_START_FAILED = b"failed:"
+# Fixed-size notices use the second field for a monotonic timestamp or payload size.
+_NOTICE = struct.Struct("!cQ")
+_READY = b"R"
+_TAKEN = b"T"
+_PREPARED = b"P"
+_OUTCOME = b"O"
+_START_FAILED = b"F"
+_NS = 1_000_000_000
+_CHUNK_BYTES = 64 * 1024
 
-# A Connection on POSIX, a PipeConnection on Windows: the one class both pipe ends share.
-type _PipeEnd = _ConnectionBase[Any, Any]
 type _Work = tuple[NormalizedUrl, FetchResult]
 
 
@@ -47,16 +51,16 @@ class WorkerStartError(RuntimeError):
     """A worker could not read its snapshot, or ended before it was ready: the Crawl's error."""
 
 
-def _work(channel: socket.socket, results: _PipeEnd, owner: Owner) -> None:
+def _work(channel: socket.socket, owner: Owner) -> None:
     if sys.platform != "win32":
         signal.signal(signal.SIGINT, signal.SIG_IGN)
     with channel:
         if await_admission(channel, owner):
             with channel.makefile("rb") as tasks:
-                _read_work(tasks, results)
+                _read_work(tasks, channel)
 
 
-def _read_work(tasks: BinaryIO, results: _PipeEnd) -> None:
+def _read_work(tasks: BinaryIO, results: socket.socket) -> None:
     """Read the settings once, then prepare one Page at a time."""
     try:
         settings: PageSettings = pickle.load(tasks)  # noqa: S301 - private owner channel
@@ -65,10 +69,12 @@ def _read_work(tasks: BinaryIO, results: _PipeEnd) -> None:
     # A snapshot it cannot read, such as an extractor whose module it cannot import.
     except Exception as error:
         with suppress(OSError):
-            results.send_bytes(_START_FAILED + f"{type(error).__name__}: {error}".encode())
+            reason = f"{type(error).__name__}: {error}".encode()
+            results.sendall(_NOTICE.pack(_START_FAILED, len(reason)))
+            results.sendall(reason)
         return
     try:
-        results.send_bytes(_READY)
+        results.sendall(_NOTICE.pack(_READY, 0))
     except OSError:
         return
     while True:
@@ -78,7 +84,7 @@ def _read_work(tasks: BinaryIO, results: _PipeEnd) -> None:
         except (EOFError, OSError, pickle.UnpicklingError):
             return
         try:
-            results.send_bytes(_TAKEN)
+            results.sendall(_NOTICE.pack(_TAKEN, monotonic_ns()))
         except OSError:
             return
         url, response = work
@@ -88,16 +94,17 @@ def _read_work(tasks: BinaryIO, results: _PipeEnd) -> None:
         except Exception as error:
             outcome = error
         try:
-            results.send_bytes(encode_outcome(outcome))
+            results.sendall(_NOTICE.pack(_PREPARED, monotonic_ns()))
+            payload = encode_outcome(outcome)
+            results.sendall(_NOTICE.pack(_OUTCOME, len(payload)))
+            results.sendall(payload)
         # As at recv: the crawl process ended while this worker prepared its Page.
         except OSError:
             return
 
 
 def worker_limit(platform: str, version: tuple[int, int]) -> int | None:
-    """The most workers the waiter thread can watch, or None for no limit (design D1)."""
-    # connection.wait takes at most 63 handles on Windows before Python 3.13, and the waiter
-    # watches one per worker, its result pipe, and its own wake pipe.
+    """Keep the Windows worker bound documented for Python before 3.13 (design D1)."""
     if platform == "win32" and version < (3, 13):
         return _WINDOWS_WAIT_HANDLES - 1
     return None
@@ -132,10 +139,7 @@ def _join_process(process: BaseProcess, deadline: float, clock: SystemClock) -> 
 @dataclass(frozen=True, eq=False)
 class _Worker:
     process: BaseProcess
-    # The crawl process writes work to one pipe and reads outcomes from the other, so the event
-    # loop's sends and the waiter thread's receives never share a connection.
-    tasks: socket.socket
-    results: _PipeEnd
+    channel: socket.socket
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -143,6 +147,18 @@ class _Held:
     url: NormalizedUrl
     future: asyncio.Future[PreparedPage]
     deadline: asyncio.Task[None]
+    taken: int | None = None
+
+
+async def _read_bytes(channel: socket.socket, size: int) -> bytes:
+    loop = asyncio.get_running_loop()
+    data = bytearray()
+    while len(data) < size:
+        part = await loop.sock_recv(channel, min(size - len(data), _CHUNK_BYTES))
+        if not part:
+            raise EOFError
+        data.extend(part)
+    return bytes(data)
 
 
 class PoolExecutor:
@@ -192,17 +208,10 @@ class PoolExecutor:
         self._closing = False
         self._close_task: asyncio.Task[None] | None = None
         self._broken: BaseException | None = None
-        # The result pipes the waiter thread reads, by identity: on Windows a pipe end is a
-        # PipeConnection, which is no Connection. The loop's thread adds, the waiter removes.
-        self._watched: dict[int, _Worker] = {}
-        # Result pipe ends no longer watched, which the waiter closes, since it may still be
-        # waiting on them.
-        self._retired: list[_PipeEnd] = []
-        self._watched_lock = threading.Lock()
-        self._waiter: threading.Thread | None = None
+        self._reading: dict[_Worker, asyncio.Task[None]] = {}
+        self._decoding: set[_Worker] = set()
         self._sending: dict[_Worker, asyncio.Task[None]] = {}
-        # True: watch the pipes again, for a replacement; None: stop.
-        self._wake_reader, self._wake_writer = multiprocessing.Pipe(duplex=False)
+        self._exit_monitor: asyncio.Task[None] | None = None
 
     async def start(self, settings: PageSettings) -> None:
         if self._starting is not None or self._closing:
@@ -221,14 +230,8 @@ class PoolExecutor:
             if self._closing:
                 break
             await self._spawn()
-        # A daemon: nothing it waits for may keep the crawl process from exiting.
-        self._waiter = threading.Thread(
-            target=self._wait_for_outcomes,
-            args=(asyncio.get_running_loop(),),
-            name="parse-worker-waiter",
-            daemon=True,
-        )
-        self._waiter.start()
+        if sys.platform != "win32":
+            self._exit_monitor = asyncio.create_task(self._watch_exits())
         self._started = True
 
     async def prepare(self, url: NormalizedUrl, response: FetchResult) -> PreparedPage:
@@ -286,6 +289,9 @@ class PoolExecutor:
             for held in self._busy.values():
                 held.deadline.cancel()
                 held.future.cancel()
+            if self._exit_monitor is not None:
+                self._exit_monitor.cancel()
+                await asyncio.gather(self._exit_monitor, return_exceptions=True)
             for worker in workers:
                 # If the OS refused to end a worker, keep the original cleanup failure.
                 with suppress(ValueError):
@@ -296,28 +302,13 @@ class PoolExecutor:
         # but is stuck in interpreter shutdown. Page and readiness timers can expire sooner.
         grace = min(_SHUTDOWN_GRACE, max(self._deadline, self._ready_deadline))
         end = self._clock.monotonic() + grace
-        try:
-            for worker in workers:
-                process = worker.process
-                if not wait_for_exit(process, end, self._clock):
-                    process.kill()
-            reap_by = self._clock.monotonic() + _REAP_SECONDS
-            for worker in workers:
-                _join_process(worker.process, reap_by, self._clock)
-        finally:
-            with suppress(OSError):
-                self._wake_writer.send(None)
-            try:
-                if self._waiter is not None:
-                    self._waiter.join(_REAP_SECONDS)
-                    if self._waiter.is_alive():
-                        raise RuntimeError("The parse pool's result waiter did not end.")
-            finally:
-                for worker in workers:
-                    worker.tasks.close()
-                    worker.results.close()
-                for pipe in (*self._retired, self._wake_reader, self._wake_writer):
-                    pipe.close()
+        for worker in workers:
+            process = worker.process
+            if not wait_for_exit(process, end, self._clock):
+                process.kill()
+        reap_by = self._clock.monotonic() + _REAP_SECONDS
+        for worker in workers:
+            _join_process(worker.process, reap_by, self._clock)
 
     async def _spawn(self) -> None:
         """Starts a worker and hands it the snapshot; the first ones and each replacement."""
@@ -326,27 +317,21 @@ class PoolExecutor:
         # Taken before the start is awaited, so replacements started together differ.
         number = self._spawned
         self._spawned += 1
-        spawn = multiprocessing.get_context("spawn")
-        task_reader, task_writer = socket.socketpair()
-        task_writer.setblocking(False)
-        result_reader, result_writer = spawn.Pipe(duplex=False)
-        # Its pipe ends alone: on Windows a child that died while it unpickled the snapshot
-        # would leave its result pipe's write end open here (design D1).
+        child_channel, channel = socket.socketpair()
+        channel.setblocking(False)
         process = self._guard.worker(
-            _work, (task_reader, result_writer, self._guard.owner), f"parse-worker-{number}"
+            _work, (child_channel, self._guard.owner), f"parse-worker-{number}"
         )
         try:
             with self._clock.off_loop():
                 await asyncio.to_thread(process.start)
         except Exception:
-            task_writer.close()
-            result_reader.close()
+            channel.close()
             process.close()
             raise
         finally:
-            task_reader.close()
-            result_writer.close()
-        worker = _Worker(process, task_writer, result_reader)
+            child_channel.close()
+        worker = _Worker(process, channel)
         self._workers.append(worker)
         if process.pid is None:
             raise RuntimeError("A started process has no PID.")
@@ -354,13 +339,10 @@ class PoolExecutor:
         # Idle only once ready: a Page sent earlier would wait for the worker's start, and its
         # deadline would count that wait (design D8).
         self._live.add(worker)
-        with self._watched_lock:
-            self._watched[id(result_reader)] = worker
         self._readiness[worker] = asyncio.create_task(
             self._after(self._ready_deadline, self._not_ready, worker)
         )
-        if self._started:
-            self._wake_writer.send(True)
+        self._reading[worker] = asyncio.create_task(self._receive(worker))
         self._send(worker, self._settings)
 
     async def _retire(self, worker: _Worker) -> None:
@@ -409,18 +391,13 @@ class PoolExecutor:
         await self._clock.sleep(seconds)
         callback(*args)
 
-    async def _prepare_deadline(self, worker: _Worker, held: _Held) -> None:
+    async def _prepare_deadline(self, worker: _Worker, held: _Held, taken: int) -> None:
         if self._wait_preparation_deadline is None:
-            await self._clock.sleep(self._deadline)
+            left = self._deadline - (monotonic_ns() - taken) / _NS
+            await self._clock.sleep(max(0, left))
         else:
             await self._wait_preparation_deadline(held.url, self._deadline)
         self._overdue(worker, held.future)
-
-    def _notify(
-        self, loop: asyncio.AbstractEventLoop, callback: Callable[..., None], *args: object
-    ) -> None:
-        with self._clock.off_loop():
-            loop.call_soon_threadsafe(callback, *args)
 
     def _send(self, worker: _Worker, message: PageSettings | _Work) -> None:
         self._sending[worker] = asyncio.create_task(self._deliver(worker, message))
@@ -431,7 +408,7 @@ class PoolExecutor:
             # The worker waits for this byte independently of task EOF until it is enrolled.
             if isinstance(message, PageSettings):
                 payload = ADMISSION + payload
-            await asyncio.get_running_loop().sock_sendall(worker.tasks, payload)
+            await asyncio.get_running_loop().sock_sendall(worker.channel, payload)
         except OSError:
             self._ended(worker)
         except Exception as error:
@@ -442,59 +419,63 @@ class PoolExecutor:
                 self._sending.pop(worker)
 
     def _end_channel(self, worker: _Worker) -> None:
-        sending = self._sending.pop(worker, None)
-        if sending is not None:
-            sending.cancel()
-        worker.tasks.close()
+        for tasks in (self._reading, self._sending):
+            task = tasks.pop(worker, None)
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
+        worker.channel.close()
 
-    def _wait_for_outcomes(self, loop: asyncio.AbstractEventLoop) -> None:
-        """The waiter thread: every worker's outcome, handed to the event loop's thread."""
+    async def _receive(self, worker: _Worker) -> None:
+        # Only this worker waits for its frame or the decoding of its own record.
         try:
-            self._relay_outcomes(loop)
-        # Whatever ends this thread early fails the Pages it would have answered, through their
-        # futures, never as a traceback on stderr, which carries JSON lines.
-        except BaseException as error:
-            broken = RuntimeError("The parse pool's waiter thread failed.")
-            broken.__cause__ = error
-            with suppress(RuntimeError):
-                self._notify(loop, self._break, broken)
-
-    def _relay_outcomes(self, loop: asyncio.AbstractEventLoop) -> None:
-        # Until close: a replacement's pipe joins the watched ones at the next wait.
-        while True:
-            with self._watched_lock:
-                watched = dict(self._watched)
-                retired, self._retired = self._retired, []
-            for end in retired:
-                end.close()
-            for ready in wait([*(w.results for w in watched.values()), self._wake_reader]):
-                if ready is self._wake_reader:
-                    if self._wake_reader.recv() is None:
-                        return
-                    continue
-                worker = watched[id(ready)]
-                try:
-                    message = worker.results.recv_bytes()
-                except (EOFError, OSError):
-                    # The worker ended: at close, or a crash, whose Page design D3 records.
-                    # Already removed if a send to it failed first; closing twice is harmless.
-                    with self._watched_lock:
-                        self._watched.pop(id(ready), None)
-                    worker.results.close()
-                    self._notify(loop, self._ended, worker)
-                    continue
-                if message == _READY:
-                    self._notify(loop, self._on_ready, worker)
-                elif message == _TAKEN:
-                    self._notify(loop, self._taken, worker)
-                elif message.startswith(_START_FAILED):
-                    reason = message.removeprefix(_START_FAILED).decode(errors="replace")
-                    failure = WorkerStartError(
-                        f"The parse worker {worker.process.name} could not start: {reason}"
+            while worker in self._live and not self._closing:
+                header = await _read_bytes(worker.channel, _NOTICE.size)
+                kind, value = _NOTICE.unpack(header)
+                if kind == _READY:
+                    self._on_ready(worker)
+                elif kind == _TAKEN:
+                    self._taken(worker, value)
+                elif kind == _PREPARED:
+                    self._prepared(worker, value)
+                elif kind == _START_FAILED:
+                    reason = (await _read_bytes(worker.channel, value)).decode(errors="replace")
+                    self._break(
+                        WorkerStartError(
+                            f"The parse worker {worker.process.name} could not start: {reason}"
+                        )
                     )
-                    self._notify(loop, self._break, failure)
+                elif kind == _OUTCOME:
+                    data = await _read_bytes(worker.channel, value)
+                    held = self._busy.get(worker)
+                    if held is None:
+                        return
+                    held.deadline.cancel()
+                    self._decoding.add(worker)
+                    try:
+                        with self._clock.off_loop():
+                            outcome = await asyncio.to_thread(decode_outcome, data)
+                    finally:
+                        self._decoding.discard(worker)
+                    self._finished(worker, outcome)
                 else:
-                    self._notify(loop, self._finished, worker, decode_outcome(message))
+                    self._ended(worker)
+        except (EOFError, OSError):
+            self._ended(worker)
+        except Exception as error:
+            self._break(error)
+
+    async def _watch_exits(self) -> None:
+        while True:
+            await self._clock.sleep(_EXIT_POLL_SECONDS)
+            if self._closing:
+                return
+            for worker in tuple(self._live):
+                if worker in self._decoding or worker.process.exitcode is None:
+                    continue
+                # A POSIX descendant can hold both the socket and the sentinel open.
+                # Let the reader consume bytes or EOF already available before retirement.
+                if not wait([worker.channel], timeout=0):
+                    self._ended(worker)
 
     def _delivery_stalled(self, worker: _Worker, future: asyncio.Future[PreparedPage]) -> None:
         held = self._busy.get(worker)
@@ -502,13 +483,30 @@ class PoolExecutor:
             worker.process.kill()
             self._ended(worker)
 
-    def _taken(self, worker: _Worker) -> None:
+    def _taken(self, worker: _Worker, taken: int) -> None:
         held = self._busy.get(worker)
         if held is None:
             return
         held.deadline.cancel()
-        deadline = asyncio.create_task(self._prepare_deadline(worker, held))
-        self._busy[worker] = _Held(held.url, held.future, deadline)
+        deadline = asyncio.create_task(self._prepare_deadline(worker, held, taken))
+        self._busy[worker] = replace(held, deadline=deadline, taken=taken)
+
+    def _prepared(self, worker: _Worker, finished: int) -> None:
+        held = self._busy.get(worker)
+        if held is None or held.taken is None:
+            return
+        if (
+            self._wait_preparation_deadline is None
+            and (finished - held.taken) / _NS > self._deadline
+        ):
+            self._overdue(worker, held.future)
+            return
+        held.deadline.cancel()
+        # Encoding and receiving the outcome have their own transport bound.
+        deadline = asyncio.create_task(
+            self._after(self._deadline, self._delivery_stalled, worker, held.future)
+        )
+        self._busy[worker] = replace(held, deadline=deadline)
 
     def _on_ready(self, worker: _Worker) -> None:
         if worker not in self._live:
@@ -538,6 +536,9 @@ class PoolExecutor:
         # Its outcome came first; or the pool broke.
         if held is None or held.future is not future:
             return
+        if worker.process.exitcode is not None:
+            self._ended(worker)
+            return
         del self._busy[worker]
         # An outcome it sent meanwhile finds no Page held and is dropped.
         worker.process.kill()
@@ -566,8 +567,11 @@ class PoolExecutor:
                 future.set_exception(outcome)
             else:
                 future.set_result(outcome)
-        self._idle.append(worker)
-        self._dispatch()
+        if worker.process.exitcode is not None:
+            self._ended(worker)
+        else:
+            self._idle.append(worker)
+            self._dispatch()
 
     def _ended(self, worker: _Worker) -> None:
         if worker not in self._live:
@@ -575,7 +579,7 @@ class PoolExecutor:
         self._live.discard(worker)
         with suppress(ValueError):
             self._idle.remove(worker)
-        self._unwatch(worker)
+        self._end_channel(worker)
         name = worker.process.name
         if worker in self._ready:
             self._ready.remove(worker)
@@ -599,17 +603,6 @@ class PoolExecutor:
         retiring = asyncio.ensure_future(self._retire(worker))
         self._retiring.add(retiring)
         retiring.add_done_callback(self._retiring.discard)
-
-    def _unwatch(self, worker: _Worker) -> None:
-        with self._watched_lock:
-            # Gone already: the waiter saw its end of file and closed it.
-            if self._watched.pop(id(worker.results), None) is None:
-                return
-            self._retired.append(worker.results)
-        # Before its replacement joins them: on Windows before Python 3.13 the waiter's wait
-        # takes at most 63 handles (design D1).
-        with suppress(OSError):
-            self._wake_writer.send(True)
 
     def _break(self, error: BaseException) -> None:
         """Fails every Page, and every later one: the pool cannot prepare Pages any more."""

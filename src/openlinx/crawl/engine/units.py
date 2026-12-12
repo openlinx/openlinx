@@ -214,7 +214,9 @@ async def _fetched(run: Run, decided: UrlResult, response: FetchResult, in_chain
     target = redirect_target(url, response.status_code, location, context.strip_params)
     if in_chain and target is None:
         # Before any preparation: the chain's last response may be a Page of the wider Scope.
-        await end_seed_chain(run.context, run.seed_chain, responded=True)
+        await end_seed_chain(context, run.seed_chain, responded=True)
+        final = run.seed_chain.scope.decide(url)
+        decided = replace(decided, is_internal=final.is_internal, in_scope=final.in_scope)
     scope = run.seed_chain.scope
     # An External URL or one outside the Scope is a Checked URL, never parsed.
     followed = decided.in_scope and 200 <= response.status_code < 300
