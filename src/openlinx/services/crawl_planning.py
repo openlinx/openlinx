@@ -251,7 +251,7 @@ def _patterns(texts: Sequence[str], key: str) -> tuple[re.Pattern[str], ...]:
     for text in texts:
         try:
             patterns.append(re.compile(text))
-        except re.error as error:
+        except (re.error, OverflowError, RecursionError) as error:
             raise OpenLinxError(
                 INVALID_PATTERN,
                 f"The pattern {text} is not a valid regular expression: {error}.",
@@ -291,6 +291,7 @@ def continued_run_plan(
             SECRETS_REQUIRED,
             "Continuing this Crawl requires fresh Basic Auth credentials.",
             hint="Supply fresh credentials through --auth or crawl.auth.",
+            details={"key": "crawl.auth"},
         )
     headers = restored_headers(recorded.config["crawl"].get("header", []), given.pop("header", ()))
     try:

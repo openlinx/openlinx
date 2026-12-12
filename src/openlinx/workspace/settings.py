@@ -113,7 +113,7 @@ def load_settings(
     try:
         # Validate and order diagnostics from the same bytes even if the file is replaced.
         source = _read_settings_source(settings_file)
-        file_values, positions, unrecovered = _read_toml(source, fields)
+        file_values, positions, unrecovered = _read_toml(source, fields, settings_file)
     except UnicodeDecodeError as error:
         problem: dict[str, Any] = {"key": None, "message": "The file is not UTF-8.", "line": None}
         raise _invalid(settings_file, "is not UTF-8", [problem]) from error
@@ -194,12 +194,17 @@ def load_settings(
 def _read_settings_source(path: Path) -> str:
     # Path.is_file() can suppress access errors. Only a missing file permits defaults.
     try:
-        mode = path.stat().st_mode
-    except (FileNotFoundError, NotADirectoryError):
-        return ""
-    if not S_ISREG(mode):
-        raise _invalid(path, "is not a file", [{"key": None, "message": "Not a file."}])
-    return path.read_bytes().decode("utf-8")
+        try:
+            mode = path.stat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            return ""
+        if not S_ISREG(mode):
+            raise _invalid(path, "is not a file", [{"key": None, "message": "Not a file."}])
+        data = path.read_bytes()
+    except OSError as error:
+        problem = {"key": None, "message": error.strerror or "Cannot read the file."}
+        raise _invalid(path, "could not be read", [problem]) from error
+    return data.decode("utf-8")
 
 
 def _conflicting_file_tables(
@@ -233,22 +238,31 @@ def _conflicting_file_tables(
     return problems, hint
 
 
+def _parse_toml(source: str, path: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads(source)
+    except RecursionError as error:
+        # tomllib recurses through containers and supplies no source position in this case.
+        problem = {"key": None, "message": "The TOML document is nested too deeply.", "line": None}
+        raise _invalid(path, "has excessive TOML nesting", [problem]) from error
+
+
 def _read_toml(
-    source: str, fields: Mapping[str, tuple[Table, Any]]
+    source: str, fields: Mapping[str, tuple[Table, Any]], path: Path
 ) -> tuple[dict[str, Any], dict[Key, int] | None, tuple[_UnrestoredInteger, ...]]:
     try:
-        return tomllib.loads(source), None, ()
+        return _parse_toml(source, path), None, ()
     except tomllib.TOMLDecodeError:
         raise
     except ValueError:
-        recovered = _recover_decimal_overflow(source, fields)
+        recovered = _recover_decimal_overflow(source, fields, path)
         if recovered is None:
             raise
         return recovered
 
 
 def _recover_decimal_overflow(
-    source: str, fields: Mapping[str, tuple[Table, Any]]
+    source: str, fields: Mapping[str, tuple[Table, Any]], path: Path
 ) -> tuple[dict[str, Any], dict[Key, int], tuple[_UnrestoredInteger, ...]] | None:
     # Check syntax with neutral values before walking declarations. The walker assumes valid
     # TOML, while a conversion error can stop tomllib before it reaches malformed syntax.
@@ -260,7 +274,7 @@ def _recover_decimal_overflow(
         return None
     probe = replace_literals(source, ((literal, "0") for literal in overflows.values()))
     try:
-        decoded = tomllib.loads(probe)
+        decoded = _parse_toml(probe, path)
     except tomllib.TOMLDecodeError:
         raise
     except ValueError:

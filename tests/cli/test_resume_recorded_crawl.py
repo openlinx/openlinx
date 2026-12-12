@@ -1,18 +1,21 @@
-"""Refuse damaged Crawl metadata before admission or a detached launch."""
+"""Check Resume admission against the Crawl's recorded state and settings."""
 
 import json
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 import pytest
 
+from tests.fixture_site.hosts import FixtureResolver
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.fixture_site.server import ServerHandle
 from tests.support.cli import run_cli, run_cli_process
 from tests.support.crawl_barriers import await_end
 from tests.support.crawls import query
+from tests.support.proxy import StartProxy
 from tests.support.rules import copy_rules_preview
 from tests.support.workspace import TempWorkspace
 
@@ -128,33 +131,127 @@ def test_resume_refuses_invalid_crawl_metadata(
 
 @pytest.mark.parametrize("detached", [False, True], ids=["foreground", "background"])
 @pytest.mark.parametrize(
-    ("key", "value", "message"),
+    ("key", "value", "required"),
     [
-        ("auth", '"***"', "fresh Basic Auth credentials"),
-        ("header", '["Authorization: ***"]', "fresh sensitive header values"),
+        ("auth", '"***"', "Basic Auth credentials"),
+        ("header", '["Authorization: ***"]', "sensitive header values"),
+        ("proxy", '"http://u:***@127.0.0.1:1"', "proxy credentials"),
     ],
 )
 def test_resume_requires_fresh_secrets_before_launch(
-    stopped_crawl: tuple[Path, ServerHandle], key: str, value: str, message: str, *, detached: bool
+    stopped_crawl: tuple[Path, ServerHandle],
+    fixture_proxy: StartProxy,
+    tmp_path: Path,
+    key: str,
+    value: str,
+    required: str,
+    *,
+    detached: bool,
 ) -> None:
     file, site = stopped_crawl
+    workspace = tmp_path / "recovery workspace"
+    workspace.mkdir()
+    settings = workspace / "openlinx.toml"
     with closing(sqlite3.connect(file)) as connection, connection:
         connection.execute(
             "UPDATE crawl SET config = json_set(config, ?, json(?))", (f"$.crawl.{key}", value)
         )
-    flags = ["--detach"] if detached else []
+    before = file.read_bytes()
+    options = ["--workspace", str(workspace), *(["--detach"] if detached else [])]
+    command = ("resume", "--crawl", str(file), "--max-urls", "3", *options)
 
-    result = run_cli_process("resume", "--crawl", str(file), "--max-urls", "3", *flags)
+    forbidden = run_cli(*command, f"--{key}", "fixture input")
+    assert forbidden.exit_code == 2, forbidden.stderr
+    [forbidden_error] = forbidden.stderr_json_lines()
+    assert forbidden_error["code"] == "override_not_allowed"
+
+    result = run_cli_process(*command)
 
     assert result.exit_code == 2, result.stderr
     assert result.stdout == b""
     [error] = result.stderr_json_lines()
     assert (error["level"], error["code"]) == ("error", "secrets_required")
-    assert message in error["message"]
+    _assert_recovery_hint(error["message"], error["hint"], key, required, settings)
+    assert error["details"] == {"key": f"crawl.{key}"}
+    assert file.read_bytes() == before
     assert query(file, "SELECT state FROM crawl") == [("stopped",)]
     assert query(file, "SELECT id FROM crawl_runs") == [(1,)]
     assert not file.with_suffix(".log").exists()
     assert [request.path for request in site.requests] == ["/robots.txt", "/"]
+
+    proxy = (
+        fixture_proxy(FixtureResolver({}), auth=("u", "fixture-password"))
+        if key == "proxy"
+        else None
+    )
+    setting_value: str | list[str]
+    if proxy is not None:
+        setting_value = proxy.url.replace("http://", "http://u:fixture-password@")
+    elif key == "header":
+        setting_value = ["Authorization: Bearer fixture-token"]
+    else:
+        setting_value = "test:123"
+    settings.write_text(f"[crawl]\n{key} = {json.dumps(setting_value)}\n", encoding="utf-8")
+
+    still_refused = run_cli(*command)
+    assert still_refused.exit_code == 2, still_refused.stderr
+    [still_required] = still_refused.stderr_json_lines()
+    assert still_required["code"] == "secrets_required"
+    assert [request.path for request in site.requests] == ["/robots.txt", "/"]
+
+    fresh = run_cli("crawl", site.url("/"), "--workspace", str(workspace))
+
+    assert fresh.exit_code == 0, fresh.stderr
+    created = Path(fresh.json()["crawl_file"])
+    assert created != file
+    assert created.is_relative_to(workspace)
+    assert query(created, "SELECT id, end_state FROM crawl_runs") == [(1, "completed")]
+    assert query(created, "SELECT url FROM urls WHERE fetch_state = 'fetched' ORDER BY url") == [
+        (site.url("/"),),
+        (site.url("/a"),),
+    ]
+    assert [request.path for request in site.requests[2:]] == ["/robots.txt", "/", "/a"]
+    if proxy is not None:
+        assert proxy.requests == tuple(site.url(path) for path in ("/robots.txt", "/", "/a"))
+    else:
+        authorization = "Bearer fixture-token" if key == "header" else "Basic dGVzdDoxMjM="
+        assert [request.headers.get("Authorization") for request in site.requests[2:]] == [
+            authorization
+        ] * 3
+    assert file.read_bytes() == before
+
+
+def _assert_recovery_hint(message: str, hint: str, key: str, required: str, settings: Path) -> None:
+    assert re.search(r"\b(?:requires|needs) fresh\b", message, re.IGNORECASE), message
+    assert required.casefold() in message.casefold(), message
+    assert f"crawl.{key}" in hint, hint
+    assert str(settings) in hint, hint
+    assert re.search(r"\b(?:start|begin) (?:a new|another) Crawl\b", hint, re.IGNORECASE), hint
+    assert re.search(r"\blinx crawl\b", hint), hint
+    assert not re.search(r"\blinx resume\b|--(?:auth|header|proxy)\b", hint), hint
+
+
+def test_resume_recovery_hint_checks_the_reason_and_action(tmp_path: Path) -> None:
+    settings = tmp_path / "another workspace" / "openlinx.toml"
+    message = "This Crawl needs fresh Basic Auth credentials."
+    paraphrase = f"In {settings}, provide crawl.auth. Use linx crawl to begin another Crawl."
+    _assert_recovery_hint(message, paraphrase, "auth", "Basic Auth credentials", settings)
+    with pytest.raises(AssertionError):
+        _assert_recovery_hint(
+            "This Crawl needs fresh sensitive header values.",
+            paraphrase,
+            "auth",
+            "Basic Auth credentials",
+            settings,
+        )
+    with pytest.raises(AssertionError):
+        _assert_recovery_hint(
+            message,
+            f"{paraphrase} You can also use linx resume --auth.",
+            "auth",
+            "Basic Auth credentials",
+            settings,
+        )
 
 
 @pytest.mark.parametrize("detached", [False, True], ids=["foreground", "background"])

@@ -9,7 +9,8 @@ from typing import BinaryIO
 from sqlalchemy import bindparam, select
 from sqlalchemy.exc import DBAPIError
 
-from openlinx.output.codes import CRAWL_BUSY, CRAWL_NOT_WRITABLE
+from openlinx.file_open import create_file_no_follow
+from openlinx.output.codes import CRAWL_NOT_WRITABLE
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.store.identity import check_crawl_id
 from openlinx.store.ids import Choice, crawl_log_path, crawl_path, new_crawl_id
@@ -45,7 +46,7 @@ def reserve_crawl_log(
             if file.exists() or claim.exists():
                 continue
             try:
-                stream = log.open("xb")
+                stream = create_file_no_follow(log)
             except FileExistsError:
                 continue
             if file.exists() or claim.exists():
@@ -60,7 +61,7 @@ def reserve_crawl_log(
 def read_admitted_run(
     selected: CrawlFile, *, pid: int, previous_run: int
 ) -> tuple[int, int] | None:
-    """Use a short snapshot to match the child that was spawned, including fast completions."""
+    """Match the spawned child in a short snapshot, propagating an unavailable read."""
     if not selected.path.is_file():
         return None
     try:
@@ -77,9 +78,7 @@ def read_admitted_run(
             ).one_or_none()
             return None if row is None else (row.id, row.pid)
     except OpenLinxError as error:
-        if error.code == CRAWL_BUSY.code or (
-            error.code == CRAWL_NOT_WRITABLE.code and not selected.path.exists()
-        ):
+        if error.code == CRAWL_NOT_WRITABLE.code and not selected.path.exists():
             return None
         raise
     except DBAPIError:

@@ -48,10 +48,15 @@ def inspect_workspace(
             workspace = target_workspace(cwd=cwd, home=home, flag=flag)
             source = "flag"
     except OSError as error:
+        # OSError's string embeds a repr of the filename, which doubles backslashes.
+        if error.filename is not None and error.strerror is not None:
+            reason = f"{error.strerror.rstrip('.')} at {error.filename}"
+        else:
+            reason = str(error).rstrip(".")
         check = Check(
             id="workspace",
             status="fail",
-            message=f"Workspace discovery from {cwd} failed ({str(error).rstrip('.')}).",
+            message=f"Workspace discovery from {cwd} failed ({reason}).",
             hint=_WORKSPACE_HINT,
             details={"path": None, "source": None, "exists": None},
         )

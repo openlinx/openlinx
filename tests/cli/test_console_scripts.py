@@ -2,13 +2,16 @@
 
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from importlib.metadata import distribution
 from pathlib import Path
 
 import pytest
 
+from openlinx.output.codes import DECLARED
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.support.cli import CRAWL_PROCESS_TIMEOUT, PROCESS_TIMEOUT, run_cli, run_cli_process
@@ -87,6 +90,70 @@ def test_the_recorded_command_line_starts_with_the_script_that_ran(
     assert json.loads(crawl_row(crawl_file)["command_argv"])[:2] == ["openlinx", "crawl"]
 
 
+def _log_signals(raw: bytes) -> str:
+    codes = {item.code for item in DECLARED}
+    signals = []
+    omitted = 0
+    for line in raw.splitlines():
+        try:
+            record = json.loads(line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            omitted += 1
+            continue
+        if isinstance(record, dict):
+            if record.get("event") == "crawl_started":
+                signals.append("crawl_started")
+                continue
+            code = record.get("code")
+            if isinstance(code, str) and code in codes:
+                signals.append(code)
+                continue
+        omitted += 1
+    # Never include arbitrary text, paths, URLs, traceback, or diagnostic details.
+    return f"signals={signals}, other lines={omitted}"
+
+
+def _resume_failure_evidence(crawl_file: Path, log_offset: int) -> str:
+    log = crawl_file.with_suffix(".log")
+    try:
+        with log.open("rb") as stream:
+            stream.seek(log_offset)
+            log_summary = _log_signals(stream.read())
+    except FileNotFoundError:
+        log_summary = "missing"
+    except OSError as error:
+        log_summary = f"unreadable (errno={error.errno})"
+    try:
+        with closing(sqlite3.connect(crawl_file.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            journal_mode = db.execute("PRAGMA journal_mode").fetchone()[0]
+            runs = db.execute(
+                "SELECT id, pid, detached, end_state IS NOT NULL FROM crawl_runs ORDER BY id"
+            ).fetchall()
+        store_summary = f"{journal_mode}, runs (id, pid, detached, ended)={runs}"
+    except sqlite3.Error as error:
+        store_summary = f"unavailable ({getattr(error, 'sqlite_errorname', 'SQLite error')})"
+    return f"Crawl log after launch: {log_summary}\nStore after command: {store_summary}"
+
+
+def test_resume_failure_evidence_uses_only_known_log_signals(tmp_path: Path) -> None:
+    crawl_file = tmp_path / "crawl.sqlite"
+    with closing(sqlite3.connect(crawl_file)) as db, db:
+        db.execute("PRAGMA journal_mode=delete")
+        db.execute("CREATE TABLE crawl_runs (id, pid, detached, end_state)")
+        db.execute("INSERT INTO crawl_runs VALUES (2, 31337, 1, 'completed')")
+    previous_log = b'{"event":"crawl_started"}\n'
+    crawl_file.with_suffix(".log").write_bytes(
+        previous_log + b'{"event":"crawl_started","data":{"url":"private-data"}}\n'
+        b'{"code":"internal_error","details":{"traceback":"private-data"}}\n'
+        b'{"code":"private-data"}\nprivate-data\n'
+    )
+
+    assert _resume_failure_evidence(crawl_file, len(previous_log)) == (
+        "Crawl log after launch: signals=['crawl_started', 'internal_error'], other lines=2\n"
+        "Store after command: delete, runs (id, pid, detached, ended)=[(2, 31337, 1, 1)]"
+    )
+
+
 @pytest.mark.parametrize("leading", [(), ("--",)], ids=["direct", "group-separator"])
 @pytest.mark.parametrize("detach_crawl", [True, False], ids=["detach", "resume-only"])
 def test_detached_commands_preserve_the_console_invocation(
@@ -110,12 +177,16 @@ def test_detached_commands_preserve_the_console_invocation(
     crawl_file = Path(first["crawl_file"])
     await_end(crawl_file, "stopped")
     assert json.loads(crawl_row(crawl_file)["command_argv"]) == ["openlinx", *crawl]
+    log_offset = crawl_file.with_suffix(".log").stat().st_size if detach_crawl else 0
 
     resume = (*leading, "resume", "--crawl", first["crawl_id"], "--detach", "--max-urls=3", "--")
     continued = subprocess.run(
         [script, *resume], capture_output=True, timeout=CRAWL_PROCESS_TIMEOUT, check=False
     )
-    assert continued.returncode == 0, continued.stderr
+    assert continued.returncode == 0, (
+        f"Parent stderr: {_log_signals(continued.stderr)}\n"
+        f"{_resume_failure_evidence(crawl_file, log_offset)}"
+    )
     second = json.loads(continued.stdout)
     assert (second["run"], Path(second["log_file"])) == (2, crawl_file.with_suffix(".log"))
     await_end(crawl_file, "completed")

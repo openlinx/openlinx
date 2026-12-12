@@ -16,10 +16,12 @@ from openlinx.output.reporter import Collected
 from openlinx.services.crawls import create_crawl, create_crawl_with_admission
 from openlinx.store.claim import claim_writer
 from openlinx.store.records import CrawlFile
+from openlinx.store.run_launch import reserve_crawl_log
 from openlinx.workspace.discovery import resolve_workspace
 from tests.support.cli import PROCESS_TIMEOUT, REPO_ROOT
 from tests.support.clock import FakeClock
 from tests.support.crawls import STARTED_AT, new_crawl, query
+from tests.support.filesystem import before_open, file_symlink
 from tests.support.permissions import unwritable_folder
 from tests.support.processes import python_command
 from tests.support.randomness import scripted_choice
@@ -69,6 +71,71 @@ def test_creation_refuses_and_preserves_a_replacement_opened_by_sqlite(
     )
     assert query(destination, "PRAGMA journal_mode") == [("delete",)]
     assert query(destination, "SELECT value FROM retained") == [("foreign data",)]
+
+
+def test_creation_leaves_the_target_of_a_substituted_link_absent(
+    temp_workspace: TempWorkspace,
+) -> None:
+    workspace = resolve_workspace(cwd=temp_workspace.root, flag=None, home=temp_workspace.home)
+    destination = workspace.crawls_dir / "20260927-140312-k3f9.sqlite"
+    target = destination.with_name("unrelated")
+
+    with (
+        before_open(destination, lambda: file_symlink(destination, target.name)),
+        create_crawl(
+            new_crawl(workspace),
+            FakeClock(start=STARTED_AT),
+            Collected(),
+            scripted_choice("k3f9m2p7"),
+        ) as created,
+    ):
+        assert created.id == "20260927-140312-m2p7"
+
+    assert destination.is_symlink()
+    assert not target.exists()
+    assert query(created.path, "SELECT id FROM crawl") == [("20260927-140312-m2p7",)]
+
+
+def test_workspace_preparation_leaves_the_target_of_a_substituted_link_absent(
+    temp_workspace: TempWorkspace,
+) -> None:
+    workspace = resolve_workspace(cwd=temp_workspace.root, flag=None, home=temp_workspace.home)
+    ignore = workspace.data_dir / ".gitignore"
+    target = ignore.with_name("unrelated")
+
+    with (
+        before_open(ignore, lambda: file_symlink(ignore, target.name)),
+        pytest.raises(OpenLinxError) as caught,
+        create_crawl(new_crawl(workspace), FakeClock(start=STARTED_AT), Collected()),
+    ):
+        pass
+
+    assert caught.value.code == "workspace_not_writable"
+    assert ignore.is_symlink()
+    assert not target.exists()
+
+
+def test_log_reservation_leaves_the_target_of_a_substituted_link_absent(
+    temp_workspace: TempWorkspace,
+) -> None:
+    workspace = resolve_workspace(cwd=temp_workspace.root, flag=None, home=temp_workspace.home)
+    log = workspace.crawls_dir / "20260927-140312-k3f9.log"
+    target = log.with_name("unrelated")
+
+    with (
+        before_open(log, lambda: file_symlink(log, target.name)),
+        reserve_crawl_log(workspace, STARTED_AT, scripted_choice("k3f9m2p7")) as (
+            file,
+            path,
+            stream,
+        ),
+    ):
+        assert file.id == "20260927-140312-m2p7"
+        stream.write(b"output")
+
+    assert log.is_symlink()
+    assert not target.exists()
+    assert path.read_bytes() == b"output"
 
 
 @pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])

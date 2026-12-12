@@ -192,6 +192,11 @@ def test_proxy_from_the_environment_is_reported_and_redacted(
 def test_unknown_workspace_route_opens_no_connection(
     monkeypatch: pytest.MonkeyPatch, fallback: str
 ) -> None:
+    if fallback == "unreadable_implicit" and os.sep != "\\":
+        # Keep a literal backslash in the path on POSIX as well.
+        folder = Path.cwd() / r"work\site"
+        folder.mkdir()
+        monkeypatch.chdir(folder)
     settings = Path.cwd() / "openlinx.toml"
     with socket.socket() as origin, socket.socket() as proxy:
         for listener in (origin, proxy):
@@ -242,6 +247,7 @@ def test_unknown_workspace_route_opens_no_connection(
     if fallback == "unreadable_implicit":
         assert workspace["details"] == {"path": None, "source": None, "exists": None}
         assert str(settings) in workspace["message"]
+        assert "access denied" in workspace["message"].casefold()
     assert _check(result, "wal")["details"] == {"setting": None, "journal_mode": None}
     network = _check(result, "network")
     assert network["status"] == "warn"

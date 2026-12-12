@@ -673,6 +673,81 @@ def test_an_invalid_pattern_is_rejected(temp_workspace: TempWorkspace) -> None:
     ) == (2, [("invalid_pattern", True)], [])
 
 
+@pytest.mark.parametrize("key", ["include", "exclude"])
+@pytest.mark.parametrize("entry", ["option", "workspace"])
+@pytest.mark.parametrize("launch", [(), ("--detach",)], ids=["foreground", "detached"])
+@pytest.mark.parametrize(
+    ("pattern", "reason"),
+    [
+        (
+            "a{4294967296}",
+            r"\b(?:repeat|repetition) (?:number|count|(?:upper )?bound|limit)\b"
+            r".*\b(?:too (?:large|high)|exceeds the (?:supported )?maximum)\b",
+        ),
+        (
+            "(" * 1000 + "a" + ")" * 1000,
+            r"\b(?:recursion depth|nesting depth|nested groups)\b",
+        ),
+    ],
+    ids=["repetition", "nesting"],
+)
+def test_a_scope_pattern_beyond_the_regex_limits_is_rejected(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    key: str,
+    entry: str,
+    launch: tuple[str, ...],
+    pattern: str,
+    reason: str,
+) -> None:
+    server = fixture_site(SMALL_SITE)
+    flags: tuple[str, ...]
+    if entry == "workspace":
+        (temp_workspace.root / "openlinx.toml").write_text(
+            f"[crawl]\n{key} = [{json.dumps(pattern)}]\n", encoding="utf-8"
+        )
+        flags = ()
+    else:
+        flags = (f"--{key}", pattern)
+
+    result = run_cli_process("crawl", server.url("/"), *flags, *launch)
+
+    assert result.exit_code == 2, result.stderr
+    (error,) = result.stderr_json_lines()
+    assert (error["level"], error["code"], error["details"]) == (
+        "error",
+        "invalid_pattern",
+        {"pattern": pattern},
+    )
+    assert f"--{key}" in error["hint"]
+    assert re.search(reason, error["message"], re.IGNORECASE), error["message"]
+    assert (result.stdout, server.requests) == (b"", ())
+    assert list(temp_workspace.home.rglob("*.sqlite")) == []
+    assert list(temp_workspace.home.rglob("*.log")) == []
+
+
+def test_a_scope_pattern_with_a_valid_repetition_is_applied(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(
+        Site(
+            routes={
+                "/aa/": Page(body='<a href="/aaa/">Excluded</a>'),
+                "/aaa/": Page(body="<p>Excluded</p>"),
+            }
+        )
+    )
+    result = run_cli_process(
+        "crawl", server.url("/aa/"), "--include", "/a{2,3}/", "--exclude", "/a{3}/", "--in-process"
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert [request.path for request in server.requests] == ["/robots.txt", "/aa/"]
+    assert query(
+        Path(result.json()["crawl_file"]), "SELECT fetch_state, skip_reason FROM urls ORDER BY id"
+    ) == [("fetched", None), ("skipped", "excluded")]
+
+
 def test_a_seed_outside_the_scope_is_rejected(temp_workspace: TempWorkspace) -> None:
     result = run_cli("crawl", "http://site.test/", "--exclude", "site")
 

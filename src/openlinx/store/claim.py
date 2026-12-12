@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from openlinx.file_open import open_file_no_follow
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import CRAWL_LOCKED, CRAWL_NOT_WRITABLE
 from openlinx.output.diagnostics import OpenLinxError
@@ -21,12 +22,6 @@ else:
 
 
 _WINERROR_CANT_RESOLVE_FILENAME = 1921
-_LOCK_OPEN_FLAGS = (
-    os.O_RDWR
-    | getattr(os, "O_NOFOLLOW", 0)
-    | getattr(os, "O_NONBLOCK", 0)
-    | getattr(os, "O_BINARY", 0)
-)
 
 
 @contextmanager
@@ -90,7 +85,7 @@ def _open_lock(path: Path, exclusive: bool) -> tuple[int, os.stat_result | None]
             existing = path.lstat()
     if existing is None:
         try:
-            return os.open(path, _LOCK_OPEN_FLAGS | os.O_CREAT | os.O_EXCL, 0o666), None
+            return open_file_no_follow(path, os.O_RDWR | os.O_CREAT | os.O_EXCL), None
         except FileExistsError:
             if exclusive:
                 raise
@@ -98,8 +93,7 @@ def _open_lock(path: Path, exclusive: bool) -> tuple[int, os.stat_result | None]
             existing = path.lstat()
     if not _regular_lock(existing):
         raise OSError(errno.EINVAL, "Expected a regular writer claim file with one link", path)
-    # No O_CREAT: a substituted link cannot create a file, even without O_NOFOLLOW.
-    return os.open(path, _LOCK_OPEN_FLAGS), existing
+    return open_file_no_follow(path, os.O_RDWR), existing
 
 
 def _regular_lock(info: os.stat_result) -> bool:

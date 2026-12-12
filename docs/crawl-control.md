@@ -16,48 +16,74 @@ linx status --crawl 20261128-120000-a1b2
 ```
 
 You can also pass a crawl file path. Omit `--crawl` to select the latest Crawl.
-Check `crawl_id`, `state` and `stop_reason` before acting. If you selected
-a file by path or used `--workspace`, keep the same path or Workspace on
-every subsequent Command. In this candidate, `hint` can omit that selection
-and an ID alone can refer to a different file.
+Check `crawl_id`, `state` and `stop_reason` before acting. If you selected a
+file by path, use that path in every follow-up Command. For a Crawl selected
+from a Workspace, use its reported ID in that Workspace. Keep `--workspace`
+if you supplied it.
 
 ### Recover a Crawl whose process ended
 
-Run Status again by Crawl ID after the process has exited. For Crawl files with
-run history that supports recovery, Status records `interrupted` once the writer
-claim is free. The exact end time is unknown. The `pid` is the recorded process
-ID and may have been reused. A `heartbeat_stale` warning means the last heartbeat
-is over 60 seconds old and the Crawl still appears to have a writer. Recheck Status before deciding whether to stop or resume.
+After the process has exited, run Status again with the same crawl file
+path or the same Crawl ID and Workspace. For Crawl files with run history
+that supports recovery, Status can record `interrupted` once the writer claim
+is free. The exact end time is unknown. The `pid` is the recorded process ID
+and may have been reused. A `heartbeat_stale` warning means the last
+heartbeat is over 60 seconds old and the Crawl still appears to have a
+writer. Recheck Status before deciding whether to stop or resume.
 
-If selection reports a rollback journal that requires recovery, keep the
-crawl file and its `-journal` sidecar in place. Once all processes using the
-original have exited, keep it closed. Recover a copy only if you know the
-journal belongs to that Crawl. Copy both files into a private directory
-outside the Workspace as `recovered.sqlite` and `recovered.sqlite-journal`.
+If selection reports `crawl_file_invalid` (exit 6) and says the rollback
+journal requires recovery, the Command stops during read-only selection.
+Keep the original crawl file and all its sidecars in place.
 
-From that directory, open the copy with SQLite.
+1. Wait for every process using the original to exit or close the files.
+   Keep the original closed throughout recovery. Get the expected Crawl ID
+   from the original start result or another trusted record.
+2. Confirm that the journal belongs to this crawl file and that the interrupted
+   transaction involved only this database. Use a known-good backup or start a
+   new Crawl if you are unsure about the pair, if another process can change it,
+   or if the transaction used a super-journal across attached databases. A
+   super-journal can name files outside the recovery directory.
+3. Create a fresh directory outside the Workspace with access limited to you.
+   Copy the contents of the crawl file and journal into two new regular files
+   named `recovered.sqlite` and `recovered.sqlite-journal`. Leave the source
+   files and their other sidecars in place.
+4. In that directory, create an empty text file named `empty.sql` and open
+   the copy with SQLite. The empty startup file overrides the SQLite shell's
+   usual startup script. `-ifexists` requires the copy to exist.
 
-```sh
-sqlite3 recovered.sqlite "PRAGMA integrity_check; SELECT id FROM crawl"
-```
+   ```sh
+   sqlite3 -batch -bail -init ./empty.sql -ifexists -list ./recovered.sqlite "PRAGMA integrity_check; SELECT id FROM crawl;"
+   ```
 
-If SQLite reports `ok` and the expected Crawl ID, run Status on the copy.
+5. Proceed only if SQLite exits successfully, prints `ok` followed by the
+   expected Crawl ID, and reports no errors. SQLite runs these checks after
+   applying the journal, so confirm the pair in step 2 first. Then run Status
+   on the copy, still in that directory.
 
-```sh
-linx status --crawl ./recovered.sqlite
-```
+   ```sh
+   linx status --crawl ./recovered.sqlite --format json
+   ```
 
-If Status shows `interrupted`, use the same path with Resume. Keep the
-original as it was. If you cannot verify the pair, use a known-good backup
-or start a new Crawl.
+6. When Status reports the expected Crawl ID and `interrupted`, use the same
+   path to resume. Resume can make requests using the saved Crawl settings.
 
-If Status reports `crawl_busy`, close any open read transactions on the crawl
-file and check again. Keep the crawl file and its sidecars, including the
-`.lock` file, in place. If the Crawl is still running and you want to end it,
-use [Stop](#stop-a-crawl). When Status shows `interrupted`, use
-[Resume](#resume-a-crawl) with the same Crawl ID. If an earlier development
-Crawl cannot record an interruption and Resume reports `crawl_file_invalid`,
-keep the old crawl file and start a new Crawl.
+   ```sh
+   linx resume --crawl ./recovered.sqlite --format json
+   ```
+
+Use the copy's path for every follow-up Command, including Status after
+Resume. Use its full path if you change directories. If any check fails,
+keep the original pair closed and use a known-good backup or start a new
+Crawl.
+
+If Status reports `crawl_busy`, close your read transactions on the crawl
+file, wait for other readers to finish, and check again. Keep the crawl file
+and its sidecars, including the `.lock` file, in place. If the Crawl is still
+running and you want to end it, use [Stop](#stop-a-crawl). When Status shows
+`interrupted`, use [Resume](#resume-a-crawl) with the same path or the same
+Crawl ID and Workspace. If an earlier development Crawl cannot record an
+interruption and Resume reports `crawl_file_invalid`, keep the old crawl
+file and start a new Crawl.
 
 ### Read the result
 
@@ -93,10 +119,17 @@ keep the old crawl file and start a new Crawl.
 
 ### Writer ownership and timing
 
-When Status, Stop or Resume encounters a `running` Crawl, it checks the operating-system
-writer claim. If it acquires the claim, it rechecks the state under the SQLite write lock
-and records the unowned run as `interrupted` in the same commit as the Crawl State.
-The run's `ended_at` stays null. Files from before run timing keep their earlier layout.
+After selection succeeds, Status, Stop and Resume can check the operating-system writer
+claim for a `running` Crawl. With the writer claim and the SQLite write lock, the Command
+rechecks the Crawl State. If it is still `running` and the file supports run history, the
+Command records the interruption and Crawl State in the same commit. The run's
+`ended_at` stays null. Files from before run timing keep their earlier layout.
+
+Read-only selection protects the files during that step. Once a Command proceeds to a
+write, SQLite may apply a journal while opening the database. Keep the crawl file and
+its sidecars under trusted control throughout the Command. The writer claim coordinates
+OpenLinx writers.
+
 When selecting the latest Crawl, a file with an unpublished schema and a held claim is
 still being created, so the Command selects the latest published Crawl.
 
@@ -137,7 +170,8 @@ as the end of the Crawl and run.
 
 ## Resume a Crawl
 
-Use the same Workspace and Crawl ID.
+If you selected a file by path, pass that path to Resume. For a Crawl
+selected from a Workspace, use its ID in the same Workspace.
 
 ```sh
 linx resume --crawl 20261128-120000-a1b2
@@ -149,15 +183,20 @@ unreachable, and fetches robots.txt again for each origin it requests. URLs with
 a recorded response keep their results. Proxy environment variables are read
 again from the resuming process.
 
+If Resume reports `secrets_required` (exit 2), set the indicated credential
+in the Workspace settings file named by the hint. Start a new Crawl of the same
+Seed with `linx crawl <url>`. Use `--workspace` to select that Workspace when
+running from elsewhere. The previous Crawl remains available for queries.
+
 If the Crawl reached its URL limit, follow the hint from Status or
 `limit_reached` and pass a higher `--max-urls`. Use `--concurrency` or `--rate`
 to change politeness. If Resume reports `crawl_locked`, recheck Status and wait
 for the current owner to finish. If it reports `crawl_file_invalid`, use the
 reported path to identify the affected file.
 
-The result includes the new `run` number. To check the outcome, use Status with
-the same Crawl ID. Once it shows `completed`, check the URL counts and run
-`linx summary --crawl 20261128-120000-a1b2` for the recorded results. For a
+The result includes the new `run` number. To check the outcome, use Status
+with the same selection. Once it shows `completed`, check the URL counts and
+run Summary with the same path or Crawl ID and Workspace. For a
 `stopped` or `failed` Crawl, check `stop_reason`, `error` and the background
 log if present.
 

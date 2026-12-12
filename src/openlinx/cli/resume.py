@@ -10,7 +10,8 @@ from openlinx.cli.meta import Example, command_meta
 from openlinx.cli.options import CrawlOpt, FormatOpt, WorkspaceOpt
 from openlinx.cli.runner import Invocation
 from openlinx.naming import COMMAND_NAME
-from openlinx.output.diagnostics import Outcome
+from openlinx.output.codes import SECRETS_REQUIRED
+from openlinx.output.diagnostics import OpenLinxError, Outcome
 from openlinx.output.writer import Format
 from openlinx.store.records import LATEST, RunLaunch
 
@@ -76,14 +77,32 @@ def resume(
         rate=KEEP if rate is None else rate,
     )
     clock = invocation.clock
-    if detach and background is None:
-        selected, previous = validate_detached_resume(selected, overrides, clock)
-        started = detach_resume(
-            selected, previous, (invocation.command, *invocation.argv), cwd, clock
+    try:
+        if detach and background is None:
+            selected, previous = validate_detached_resume(selected, overrides, clock)
+            started = detach_resume(
+                selected, previous, (invocation.command, *invocation.argv), cwd, clock
+            )
+            return cast(dict[str, Any], to_builtins(started))
+        launch = RunLaunch((COMMAND_NAME, *invocation.argv), detached=background is not None)
+        result = continue_crawl(
+            selected, overrides, clock, invocation.reporter, None, resume=launch
         )
-        return cast(dict[str, Any], to_builtins(started))
-    launch = RunLaunch((COMMAND_NAME, *invocation.argv), detached=background is not None)
-    result = continue_crawl(selected, overrides, clock, invocation.reporter, None, resume=launch)
+    except OpenLinxError as error:
+        if error.code != SECRETS_REQUIRED.code:
+            raise
+        diagnostic = error.diagnostic
+        key = diagnostic.details["key"]
+        raise OpenLinxError(
+            SECRETS_REQUIRED,
+            diagnostic.message,
+            hint=(
+                f"Set {key} in the Workspace settings file {workspace.settings_file}. "
+                f"Start a new Crawl from the same Seed with {COMMAND_NAME} crawl <url> "
+                "in that Workspace. Use --workspace when running from elsewhere."
+            ),
+            details=diagnostic.details,
+        ) from None
     document = {**result.to_json(), "run": result.run_id}
     if result.failure is not None:
         return Outcome(document, result.failure)

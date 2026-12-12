@@ -1,6 +1,6 @@
 """Provide a scripted Fetcher boundary double only for timing scenarios."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from urllib.parse import urlsplit
@@ -41,11 +41,12 @@ class FakeFetcher:
         outages: Sequence[tuple[float, float]] = (),
         on_start: Mapping[str, Callable[[], object]] | None = None,
         on_answer: Mapping[str, Callable[[], object]] | None = None,
+        before_answer: Mapping[str, Callable[[], Awaitable[object]]] | None = None,
     ) -> None:
         """`outages` are spans of monotonic time in which no request started gets a response,
         whatever its URL: the network itself is down. `on_start` runs a callback, by the whole
         URL or else by path, when its request starts, as a stop request that arrives then;
-        `on_answer` runs one when its response is about to be returned."""
+        `before_answer` awaits a barrier before the `on_answer` callback and the response."""
         if any(not isinstance(page, FakePage) and not page for page in pages.values()):
             raise ValueError("a sequence of fake pages takes at least one page")
         self._clock = clock
@@ -54,6 +55,7 @@ class FakeFetcher:
         self._outages = outages
         self._on_start = on_start or {}
         self._on_answer = on_answer or {}
+        self._before_answer = before_answer or {}
         self.starts: list[tuple[str, float]] = []
         self._in_flight = 0
         self.most_in_flight = 0
@@ -80,6 +82,9 @@ class FakeFetcher:
             # A failure takes the page's delay too, as a connection that times out does.
             if page.delay:
                 await self._clock.sleep(page.delay)
+            barrier = self._before_answer.get(request.url) or self._before_answer.get(path)
+            if barrier is not None:
+                await barrier()
         finally:
             self._in_flight -= 1
         answered = self._on_answer.get(request.url) or self._on_answer.get(path)

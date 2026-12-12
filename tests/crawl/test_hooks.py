@@ -1,5 +1,6 @@
 """Verify Crawl handlers, passes and extractors through the service API."""
 
+import asyncio
 import json
 import pickle
 import sqlite3
@@ -23,6 +24,7 @@ from openlinx.crawl.engine.hooks import (
     UrlResult,
     handler,
 )
+from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.fetch.fetcher import FetchResult
 from openlinx.crawl.pages.preparation import (
     Extractor,
@@ -41,6 +43,7 @@ from openlinx.store.writer import CrawlWriterReplayError
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Robots, Site, Status
 from tests.support.app import tables_with_example
+from tests.support.cli import PROCESS_TIMEOUT
 from tests.support.clock import FakeClock
 from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import crawl_row, query
@@ -794,12 +797,9 @@ def _write_flaky(written: list[int]) -> Callable[[Connection, Sequence[Flaky]], 
     return write
 
 
-def test_a_writer_that_ends_reports_why_it_ended(
-    temp_workspace: TempWorkspace, fixture_site: StartSite
-) -> None:
-    server = fixture_site(BOOM_SITE)
+def _replay_failure_hooks() -> Hooks:
     hooks = Hooks()
-    hooks = replace(
+    return replace(
         hooks,
         handlers=(
             *hooks.handlers,
@@ -808,31 +808,67 @@ def test_a_writer_that_ends_reports_why_it_ended(
         ),
     )
 
-    result = crawl_result(server.url("/"), hooks)
+
+_REPLAY_SEED = "http://127.0.0.1/"
+_REPLAY_PAGES = {
+    "/": FakePage('<a href="/boom">Boom</a> <a href="/ok">OK</a>'),
+    "/boom": FakePage("<p>Boom</p>"),
+    "/ok": FakePage("<p>OK</p>"),
+}
+
+
+def test_a_writer_that_ends_reports_why_it_ended(temp_workspace: TempWorkspace) -> None:
+    clock = FakeClock()
+    fetcher = FakeFetcher(clock, _REPLAY_PAGES)
+    # Keep the Seed's unit in the open batch until /boom's failure causes replay.
+    with clock.off_loop():
+        result = crawl_result(_REPLAY_SEED, _replay_failure_hooks(), clock=clock, fetcher=fetcher)
 
     assert _failed_with(result) == ("failed", "write_failed", CrawlWriterReplayError.__name__)
 
 
 def test_a_url_that_meets_an_ended_writer_reports_why_the_writer_ended(
-    temp_workspace: TempWorkspace, fixture_site: StartSite
+    temp_workspace: TempWorkspace,
 ) -> None:
-    # /ok answers after the writer has ended on /boom's replay, so its own unit is refused.
-    server = fixture_site(
-        Site(routes={**BOOM_SITE.routes, "/ok": Page(body="<p>OK</p>", delay=0.3)})
+    clock = FakeClock()
+    stop = StopSignal()
+    ok_started = asyncio.Event()
+    late: list[tuple[str, str | None]] = []
+
+    def observe_late_url(result: UrlResult) -> tuple[Seen, ...]:
+        if result.url == f"{_REPLAY_SEED}ok":
+            late.append((result.fetch_state, stop.reason))
+        return ()
+
+    # /ok must be in flight before /boom can fail. The bounds only diagnose a stuck barrier.
+    fetcher = FakeFetcher(
+        clock,
+        _REPLAY_PAGES,
+        on_start={"/ok": ok_started.set},
+        before_answer={
+            "/boom": lambda: asyncio.wait_for(ok_started.wait(), timeout=PROCESS_TIMEOUT),
+            "/ok": lambda: asyncio.wait_for(stop.wait(), timeout=PROCESS_TIMEOUT),
+        },
     )
-    hooks = Hooks()
+    hooks = _replay_failure_hooks()
     hooks = replace(
-        hooks,
-        handlers=(
-            *hooks.handlers,
-            handler("flaky", _flaky, _write_flaky([])),
-            handler("unwritable", _unwritable, _refuse),
-        ),
+        hooks, handlers=(*hooks.handlers, handler("late", observe_late_url, _write_seen))
     )
+    with clock.off_loop():
+        result = crawl_result(
+            _REPLAY_SEED, hooks, clock=clock, fetcher=fetcher, stop=stop, concurrency=2
+        )
 
-    result = crawl_result(server.url("/"), hooks)
-
+    assert late == [("fetched", "write_failed")]
     assert _failed_with(result) == ("failed", "write_failed", CrawlWriterReplayError.__name__)
+    assert result.failure is not None
+    assert result.failure.code == "crawl_write_failed"
+    assert query(result.crawl_file, "SELECT url, fetch_state FROM urls ORDER BY id") == [
+        (_REPLAY_SEED, "queued"),
+    ]
+    [(stored,)] = query(result.crawl_file, "SELECT error FROM crawl_runs")
+    assert isinstance(stored, str)
+    assert json.loads(stored) == result.failure.diagnostic.to_json()
 
 
 def _end_of(result: CrawlResult) -> tuple[str, str | None]:

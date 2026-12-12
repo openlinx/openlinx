@@ -2,20 +2,26 @@
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
 import pytest
+from sqlalchemy import Connection
 from typer.testing import CliRunner, Result
 
 from openlinx.cli.app import build_app
+from openlinx.store.claim import claim_writer
+from openlinx.store.crawls import admit_continue, set_run_end, set_state
+from openlinx.store.records import RunLaunch
+from openlinx.store.writer import CrawlWriter
 from tests.support.clock import FakeClock
-from tests.support.crawls import STARTED_AT, current_workspace
+from tests.support.crawls import STARTED_AT, create_any_crawl, current_workspace, query
 from tests.support.workspace import TempWorkspace
 
 if sys.platform == "win32":
@@ -108,3 +114,76 @@ def test_a_slow_start_is_reported_not_hidden(
         expected_warnings.append("job_may_end_crawl")
     assert [warning["code"] for warning in document["warnings"]] == expected_warnings
     assert clock.monotonic() == 10
+
+
+@pytest.mark.parametrize("outcome", ["admitted", "missing", "unreadable"])
+def test_detached_resume_distinguishes_a_missing_run_from_a_busy_snapshot(
+    temp_workspace: TempWorkspace, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    config: dict[str, object] = {"crawl": {}, "request_policy": {"custom_user_agent": False}}
+    selected = create_any_crawl(temp_workspace, journal_setting="delete", config=config)
+    assert query(selected.path, "PRAGMA journal_mode") == [("delete",)]
+    pid = 31337
+    argv = ("--", "resume", "--crawl", selected.id, "--detach", "--")
+    spawned = False
+
+    with ExitStack() as stack:
+        locker = stack.enter_context(closing(sqlite3.connect(selected.path, timeout=0)))
+        handle = 0
+        in_job = False
+        if sys.platform == "win32":
+            handle = stack.enter_context(process_handle(os.getpid()))
+            in_job = belongs_to_job(os.getpid(), None)
+
+        class AdmissionClock(FakeClock):
+            async def sleep(self, seconds: float) -> None:
+                # The first snapshot has already met the real exclusive lock.
+                if outcome != "unreadable":
+                    locker.rollback()
+                await super().sleep(seconds)
+
+        clock = AdmissionClock(start=STARTED_AT)
+
+        def finish_run(connection: Connection) -> None:
+            admit_continue(
+                config, STARTED_AT, run_pid=pid, launch=RunLaunch(("linx", *argv), detached=True)
+            )(connection)
+            set_state(connection, "completed", STARTED_AT)
+            set_run_end(connection, "completed", STARTED_AT)
+
+        def spawn(*args: object, **kwargs: object) -> _Child:
+            nonlocal spawned
+            spawned = True
+            if outcome == "admitted":
+                with claim_writer(selected), CrawlWriter(selected.path, clock) as writer:
+                    writer.run(finish_run)
+            locker.execute("BEGIN EXCLUSIVE")
+            return _Child(pid=pid, exit_code=0 if outcome == "admitted" else 1, _handle=handle)
+
+        patches = stack.enter_context(monkeypatch.context())
+        patches.setattr(subprocess, "Popen", spawn)
+        result = CliRunner().invoke(build_app(), argv, prog_name="openlinx", clock=clock)
+
+    assert spawned, result.stderr
+    runs = query(selected.path, "SELECT id, pid, detached, end_state FROM crawl_runs WHERE id > 1")
+    assert runs == ([(2, pid, 1, "completed")] if outcome == "admitted" else [])
+    if outcome == "missing":
+        assert (result.exit_code, result.stdout_bytes) == (1, b"")
+        [error] = [json.loads(line) for line in result.stderr_bytes.splitlines()]
+        assert error["code"] == "detach_failed"
+        assert 0 < clock.monotonic() < 10
+        return
+
+    assert result.exit_code == 0, result.stderr
+    assert not result.stderr_bytes
+    document = json.loads(result.stdout_bytes)
+    warnings = [warning["code"] for warning in document["warnings"]]
+    expected_job_warning = ["job_may_end_crawl"] if in_job else []
+    if outcome == "admitted":
+        assert (document["state"], document["run"], document["pid"]) == ("running", 2, pid)
+        assert warnings == expected_job_warning
+        assert 0 < clock.monotonic() < 10
+    else:
+        assert (document["state"], document["run"], document["pid"]) == (None, 2, None)
+        assert warnings == ["detach_unconfirmed", *expected_job_warning]
+        assert clock.monotonic() == 10

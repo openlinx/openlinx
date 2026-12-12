@@ -39,6 +39,7 @@ def check_recorded_proxy(proxy: object, path: Path) -> None:
             "Continuing this Crawl requires fresh proxy credentials.",
             hint="Pass a fresh URL in CrawlOverrides.proxy, the Service input for --proxy "
             "or crawl.proxy.",
+            details={"key": "crawl.proxy"},
         )
     if parts is None or parts.hostname == REDACTED:
         raise OpenLinxError(
@@ -88,6 +89,7 @@ def restored_headers(recorded: list[str], fresh: tuple[str, ...]) -> list[str]:
             SECRETS_REQUIRED,
             "Continuing this Crawl requires fresh sensitive header values.",
             hint="Supply fresh values through --header or crawl.header.",
+            details={"key": "crawl.header"},
         )
     restored: list[str] = []
     used: Counter[str] = Counter()

@@ -17,6 +17,7 @@ from sqlalchemy import Connection, Integer, bindparam, func, insert, select, upd
 from sqlalchemy.exc import DBAPIError
 
 from openlinx import __version__
+from openlinx.file_open import create_file_no_follow
 from openlinx.json_numbers import decode_json_object
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import CRAWL_FILE_INVALID, CRAWL_ID_TAKEN, WORKSPACE_NOT_WRITABLE
@@ -532,7 +533,7 @@ def _claim_chosen_file(crawls_dir: Path, crawl_id: str) -> Iterator[CrawlFile]:
 def _reserve_file(crawl_file: CrawlFile) -> CrawlFile:
     # Resolve the directory before creation and identify the descriptor that won O_EXCL.
     path = crawl_file.path.parent.resolve(strict=True) / crawl_file.path.name
-    with path.open("xb") as file:
+    with create_file_no_follow(path) as file:
         status = os.fstat(file.fileno())
     return replace(crawl_file, identity=CrawlFileIdentity(path, status.st_dev, status.st_ino))
 

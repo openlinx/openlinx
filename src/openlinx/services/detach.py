@@ -12,7 +12,7 @@ import msgspec
 
 from openlinx.clock import Clock
 from openlinx.naming import COMMAND_NAME, PACKAGE_NAME
-from openlinx.output.codes import DETACH_FAILED, DETACH_UNCONFIRMED, JOB_MAY_END_CRAWL
+from openlinx.output.codes import CRAWL_BUSY, DETACH_FAILED, DETACH_UNCONFIRMED, JOB_MAY_END_CRAWL
 from openlinx.output.diagnostics import Diagnostic, OpenLinxError
 from openlinx.services.detach_process import spawn_detached
 from openlinx.store.ids import crawl_log_path, is_crawl_id
@@ -190,11 +190,17 @@ async def _await_admission(
         # Observe exit before opening the snapshot. A child that commits and immediately
         # exits must still be confirmed by its persisted run.
         exited = process.poll() is not None
-        row = read_admitted_run(selected, pid=process.pid, previous_run=previous_run)
-        if row is not None:
-            return row
-        if exited:
-            raise _detach_failed(selected, log)
+        try:
+            row = read_admitted_run(selected, pid=process.pid, previous_run=previous_run)
+        except OpenLinxError as error:
+            # A busy snapshot cannot establish that an exited child left no run.
+            if error.code != CRAWL_BUSY.code:
+                raise
+        else:
+            if row is not None:
+                return row
+            if exited:
+                raise _detach_failed(selected, log)
         remaining = deadline - clock.monotonic()
         if remaining <= 0:
             return None

@@ -1,5 +1,9 @@
 """Verify invalid settings name the offending key."""
 
+import errno
+import os
+import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -7,7 +11,7 @@ import pytest
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.support.app import example_app
-from tests.support.cli import run_cli
+from tests.support.cli import CliResult, run_cli, run_cli_process
 from tests.support.settings import UNKNOWN_SETTING_REASON, assert_setting_problem
 from tests.support.workspace import TempWorkspace
 
@@ -124,6 +128,106 @@ def test_a_settings_file_that_is_a_folder_is_invalid_and_nothing_is_created(shop
     result = run_cli("init", app=example_app())
 
     assert (result.exit_code, (shop / ".openlinx").exists()) == (3, False)
+
+
+_READ_DENIED = re.compile(
+    r"(?:permission denied|access (?:is )?denied|no permission to read the file)[.!]?",
+    re.IGNORECASE,
+)
+_EXCESSIVE_TOML_NESTING = re.compile(
+    r"(?:the TOML document is nested too deeply|TOML nesting exceeds the parser's limit)[.!]?",
+    re.IGNORECASE,
+)
+
+
+def _assert_unreadable_settings(result: CliResult, settings: Path) -> None:
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (result.exit_code, error["level"], error["code"]) == (3, "error", "settings_invalid")
+    assert set(error["details"]) == {"file", "errors"}
+    assert error["details"]["file"] == str(settings)
+    (problem,) = error["details"]["errors"]
+    assert set(problem) == {"key", "message"}
+    assert problem["key"] is None
+    assert _READ_DENIED.fullmatch(problem["message"]), problem
+    assert list(settings.parent.iterdir()) == [settings]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX read permissions")
+def test_an_unreadable_settings_file_stops_init(shop: Path) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root ignores file permissions")
+    settings = shop / "openlinx.toml"
+    contents = b"crawl.max_depth = 0\n"
+    settings.write_bytes(contents)
+    mode = settings.stat().st_mode
+    settings.chmod(0)
+    try:
+        # Confirm that this test reaches a real read failure on the file, after a successful stat.
+        assert settings.is_file()
+        with pytest.raises(PermissionError):
+            settings.read_bytes()
+        result = run_cli_process("init", env={**os.environ, "LC_ALL": "C"})
+        _assert_unreadable_settings(result, settings)
+    finally:
+        settings.chmod(mode)
+    assert settings.read_bytes() == contents
+
+
+def test_a_failed_settings_stat_stops_init(shop: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = shop / "openlinx.toml"
+    settings.write_bytes(b"crawl.max_depth = 0\n")
+    stat = Path.stat
+
+    def deny_settings_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == settings:
+            raise PermissionError(errno.EACCES, "Access denied", str(path))
+        return stat(path, follow_symlinks=follow_symlinks)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", deny_settings_stat)
+        result = run_cli("init")
+
+    _assert_unreadable_settings(result, settings)
+
+
+@pytest.mark.parametrize("with_overflow", [False, True], ids=["direct", "decimal-recovery"])
+def test_a_too_deep_toml_array_stops_init(shop: Path, with_overflow: bool) -> None:
+    settings = shop / "openlinx.toml"
+    prefix = f"rules.title-too-long.max_chars = {'9' * 700}\n" if with_overflow else ""
+    depth = sys.getrecursionlimit()
+    contents = f"{prefix}crawl.max_depth = {'[' * depth}0{']' * depth}\n"
+    settings.write_text(contents, encoding="utf-8")
+
+    result = run_cli_process("init", env={**os.environ, "PYTHONINTMAXSTRDIGITS": "640"})
+
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (result.exit_code, error["level"], error["code"]) == (3, "error", "settings_invalid")
+    assert set(error["details"]) == {"file", "errors"}
+    assert error["details"]["file"] == str(settings)
+    (problem,) = error["details"]["errors"]
+    assert set(problem) == {"key", "line", "message"}
+    assert problem["key"] is problem["line"] is None
+    assert _EXCESSIVE_TOML_NESTING.fullmatch(problem["message"]), problem
+    assert list(shop.iterdir()) == [settings]
+    assert settings.read_text(encoding="utf-8") == contents
+
+
+def test_a_shallow_toml_array_reports_the_setting_in_file_order(shop: Path) -> None:
+    settings = shop / "openlinx.toml"
+    settings.write_text("crawl.max_depth = [[0]]\ncrawl.concurrency = 0\n", encoding="utf-8")
+
+    result = run_cli("init")
+
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (result.exit_code, error["code"]) == (3, "settings_invalid")
+    assert [problem["key"] for problem in error["details"]["errors"]] == [
+        "crawl.max_depth",
+        "crawl.concurrency",
+    ]
+    assert list(shop.iterdir()) == [settings]
 
 
 def test_interleaved_rule_settings_keep_their_file_order(shop: Path) -> None:
