@@ -319,6 +319,22 @@ def _build(
     )
 
 
+def test_release_archive_restores_a_commit_from_an_alternate_object_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, source = _build_checkout(tmp_path / "source repo")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.chdir(repo)
+
+    checkout = release._build_archive("git", source, scratch)
+
+    alternates = scratch / "archive.git" / "objects" / "info" / "alternates"
+    objects = Path(_git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects"))
+    assert alternates.read_bytes() == (objects.as_posix() + "\n").encode("utf-8")
+    assert (checkout / "src" / "openlinx" / "payload.py").read_bytes() == b"release_content = 42\n"
+
+
 def test_release_artifacts_agree_with_the_tag(tmp_path: Path) -> None:
     repo, source = _build_checkout(tmp_path / "project")
     output = tmp_path / "release bundle"

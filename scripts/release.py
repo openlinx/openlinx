@@ -248,7 +248,8 @@ def _build_archive(git: str, source: str, scratch: Path) -> Path:
         "initialize archive repository",
     )
     alternates = bare / "objects" / "info" / "alternates"
-    alternates.write_text(Path(objects).as_posix() + "\n", encoding="utf-8")
+    # Git removes the LF delimiter and treats any preceding CR as part of the path.
+    alternates.write_text(Path(objects).as_posix() + "\n", encoding="utf-8", newline="\n")
     source_tar = scratch / "source.tar"
     _require_output(
         _git(

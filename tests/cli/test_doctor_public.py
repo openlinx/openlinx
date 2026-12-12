@@ -1,10 +1,12 @@
 """Pin the public Doctor output contracts and exercise its installed launcher."""
 
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryFile
+from unicodedata import normalize
 from urllib.parse import urlsplit
 
 import pytest
@@ -104,4 +106,24 @@ def test_non_ascii_path_on_the_windows_console(
         assert (result.exit_code, result.stderr) == (0, b"")
         output = result.stdout
 
-    assert "Müller" in output.decode("utf-8")
+    message_lines: list[str] = []
+    for line in output.decode("utf-8").splitlines():
+        if not line.startswith("│"):
+            continue
+        _, check_id, _, tail = line.split("│", 3)
+        check_id = check_id.strip()
+        if check_id == "workspace" or (message_lines and not check_id):
+            message, _, _ = tail.rsplit("│", 2)
+            message_lines.append(message.strip())
+        elif message_lines:
+            break
+
+    # Rich can fold inside the name, and filesystems can use decomposed Unicode.
+    component = normalize("NFD", f"{os.sep}Müller")
+    wrapped = r"\n?".join(re.escape(character) for character in component)
+    message = normalize("NFD", "\n".join(message_lines))
+    # Match through the end of the cell so a wrap cannot hide a suffix on the name.
+    space = r"[ \n]"
+    status = rf"(?:is{space}write?able|(?:can|could){space}be{space}(?:created|written{space}to))"
+    ending = rf"(?:{space}{status}(?:{space}or{space}{status})?)?(?:\n?[.!?])?\Z"
+    assert re.search(wrapped + ending, message), message_lines

@@ -1,6 +1,7 @@
 """Verify the HTTP benchmark measures a real Crawl and accounts for the requested Pages."""
 
 import json
+import os
 import platform
 import sqlite3
 import subprocess
@@ -18,12 +19,27 @@ from tests.support.crawls import query
 
 
 @pytest.mark.slow
-def test_benchmark_verifies_the_requested_urls_in_the_crawl_file(tmp_path: Path) -> None:
+@pytest.mark.parametrize("omit_cpu_freq", [False, True], ids=["native-clock", "no-cpu-freq"])
+def test_benchmark_verifies_the_requested_urls_in_the_crawl_file(
+    tmp_path: Path, omit_cpu_freq: bool
+) -> None:
+    entry_point = ["-m", "scripts.crawl_500k"]
+    if omit_cpu_freq:
+        entry_point = [
+            "-c",
+            """
+import runpy
+import psutil
+
+# psutil omits this export on hosts without a CPU frequency API.
+vars(psutil).pop("cpu_freq", None)
+runpy.run_module("scripts.crawl_500k", run_name="__main__", alter_sys=True)
+""",
+        ]
     result = subprocess.run(
         [
             sys.executable,
-            "-m",
-            "scripts.crawl_500k",
+            *entry_point,
             "--pages",
             "3",
             "--seed",
@@ -73,7 +89,10 @@ def test_benchmark_verifies_the_requested_urls_in_the_crawl_file(tmp_path: Path)
     assert cpu["process_ns"] > 0
     assert cpu["preparation_share"] == pytest.approx(cpu["preparation_ns"] / cpu["process_ns"])
     assert 0 <= report["host_cpu_percent"] <= 100
-    assert report["host_clock_mhz"] is None or report["host_clock_mhz"] > 0
+    if omit_cpu_freq:
+        assert report["host_clock_mhz"] is None
+    else:
+        assert report["host_clock_mhz"] is None or report["host_clock_mhz"] > 0
     assert report["rss_growth"]["samples"] > 0
     assert report["rss_growth"]["error"] is None
     samples = report["rss_samples"]
@@ -107,6 +126,8 @@ def test_benchmark_verifies_the_requested_urls_in_the_crawl_file(tmp_path: Path)
     assert report["file_bytes"] == file.stat().st_size
     assert report["wal_peak_bytes"] > 0
     with closing(sqlite3.connect(file)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         (page_size,) = db.execute("PRAGMA page_size").fetchone()
         if db.execute("SELECT sqlite_compileoption_used('ENABLE_DBSTAT_VTAB')").fetchone()[0]:
             table_bytes = report["table_bytes"]
@@ -187,14 +208,13 @@ _write_report(report, growth)
         timeout=CRAWL_PROCESS_TIMEOUT,
     )
     assert result.returncode == 1
-    assert result.stderr == (
-        b"RSS grew from 104857600 bytes in the second quarter to 209715200 in the last\n"
-    )
+    message = b"RSS grew from 104857600 bytes in the second quarter to 209715200 in the last"
+    assert result.stderr == message + os.linesep.encode("ascii")
     report = json.loads(result.stdout)
     assert report["rss_growth"]["samples"] == 9
     assert report["rss_growth"]["second_quarter_peak_bytes"] == 104_857_600
     assert report["rss_growth"]["last_quarter_peak_bytes"] == 209_715_200
-    assert report["rss_growth"]["error"] == result.stderr.decode().strip()
+    assert report["rss_growth"]["error"] == message.decode("utf-8")
     assert [(row["elapsed_seconds"], row["rss_bytes"]) for row in report["rss_samples"]] == [
         (0.0, 943_718_400),
         (1.0, 94_371_840),

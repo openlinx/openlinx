@@ -119,6 +119,9 @@ def test_the_average_rate_counts_urls_retried_on_resume_once(
     site = fixture_site(Site(routes))
     expected_requests = dict.fromkeys(["/", *paths], 1)
 
+    def robots_requests() -> int:
+        return sum(request.path == "/robots.txt" for request in site.requests)
+
     def page_requests() -> Counter[str]:
         return Counter(
             request.path for request in site.requests if request.path in expected_requests
@@ -148,6 +151,7 @@ def test_the_average_rate_counts_urls_retried_on_resume_once(
     crawl_id, file = _stop_at_barrier(site, 89, "--retries", "0")
     assert_status("stopped", 90, 10, 0)
     assert page_requests() == expected_requests
+    assert robots_requests() == 1
 
     with start_cli_process("resume", "--crawl", crawl_id) as owner:
         try:
@@ -157,8 +161,13 @@ def test_the_average_rate_counts_urls_retried_on_resume_once(
                 assert time.monotonic() < deadline, "the admitted run did not publish its heartbeat"
                 time.sleep(0.05)
             assert_status("running", 90, 0, 10)
+            # The heartbeat confirms the run, while the site records the actual request.
+            deadline = time.monotonic() + PROCESS_TIMEOUT
+            while (count := robots_requests()) < 2:
+                assert time.monotonic() < deadline, "Resume did not request robots.txt"
+                time.sleep(0.05)
+            assert count == 2
             assert page_requests() == expected_requests
-            assert [request.path for request in site.requests].count("/robots.txt") == 2
         finally:
             pass_barrier(site, "/release-robots")
             _, stderr = owner.communicate(timeout=CRAWL_PROCESS_TIMEOUT)
@@ -166,6 +175,7 @@ def test_the_average_rate_counts_urls_retried_on_resume_once(
 
     assert_status("completed", 100, 0, 0)
     assert page_requests() == expected_requests | dict.fromkeys(retried, 2)
+    assert robots_requests() == 2
 
 
 def _assert_a_killed_crawl_can_be_resumed(fixture_site: StartSite) -> None:

@@ -28,6 +28,9 @@ from tests.support.processes import PythonCommand, python_command
 
 
 def _clock_mhz() -> float | None:
+    # psutil can omit the API on hosts without a CPU frequency reading.
+    if not hasattr(psutil, "cpu_freq"):
+        return None
     try:
         frequency = psutil.cpu_freq()
     except (NotImplementedError, OSError):
