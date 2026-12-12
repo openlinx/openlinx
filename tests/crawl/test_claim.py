@@ -17,7 +17,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import pytest
-from sqlalchemy import Engine, ExceptionContext, event
+from sqlalchemy import Connection, Engine, ExceptionContext, event
 
 from openlinx.clock import SystemClock
 from openlinx.crawl.engine.hooks import Hooks, Pass, PassContext
@@ -430,7 +430,8 @@ def test_a_continuing_crawl_keeps_its_writer_claim(
 ) -> None:
     during_request: list[int] = []
     before_read: list[int] = []
-    during_writer_close: list[int] = []
+    writers: set[sqlite3.Connection] = set()
+    during_writer_close: list[tuple[str, int]] = []
 
     def resolve(path: str) -> Route | None:
         if path != "/next":
@@ -463,12 +464,24 @@ def test_a_continuing_crawl_keeps_its_writer_claim(
         if not before_read:
             before_read.append(_probe_claim(lock_file))
 
+    def observe_writer_dml(
+        connection: Connection, _cursor: object, statement: str, *_: object
+    ) -> None:
+        # Even an unused Writer attempts a write on startup.
+        if statement.lstrip().upper().startswith(("INSERT ", "UPDATE ", "DELETE ", "REPLACE ")):
+            driver = connection.connection.driver_connection
+            assert isinstance(driver, sqlite3.Connection)
+            writers.add(driver)
+
     def observe_writer_close(connection: sqlite3.Connection, _: object) -> None:
-        if connection.execute("SELECT state FROM crawl").fetchone() == ("completed",):
-            during_writer_close.append(_probe_claim(lock_file))
+        # A Reader can also see completed after rolling back its snapshot before pool close.
+        if connection in writers:
+            (state,) = connection.execute("SELECT state FROM crawl").fetchone()
+            during_writer_close.append((state, _probe_claim(lock_file)))
 
     reporter = Collected()
     event.listen(Engine, "connect", observe_first_connection)
+    event.listen(Engine, "before_cursor_execute", observe_writer_dml)
     event.listen(Engine, "close", observe_writer_close)
     try:
         result = continue_crawl(
@@ -476,12 +489,14 @@ def test_a_continuing_crawl_keeps_its_writer_claim(
         )
     finally:
         event.remove(Engine, "close", observe_writer_close)
+        event.remove(Engine, "before_cursor_execute", observe_writer_dml)
         event.remove(Engine, "connect", observe_first_connection)
 
+    assert len(writers) == 1
     assert (before_read, during_request, during_writer_close, _probe_claim(lock_file)) == (
         [10],
         [10],
-        [10],
+        [("completed", 10)],
         0,
     )
     assert (result.summary.state, result.crawl_id, result.crawl_file) == (
