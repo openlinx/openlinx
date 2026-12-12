@@ -164,11 +164,19 @@ def _check_resume(
     if limit is None:
         return
     with reading_selected(selected) as connection:
-        counts = url_counts()(connection)
-    processed = counts.processed if counts.processed is not None else counts.fetched + counts.errors
-    if limit <= processed:
+        charged = url_counts()(connection).fetched
+    # The next run seeds RequestLimits from fetched URLs. Errors are requeued and only
+    # charge the new run when requested. A stop at the old limit still requires a raise.
+    if (
+        charged < limit
+        and limit == recorded_limit
+        and recorded.state == "stopped"
+        and read_stop_state(selected) == ("stopped", "max_urls")
+    ):
+        charged = limit
+    if limit <= charged:
         raise OpenLinxError(
             LIMIT_REACHED,
             f"Crawl {selected.id} has already reached its URL limit of {limit}.",
-            hint=f"Resume with --max-urls above {processed}.",
+            hint=f"Resume with --max-urls above {charged}.",
         )

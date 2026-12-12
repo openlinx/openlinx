@@ -1,6 +1,7 @@
 """Verify Crawl file creation within a Workspace."""
 
 import errno
+import os
 import sqlite3
 import subprocess
 import sys
@@ -136,6 +137,50 @@ def test_log_reservation_leaves_the_target_of_a_substituted_link_absent(
     assert log.is_symlink()
     assert not target.exists()
     assert path.read_bytes() == b"output"
+
+
+def test_log_reservation_closes_the_descriptor_when_stream_open_fails(
+    temp_workspace: TempWorkspace,
+) -> None:
+    workspace = resolve_workspace(cwd=temp_workspace.root, flag=None, home=temp_workspace.home)
+    log = workspace.crawls_dir / "20260927-140312-k3f9.log"
+    observing = True
+    descriptor: int | None = None
+
+    def reject_stream(event: str, args: tuple[object, ...]) -> None:
+        nonlocal descriptor
+        if (
+            observing
+            and event == "open"
+            and isinstance(opened := args[0], int)
+            and log.is_file()
+            and os.path.samestat(os.fstat(opened), log.stat())
+        ):
+            descriptor = opened
+            raise OSError(errno.EMFILE, "Cannot wrap the log descriptor")
+
+    sys.addaudithook(reject_stream)
+    try:
+        with (
+            pytest.raises(OpenLinxError) as caught,
+            reserve_crawl_log(workspace, STARTED_AT, scripted_choice("k3f9")),
+        ):
+            pass
+    finally:
+        observing = False
+
+    assert caught.value.code == "workspace_not_writable"
+    assert isinstance(cause := caught.value.__cause__, OSError)
+    assert cause.errno == errno.EMFILE
+    assert descriptor is not None
+    try:
+        os.fstat(descriptor)
+    except OSError as error:
+        descriptor_errno = error.errno
+    else:
+        os.close(descriptor)
+        descriptor_errno = None
+    assert descriptor_errno == errno.EBADF
 
 
 @pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])

@@ -729,7 +729,7 @@ def test_requeue_preserves_committed_url_outcomes(
 ) -> None:
     crawl = create_any_crawl(temp_workspace)
     at = datetime(2026, 9, 27, 14, 3, 13, tzinfo=UTC)
-    history = "SELECT fetch_state, ever_processed FROM urls ORDER BY id"
+    history = "SELECT fetch_state, attempt_count, ever_processed FROM urls ORDER BY id"
 
     with CrawlWriter(crawl.path, FakeClock()) as writer:
         retried = writer.run(
@@ -758,21 +758,51 @@ def test_requeue_preserves_committed_url_outcomes(
         with pytest.raises(ValueError, match="reject this outcome"):
             writer.run(fail_after_recording)
 
-        assert query(crawl.path, history) == [("queued", 0), ("queued", 0)]
+        assert query(crawl.path, history) == [("queued", 0, 0), ("queued", 0, 0)]
         first = writer.run(error)
         replay_now(writer)
         assert (first.tally.processed, writer.run(url_counts()).processed) == (1, 1)
-        assert query(crawl.path, history) == [("error", 1), ("queued", 0)]
+        assert query(crawl.path, history) == [("error", 1, 1), ("queued", 0, 0)]
 
         if continuing:
             writer.run(requeue_for_a_continue)
         else:
             writer.run(requeue([retried]))
         writer.flush()
-        assert query(crawl.path, history) == [("queued", 1), ("queued", 0)]
+        assert query(crawl.path, history) == [("queued", 0, 1), ("queued", 0, 0)]
         assert writer.run(url_counts()).processed == 1
 
         retry = writer.run(record_fetched(_fetched(writer, retried)))
         replay_now(writer)
         assert (retry.tally.processed, writer.run(url_counts()).processed) == (0, 1)
-        assert query(crawl.path, history) == [("fetched", 1), ("queued", 0)]
+        assert query(crawl.path, history) == [("fetched", 1, 1), ("queued", 0, 0)]
+
+
+def test_a_skip_clears_attempts_inherited_from_an_older_requeue(
+    temp_workspace: TempWorkspace,
+) -> None:
+    crawl = create_any_crawl(temp_workspace)
+    with CrawlWriter(crawl.path, FakeClock()) as writer:
+        url_id = writer.run(
+            record_seed(_url("http://site.test/a"), is_internal=True, in_scope=True)
+        )
+        # A previous build left the old attempt count in its committed queued row.
+        writer.run(executing(text("UPDATE urls SET attempt_count = 3, ever_processed = 1")))
+        writer.flush()
+        skipped = writer.run(
+            record_skipped(
+                SkippedUrl(
+                    url_id=url_id,
+                    skip_reason="blocked_by_robots_txt",
+                    blocked_by_robots_txt=True,
+                    provenance=_as_dispatched(writer, url_id),
+                )
+            )
+        )
+        replay_now(writer)
+        processed = writer.run(url_counts()).processed
+
+    assert (skipped.tally, processed) == (UrlTally(skipped=1, queued=-1), 1)
+    assert query(crawl.path, "SELECT fetch_state, attempt_count, ever_processed FROM urls") == [
+        ("skipped", 0, 1)
+    ]

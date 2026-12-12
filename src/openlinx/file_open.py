@@ -3,6 +3,8 @@
 import errno
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
@@ -84,6 +86,14 @@ else:
         return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666)
 
 
-def create_file_no_follow(path: Path) -> BinaryIO:
+@contextmanager
+def create_file_no_follow(path: Path) -> Iterator[BinaryIO]:
     """Exclusively create a binary file for writing without following a leaf link."""
-    return open(path, "xb", opener=open_file_no_follow)
+    fd = open_file_no_follow(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    try:
+        # Wrap the descriptor so only the exclusive creation opens the path. This
+        # context owns the descriptor even if the buffered stream cannot be built.
+        with os.fdopen(fd, "xb", closefd=False) as file:
+            yield file
+    finally:
+        os.close(fd)

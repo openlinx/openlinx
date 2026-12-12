@@ -271,6 +271,7 @@ async def _start_batch(
     while batch:
         task_ended = run.limits.watch_host_room()
         deferred: list[QueuedUrl] = []
+        deferred_hosts: set[str | None] = set()
         for queued in batch:
             # A URL whose unit failed is still queued until its fallback is in.
             if queued.id in checked_in_flight or run.outcomes.is_pending(queued.id):
@@ -280,7 +281,7 @@ async def _start_batch(
             started = await _start_again(run, running, checked_in_flight)
             if started in {"stopped", "limit"}:
                 return started, dispatched
-            started = await _start(run, queued, running, checked_in_flight)
+            started = await _start(run, queued, running, checked_in_flight, deferred_hosts)
             if started == "host_full":
                 # Keep only this batch in memory. A saturated host leaves room for
                 # other hosts in the batch to start before the dispatcher waits.
@@ -363,8 +364,9 @@ async def _start_again(
     Saturated hosts stay on the redispatch list while other hosts can start."""
     urls = run.redispatch.take()
     result: _Started = "go_on"
+    deferred_hosts: set[str | None] = set()
     for index, queued in enumerate(urls):
-        started = await _start(run, queued, running, checked_in_flight)
+        started = await _start(run, queued, running, checked_in_flight, deferred_hosts)
         if started == "host_full":
             run.redispatch.put_back((queued,))
             result = started
@@ -375,18 +377,27 @@ async def _start_again(
 
 
 async def _start(
-    run: Run, queued: QueuedUrl, running: set[asyncio.Task[None]], checked_in_flight: set[int]
+    run: Run,
+    queued: QueuedUrl,
+    running: set[asyncio.Task[None]],
+    checked_in_flight: set[int],
+    deferred_hosts: set[str | None],
 ) -> _Started:
     limits = run.limits
     if _stopping(run):
         return "stopped"
-    if limits.host_full(limits.task_host(queued.url)):
+    host = limits.task_host(queued.url)
+    # Room can open while another host is dispatched. Give it to the earlier URL on the
+    # next pass instead of letting a later URL on the same host take it in this pass.
+    if host in deferred_hosts or limits.host_full(host):
+        deferred_hosts.add(host)
         return "host_full"
     # A full task window may contain hanging requests; stop waiting for room when a stop starts.
     reserved = await first_of(limits.reserve_task(queued.url), run.context.stop.wait())
     if reserved.cancelled():
         return "stopped"
     if not reserved.result():
+        deferred_hosts.add(host)
         return "host_full"
     if _stopping(run):
         limits.task_ended(queued.url)

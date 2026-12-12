@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import (
+    ColumnElement,
     Connection,
     CursorResult,
     Insert,
@@ -21,6 +22,7 @@ from sqlalchemy import (
     true,
     update,
 )
+from sqlalchemy.dialects.sqlite import Insert as SQLiteInsert
 from sqlalchemy.dialects.sqlite import insert
 
 from openlinx.crawl.urls import NormalizedUrl, url_host, url_origin
@@ -40,7 +42,7 @@ from openlinx.store.records import (
     UrlCounts,
     UrlTally,
 )
-from openlinx.store.redirects import chain_via, link_redirect, past_the_hop_limit
+from openlinx.store.redirects import chain_via, link_redirect, redirect_chain
 from openlinx.store.rows import write_rows
 from openlinx.store.schema import literal_values, one_of, origins, urls
 
@@ -62,34 +64,41 @@ _INSERT_URL = _INSERT.on_conflict_do_nothing(index_elements=[urls.c.url])
 _DECIDED_AGAIN = (urls.c.fetch_state == literal_column("'queued'")) | (
     urls.c.skip_reason == literal_column("'max_depth'")
 )
-# A followed Link re-queues a URL skipped where it was found, through unfollowed Links or past
-# the hop limit, as found through it, and gives the shorter path that a Checked URL found after
-# its depth closed to a URL still queued, or skipped beyond the depth limit, which
-# dispatch then decides again. A Resource Link raises such a URL that a Link of another type
-# recorded first, at its depth or a shorter one, so the Resource is requested. Every other
-# conflict changes nothing, so a replayed unit gives the same rows (020-add-crawl-core D5).
-_INSERT_DISCOVERED = _INSERT.on_conflict_do_update(
-    index_elements=[urls.c.url],
-    set_={
-        "fetch_state": _INSERT.excluded.fetch_state,
-        "skip_reason": null(),
-        "crawl_depth": _INSERT.excluded.crawl_depth,
-        "discovered_via": _INSERT.excluded.discovered_via,
-        "found_on_url_id": _INSERT.excluded.found_on_url_id,
-    },
-    where=(
-        or_(
+_RESOURCE_TYPES = sorted(RESOURCE_LINK_TYPES)
+
+
+def _discovered_upsert(statement: SQLiteInsert, raises_priority: ColumnElement[bool]) -> Insert:
+    """Requeue unfollowed discoveries and let dispatch decide a shorter or raised path again."""
+    incoming = statement.excluded
+    return statement.on_conflict_do_update(
+        index_elements=[urls.c.url],
+        set_={
+            "fetch_state": incoming.fetch_state,
+            "skip_reason": null(),
+            "crawl_depth": incoming.crawl_depth,
+            "discovered_via": incoming.discovered_via,
+            "found_on_url_id": incoming.found_on_url_id,
+        },
+        where=or_(
             one_of(urls.c.skip_reason, sorted(literal_values(DiscoverySkipReason))),
-            _DECIDED_AGAIN & (urls.c.crawl_depth > _INSERT.excluded.crawl_depth),
+            _DECIDED_AGAIN & (urls.c.crawl_depth > incoming.crawl_depth),
             _DECIDED_AGAIN
-            & one_of(_INSERT.excluded.discovered_via, sorted(RESOURCE_LINK_TYPES))
-            & ~one_of(urls.c.discovered_via, sorted(RESOURCE_LINK_TYPES))
-            & (urls.c.crawl_depth >= _INSERT.excluded.crawl_depth),
+            & raises_priority
+            & ~one_of(urls.c.discovered_via, _RESOURCE_TYPES)
+            & (urls.c.crawl_depth >= incoming.crawl_depth),
         )
-    )
-    & (_INSERT.excluded.fetch_state == literal_column("'queued'")),
+        & (incoming.fetch_state == literal_column("'queued'")),
+    ).returning(urls.c.url, urls.c.fetch_state)
+
+
+_INSERT_DISCOVERED_RETURNING = _discovered_upsert(
+    _INSERT, one_of(_INSERT.excluded.discovered_via, _RESOURCE_TYPES)
 )
-_INSERT_DISCOVERED_RETURNING = _INSERT_DISCOVERED.returning(urls.c.url, urls.c.fetch_state)
+# A Resource's redirect raises a target first reached by another Link. Keep the provenance
+# and hop count for a target already reached by a Redirect Chain at the same depth.
+_INSERT_RESOURCE_REDIRECT_RETURNING = _discovered_upsert(
+    _INSERT, urls.c.discovered_via != literal_column("'redirect'")
+)
 _URL_ID = select(urls.c.id).where(urls.c.url == bindparam("url"))
 _SEED_HOP = select(urls.c.id, urls.c.url, urls.c.redirect_url_id).where(
     urls.c.url == bindparam("url")
@@ -99,6 +108,15 @@ _DEPTH = select(urls.c.crawl_depth).where(urls.c.id == bindparam("url_id"))
 # Bound names differ from the columns: SQLAlchemy keeps a column's own name for its SET value.
 _URL_ROW = update(urls).where(urls.c.id == bindparam("url_id"))
 _RECLASSIFIED = _URL_ROW.values(is_internal=bindparam("internal"), in_scope=bindparam("scoped"))
+_ORIGIN_OF_URL = select(urls.c.origin_id).where(urls.c.id == bindparam("url_id")).scalar_subquery()
+_RECLASSIFIED_ORIGIN = (
+    update(origins)
+    .where(
+        origins.c.id == _ORIGIN_OF_URL,
+        origins.c.is_internal.is_distinct_from(bindparam("internal")),
+    )
+    .values(is_internal=bindparam("internal"))
+)
 _AT_THE_DISPATCHED_DEPTH = urls.c.crawl_depth == bindparam("dispatched_depth")
 # What the dispatch acted on, unless a late check lowered the URL meanwhile.
 _WRITE_BACK = {
@@ -136,6 +154,7 @@ _SKIPPED = _URL_ROW.where(
     fetch_state="skipped",
     skip_reason=bindparam("reason"),
     blocked_by_robots_txt=bindparam("robots_blocked"),
+    attempt_count=0,
 )
 _ERRORED = _URL_ROW.values(
     fetch_state="error",
@@ -167,6 +186,7 @@ _OUTCOME_CLEARED = {
     "fetch_error_message": null(),
     "fetched_at": null(),
     "blocked_by_robots_txt": null(),
+    "attempt_count": 0,
 }
 # An error URL that an outage re-queues; its depth and provenance stay.
 _REQUEUED = (
@@ -454,9 +474,13 @@ def record_fetched(fetched: FetchedUrl) -> UrlUnit:
         if redirect_row is not None:
             # A redirect is no Link: its target keeps the depth.
             row = {**redirect_row, "crawl_depth": depth}
-            if past_the_hop_limit(connection, url_id, max_redirects):
+            statement = _INSERT_DISCOVERED_RETURNING
+            hops, via = redirect_chain(connection, url_id, max_redirects)
+            if hops >= max_redirects:
                 row |= {"fetch_state": "skipped", "skip_reason": "max_redirects"}
-            tally += _discovered(connection, [row])
+            elif via in RESOURCE_LINK_TYPES:
+                statement = _INSERT_RESOURCE_REDIRECT_RETURNING
+            tally += _discovered(connection, [row], statement=statement)
             target_id: int = connection.execute(_URL_ID, {"url": row["url"]}).scalar_one()
             link_redirect(connection, url_id, target_id)
         write_rows(connection, fetched.rows)
@@ -465,14 +489,16 @@ def record_fetched(fetched: FetchedUrl) -> UrlUnit:
     return unit
 
 
-def _discovered(connection: Connection, rows: list[dict[str, Any]]) -> UrlTally:
+def _discovered(
+    connection: Connection,
+    rows: list[dict[str, Any]],
+    *,
+    statement: Insert = _INSERT_DISCOVERED_RETURNING,
+) -> UrlTally:
     """Inserts discovered URLs' rows, and how they changed the counts."""
     # What the rows were before: the upsert returns what it wrote, never what it found.
     before = _states(connection, [row["url"] for row in rows])
-    written = [
-        (row.url, row.fetch_state)
-        for row in insert_urls(connection, _INSERT_DISCOVERED_RETURNING, rows)
-    ]
+    written = [(row.url, row.fetch_state) for row in insert_urls(connection, statement, rows)]
     return _discovered_tally(before, written)
 
 
@@ -492,14 +518,17 @@ def _new_row(new: NewUrl, found_on: int) -> dict[str, Any]:
 
 
 def reclassify_urls(decisions: Sequence[Reclassified]) -> Callable[[Connection], None]:
-    """A unit that writes is_internal and in_scope again, by URL id: the URLs of a Seed's
-    Redirect Chain, against the Scope it ended in."""
+    """Settle the Seed's Redirect Chain URL and origin flags together.
+
+    An origin's URLs share its host decision. Their in_scope flags may differ.
+    """
     rows = [
         {"url_id": d.url_id, "internal": d.is_internal, "scoped": d.in_scope} for d in decisions
     ]
 
     def unit(connection: Connection) -> None:
         connection.execute(_RECLASSIFIED, rows)
+        connection.execute(_RECLASSIFIED_ORIGIN, rows)
 
     return unit
 

@@ -27,8 +27,10 @@ from tests.fixture_site.hosts import FixtureResolver, on_http_port
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
 from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli_process
+from tests.support.clock import FakeClock
 from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import crawl_row, query, sha256_of
+from tests.support.fetcher import FakeFetcher, FakePage
 from tests.support.network import closed_port
 from tests.support.processes import python_command
 from tests.support.sites import NINE_PAGES
@@ -476,6 +478,59 @@ def test_a_continue_requests_the_urls_an_unreachable_robots_txt_blocked(
         blocked,
         query(result.crawl_file, "SELECT fetch_state FROM urls WHERE url = 'http://other.test/a'"),
     ) == ([("robots_unreachable",)], [("fetched",)])
+
+
+def test_a_continue_skips_a_previously_requested_url_without_attempts(
+    temp_workspace: TempWorkspace,
+) -> None:
+    seed = "http://127.0.0.1/"
+    clock = FakeClock()
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": FakePage('<a href="/private">Private</a> <a href="/later">Later</a>'),
+            "/private": FakePage("", fails="connection_refused"),
+        },
+    )
+    stopped = crawl_result(seed, clock=clock, fetcher=fetcher, concurrency=1, max_urls=2)
+    outcome = (
+        "SELECT fetch_state, skip_reason, blocked_by_robots_txt, attempt_count, "
+        "fetched_at IS NOT NULL, fetch_error, fetch_error_message IS NOT NULL, "
+        "status_code, ever_processed "
+        "FROM urls WHERE url = ?"
+    )
+    private = [f"{seed}private"]
+    assert stopped.summary.stop_reason == "max_urls"
+    assert [path for path, _ in fetcher.path_starts] == [
+        "/robots.txt",
+        "/",
+        "/private",
+        "/private",
+        "/private",
+    ]
+    assert query(stopped.crawl_file, outcome, private) == [
+        ("error", None, 0, 3, 1, "connection_refused", 1, None, 1)
+    ]
+
+    resumed_clock = FakeClock()
+    resumed_fetcher = FakeFetcher(
+        resumed_clock,
+        {
+            "/robots.txt": FakePage(
+                "User-agent: *\nDisallow: /private\n", content_type="text/plain"
+            ),
+            "/later": FakePage("<p>Later</p>"),
+        },
+    )
+    result = continued(
+        stopped, CrawlOverrides(max_urls=None), clock=resumed_clock, fetcher=resumed_fetcher
+    )
+
+    assert result.summary.state == "completed"
+    assert [path for path, _ in resumed_fetcher.path_starts] == ["/robots.txt", "/later"]
+    assert query(result.crawl_file, outcome, private) == [
+        ("skipped", "blocked_by_robots_txt", 1, 0, 0, None, 0, None, 1)
+    ]
 
 
 def test_post_crawl_passes_run_again_after_a_continue(

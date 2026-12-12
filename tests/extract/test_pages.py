@@ -242,6 +242,75 @@ def test_an_unresolvable_first_meta_refresh_uses_the_next_link(
 
 
 @pytest.mark.parametrize(
+    ("first", "content", "paths", "redirect"),
+    [
+        pytest.param(
+            '<svg><foreignObject><meta http-equiv="ReFrEsH" content="0;url=/first">'
+            "</foreignObject></svg>",
+            "0;url=/first",
+            ("/first", "/next"),
+            "/first",
+            id="svg-integration-point",
+        ),
+        pytest.param(
+            '<math><mtext><meta http-equiv="refresh" content="300"></mtext></math>',
+            "300",
+            ("/next",),
+            None,
+            id="mathml-reload-delay",
+        ),
+        pytest.param(
+            '<svg><noscript><foreignObject><meta http-equiv="refresh" content="0;url=/hidden">'
+            "</foreignObject></noscript></svg>",
+            "0;url=/next",
+            ("/next",),
+            "/next",
+            id="foreign-noscript",
+        ),
+    ],
+)
+def test_meta_refresh_in_foreign_content_agrees_with_link_discovery(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    first: str,
+    content: str,
+    paths: tuple[str, ...],
+    redirect: str | None,
+) -> None:
+    server = fixture_site(
+        Site(
+            routes={
+                "/old": Page(body=first + '<meta http-equiv="refresh" content="0;url=/next">'),
+                "/first": Page(body="<title>First</title>"),
+                "/next": Page(body="<title>Next</title>"),
+            }
+        )
+    )
+    crawl = crawl_result(server.url("/old"), pages=in_process_page_executor)
+
+    assert crawl.summary.state == "completed"
+    assert sorted(request.path for request in server.requests) == sorted(
+        ["/robots.txt", "/old", *paths]
+    )
+    assert query(
+        crawl.crawl_file,
+        "SELECT links.ordinal, links.type, target.url, links.followed FROM links "
+        "JOIN urls AS target ON target.id = links.target_url_id ORDER BY links.ordinal",
+    ) == [(ordinal, "meta_refresh", server.url(path), 1) for ordinal, path in enumerate(paths, 1)]
+    expected_redirect = (
+        ("meta_refresh", server.url(redirect), "non_indexable", "redirected")
+        if redirect is not None
+        else (None, None, "indexable", None)
+    )
+    assert query(
+        crawl.crawl_file,
+        "SELECT meta_refresh, redirect_type, redirect_url, indexability, indexability_status "
+        "FROM pages WHERE address = ?",
+        [server.url("/old")],
+    ) == [(content, *expected_redirect)]
+
+
+@pytest.mark.parametrize(
     ("status", "headers"),
     [(301, []), (301, [("Location", "mailto:help@example.test")]), (300, [("Location", "/new")])],
     ids=["missing-location", "unsupported-location", "non-followable-status"],
@@ -557,6 +626,73 @@ def test_external_html_response_is_not_a_page(
         query(crawl_file, "SELECT fetch_state, is_internal FROM urls WHERE url = ?", [other]),
         query(crawl_file, "SELECT url_id FROM pages WHERE address = ?", [other]),
     ) == ([("fetched", 0)], [])
+
+
+def test_bare_and_quoted_empty_hyperlinks_are_stored_to_the_same_page(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(
+        Site(
+            routes={
+                "/old": Page(
+                    body='<a>Without href</a><a href>Bare</a><a href="">Quoted</a>'
+                    "<map><area href></map>"
+                ),
+            }
+        )
+    )
+    crawl = crawl_result(server.url("/old"), pages=in_process_page_executor)
+
+    assert crawl.summary.state == "completed"
+    assert [request.path for request in server.requests] == ["/robots.txt", "/old"]
+    assert query(
+        crawl.crawl_file,
+        "SELECT links.ordinal, links.type, links.element, target.url FROM links "
+        "JOIN urls AS target ON target.id = links.target_url_id ORDER BY links.ordinal",
+    ) == [
+        (1, "hyperlink", "a", server.url("/old")),
+        (2, "hyperlink", "a", server.url("/old")),
+        (3, "hyperlink", "area", server.url("/old")),
+    ]
+    assert query(crawl.crawl_file, "SELECT outlinks, unique_outlinks FROM pages") == [(0, 0)]
+
+
+@pytest.mark.parametrize("href", ["href", 'href=""'], ids=["bare", "quoted"])
+def test_empty_canonical_disagrees_with_a_canonical_to_another_page(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, href: str
+) -> None:
+    server = fixture_site(
+        Site(
+            routes={
+                "/old": Page(
+                    body='<head><link rel="canonical">'
+                    '<link rel="stylesheet" href><link rel="stylesheet" href="">'
+                    f'<link rel="canonical" {href}>'
+                    '<link rel="canonical" href="/other"></head>'
+                ),
+                "/other": Page(body="<title>Other</title>"),
+            }
+        )
+    )
+    crawl = crawl_result(server.url("/old"), pages=in_process_page_executor)
+
+    assert crawl.summary.state == "completed"
+    assert [request.path for request in server.requests] == ["/robots.txt", "/old", "/other"]
+    assert query(
+        crawl.crawl_file,
+        "SELECT links.ordinal, links.type, links.declared_in, target.url FROM links "
+        "JOIN urls AS target ON target.id = links.target_url_id ORDER BY links.ordinal",
+    ) == [
+        (1, "canonical", "head", server.url("/old")),
+        (2, "canonical", "head", server.url("/other")),
+    ]
+    assert query(
+        crawl.crawl_file,
+        "SELECT canonical_count, canonical_link_element_1, canonical_link_element_2, "
+        "canonical_url, canonical_relative, indexability, indexability_status "
+        "FROM pages WHERE address = ?",
+        [server.url("/old")],
+    ) == [(2, server.url("/old"), server.url("/other"), None, 1, "indexable", None)]
 
 
 def test_a_crawled_page_stores_its_directives_canonicals_and_pagination(

@@ -1,7 +1,7 @@
 """Reserve a Crawl log and observe the committed admission of a background process."""
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO
@@ -42,18 +42,18 @@ def reserve_crawl_log(
         file = crawl_path(workspace.crawls_dir, crawl_id)
         log = crawl_log_path(file, crawl_id)
         claim = file.with_suffix(".lock")
-        with as_workspace_not_writable(workspace):
-            if file.exists() or claim.exists():
-                continue
-            try:
-                stream = create_file_no_follow(log)
-            except FileExistsError:
-                continue
-            if file.exists() or claim.exists():
-                stream.close()
-                log.unlink()
-                continue
-        with stream:
+        with ExitStack() as opened:
+            with as_workspace_not_writable(workspace):
+                if file.exists() or claim.exists():
+                    continue
+                try:
+                    stream = opened.enter_context(create_file_no_follow(log))
+                except FileExistsError:
+                    continue
+                if file.exists() or claim.exists():
+                    opened.close()
+                    log.unlink()
+                    continue
             yield CrawlFile(crawl_id, file), log, stream
         return
 

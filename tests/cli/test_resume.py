@@ -13,7 +13,7 @@ import pytest
 
 from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Answer, Page, Responses, Robots, Site
+from tests.fixture_site.routes import Answer, Page, Responses, Robots, Site, Status
 from tests.fixture_site.server import ServerHandle
 from tests.support.cli import (
     CRAWL_PROCESS_TIMEOUT,
@@ -295,6 +295,109 @@ def test_a_higher_url_limit_continues_the_crawl(limited_crawl: tuple[str, Path])
         (1, "stopped", "max_urls"),
         (2, "stopped", "max_urls"),
     ]
+
+
+def test_resume_does_not_count_urls_that_robots_errors_kept_from_starting(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    down = fixture_site(Site({"/robots.txt": Page(body="Unavailable", reset_after=0)}))
+    blocked = [down.url(f"/missing-{n}") for n in range(3)]
+    links = "".join(f'<a href="{url}">Blocked</a>' for url in blocked)
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(body=links + '<a href="/middle">Middle</a>'),
+                "/middle": Page(body='<a href="/last">Last</a>'),
+                "/last": Page(body="<p>Last</p>"),
+            }
+        )
+    )
+    first = run_cli(
+        "crawl", site.url("/"), "--max-urls", "2", "--concurrency", "1", "--retries", "0"
+    )
+    assert first.exit_code == 0, first.stderr
+    result = first.json()
+    file = Path(result["crawl_file"])
+    assert (result["state"], result["stop_reason"]) == ("stopped", "max_urls")
+    assert query(
+        file,
+        "SELECT url, attempt_count, ever_processed FROM urls "
+        "WHERE fetch_state = 'error' ORDER BY url",
+    ) == [(url, 0, 1) for url in blocked]
+    assert [request.path for request in down.requests] == ["/robots.txt"]
+    assert [request.path for request in site.requests] == ["/robots.txt", "/", "/middle"]
+
+    resumed = run_cli("resume", "--crawl", result["crawl_id"], "--max-urls", "3")
+
+    assert resumed.exit_code == 0, resumed.stderr
+    assert (resumed.json()["run"], resumed.json()["state"]) == (2, "completed")
+    assert [request.path for request in down.requests] == ["/robots.txt", "/robots.txt"]
+    assert [request.path for request in site.requests] == [
+        "/robots.txt",
+        "/",
+        "/middle",
+        "/robots.txt",
+        "/last",
+    ]
+    assert query(
+        file, "SELECT fetch_state, attempt_count FROM urls WHERE url = ?", [site.url("/last")]
+    ) == [("fetched", 1)]
+    assert query(file, "SELECT sum(ever_processed) FROM urls") == [(6,)]
+
+
+@pytest.mark.parametrize("answered", [False, True], ids=["connection-error", "http-error"])
+def test_resume_at_a_limit_with_a_failed_request_obeys_the_recorded_outcome(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, *, answered: bool
+) -> None:
+    page = Page(body="<p>Ready</p>")
+    failure = Status(503) if answered else Page(body="Unavailable", reset_after=0)
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(body='<a href="/a">A</a><a href="/b">B</a>'),
+                "/a": Responses((failure, page)),
+                "/b": page,
+            }
+        )
+    )
+    first = run_cli(
+        "crawl", site.url("/"), "--max-urls", "2", "--concurrency", "1", "--retries", "0"
+    )
+    assert first.exit_code == 0, first.stderr
+    result = first.json()
+    file = Path(result["crawl_file"])
+    args = ("resume", "--crawl", result["crawl_id"])
+    assert (result["state"], result["stop_reason"]) == ("stopped", "max_urls")
+    assert [request.path for request in site.requests] == ["/robots.txt", "/", "/a"]
+    assert query(
+        file,
+        "SELECT fetch_state, status_code, attempt_count FROM urls WHERE url = ?",
+        [site.url("/a")],
+    ) == ([("fetched", 503, 1)] if answered else [("error", None, 1)])
+
+    refused = run_cli(*args)
+
+    assert (refused.exit_code, [error["code"] for error in refused.errors()]) == (
+        2,
+        ["limit_reached"],
+    )
+    assert query(file, "SELECT id FROM crawl_runs") == [(1,)]
+    assert [request.path for request in site.requests] == ["/robots.txt", "/", "/a"]
+
+    resumed = run_cli(*args, "--max-urls", "3")
+
+    assert resumed.exit_code == 0, resumed.stderr
+    assert (resumed.json()["run"], resumed.json()["state"]) == (2, "completed")
+    retried = [] if answered else ["/a"]
+    assert [request.path for request in site.requests] == [
+        "/robots.txt",
+        "/",
+        "/a",
+        "/robots.txt",
+        *retried,
+        "/b",
+    ]
+    assert query(file, "SELECT sum(ever_processed) FROM urls") == [(3,)]
 
 
 def test_a_politeness_override_is_recorded(limited_crawl: tuple[str, Path]) -> None:

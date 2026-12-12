@@ -22,7 +22,7 @@ from openlinx.crawl.engine.seed_chain import end_seed_chain
 from openlinx.crawl.engine.tasks import Run
 from openlinx.crawl.fetch.body import BODY_LIMIT, is_decodable
 from openlinx.crawl.fetch.fetcher import FetchFailure, FetchResult, joined_header
-from openlinx.crawl.fetch.requester import NotStarted
+from openlinx.crawl.fetch.requester import NotStarted, RequestStart
 from openlinx.crawl.following import is_redirection, redirect_target
 from openlinx.crawl.hook_failures import HookFailure, hook_failure
 from openlinx.crawl.pages.preparation import (
@@ -130,10 +130,21 @@ async def _recorded(
         return Recorded(
             skipped, record_skipped(_skipped_record(skipped, skip_reason, rows)), failed_handlers
         )
+    host = host_key(queued.url)
+    update_pause = run.pause.attempts_of(queued, internal=decision.is_internal)
+
+    def on_attempt(start: RequestStart, outcome: FetchResult | FetchFailure) -> None:
+        update_pause(start, outcome)
+        # Intermediate replies can extend or reset a streak before the URL is recorded.
+        if (
+            decision.is_internal
+            and isinstance(outcome, FetchResult)
+            and run.blocking.responded(host, outcome.status_code)
+        ):
+            context.warnings.warn(possible_blocking(host))
+
     requested = await run.requester.request_url(
-        queued.url,
-        run.pause.attempts_of(queued, internal=decision.is_internal),
-        is_internal=decision.is_internal,
+        queued.url, on_attempt, is_internal=decision.is_internal
     )
     if isinstance(requested, NotStarted):
         return None
@@ -142,10 +153,6 @@ async def _recorded(
         return None
     response = attempted.outcome
     decided = replace(decided, attempt_count=attempted.attempt_count)
-    host = host_key(queued.url)
-    status_code = None if isinstance(response, FetchFailure) else response.status_code
-    if decision.is_internal and run.blocking.responded(host, status_code):
-        context.warnings.warn(possible_blocking(host))
     if isinstance(response, FetchFailure):
         failure = UrlFailure(
             fetch_error=response.fetch_error,

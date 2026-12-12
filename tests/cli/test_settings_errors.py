@@ -155,7 +155,7 @@ def _assert_unreadable_settings(result: CliResult, settings: Path) -> None:
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX read permissions")
 def test_an_unreadable_settings_file_stops_init(shop: Path) -> None:
-    if os.geteuid() == 0:
+    if sys.platform != "win32" and os.geteuid() == 0:
         pytest.skip("root ignores file permissions")
     settings = shop / "openlinx.toml"
     contents = b"crawl.max_depth = 0\n"
