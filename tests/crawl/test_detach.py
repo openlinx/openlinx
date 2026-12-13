@@ -3,6 +3,7 @@
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO
 
@@ -29,7 +30,8 @@ def test_unconfirmed_admission_reports_child_exit_or_deadline(
     temp_workspace: TempWorkspace, exit_code: int | None
 ) -> None:
     workspace = current_workspace(temp_workspace)
-    clock = FakeClock(start=STARTED_AT)
+    reserved_at = STARTED_AT.replace(microsecond=345678)
+    clock = FakeClock(start=reserved_at)
     argv = ("openlinx", "--", "crawl", "http://127.0.0.1/", "--auth", "user:password", "--detach")
 
     def spawn(
@@ -41,6 +43,7 @@ def test_unconfirmed_admission_reports_child_exit_or_deadline(
         assert payload["leaf"] == "crawl"
         assert payload["command_argv"] == list(argv)
         assert [payload["crawl_id"]] == list(args[-1:])
+        assert datetime.fromisoformat(payload["reserved_at"]) == reserved_at
         assert log.writable()
         return PendingChild(pid=31337, exit_code=exit_code), False
 

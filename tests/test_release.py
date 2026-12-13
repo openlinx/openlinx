@@ -886,6 +886,133 @@ def test_installed_doctor_checks_the_workspace_prepared_by_smoke(
             smoke_release._doctor(linx, workspace, env, __version__)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the upload job runs on Ubuntu")
+@pytest.mark.parametrize(
+    ("changed", "diagnostic"),
+    [
+        (None, ""),
+        ("record-source", "expected source SHA"),
+        ("both-sources", "expected source SHA"),
+        ("record-bytes", "original build record"),
+        ("wheel", "openlinx-0.1.0rc1-py3-none-any.whl"),
+        ("sdist", "openlinx-0.1.0rc1.tar.gz"),
+        ("tag", "origin tag target"),
+        ("checkout", "found checkout"),
+        ("digest-line", "SHA-256 digest"),
+        ("extra-file", "unexpected files"),
+        ("bundle-link", "regular directory"),
+        ("rewritten-digest", "original build record"),
+    ],
+)
+def test_build_job_hands_off_only_the_verified_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str | None, diagnostic: str
+) -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/release.yml").read_text("utf-8"))
+    assert workflow["defaults"]["run"]["shell"] == "bash"
+    steps = workflow["jobs"]["build"]["steps"]
+    [upload] = [step for step in steps if "actions/upload-artifact@" in step.get("uses", "")]
+    step = steps[steps.index(upload) - 1]
+    assert step["id"] == "bundle"
+    for guarded in (step, upload):
+        assert "if" not in guarded
+        assert not guarded.get("continue-on-error")
+    builds, compare, handoff = step["run"].partition("diff -r release-bundle release-rebuild\n")
+    assert compare
+    assert builds.count("scripts/release.py build ") == 2
+
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    repo = _repository(tmp_path / "project")
+    source = _commit(repo, "0.1.0rc1", "release source")
+    neighbour = _commit(repo, "0.1.0rc1", "same-version neighbour")
+    _git(repo, "checkout", "--detach", neighbour if changed == "checkout" else source)
+    tag = "v0.1.0rc1"
+    ref = f"refs/tags/{tag}"
+    _git(repo, "tag", "--annotate", "--message", "release", tag, source)
+    event = _git(repo, "rev-parse", ref)
+    origin = repo.parent / "origin.git"
+    _git(origin, "fetch", "--no-tags", str(repo), f"{ref}:{ref}")
+
+    record = _record(
+        repo / upload["with"]["path"], neighbour if changed == "both-sources" else source
+    )
+    wheel, sdist = "openlinx-0.1.0rc1-py3-none-any.whl", "openlinx-0.1.0rc1.tar.gz"
+    build = json.loads(record.read_text(encoding="utf-8"))
+    if changed == "digest-line":
+        build["sha256"][wheel] += "\nsdist_sha256=unverified"
+    original_record = json.dumps(build)
+    record.write_text(original_record + "\n", encoding="utf-8", newline="\n")
+
+    # The two builds and their comparison have finished when this run block starts.
+    if changed == "tag":
+        _git(origin, "fetch", "--no-tags", str(repo), neighbour)
+        _git(origin, "update-ref", ref, neighbour)
+    if changed == "record-source":
+        shutil.rmtree(record.parent)
+        _record(record.parent, neighbour)
+    if changed == "record-bytes":
+        record.write_text(original_record + " \n", encoding="utf-8")
+    if changed in ("wheel", "sdist"):
+        (record.parent / (wheel if changed == "wheel" else sdist)).write_bytes(b"different package")
+    if changed == "extra-file":
+        (record.parent / "extra").write_bytes(b"unexpected upload input")
+    if changed == "bundle-link":
+        target = record.parent.rename(repo / "other bundle")
+        record.parent.symlink_to(target, target_is_directory=True)
+    if changed == "rewritten-digest":
+        replacement = b"other content attributed to the same SHA"
+        (record.parent / wheel).write_bytes(replacement)
+        build["sha256"][wheel] = sha256(replacement).hexdigest()
+        record.write_text(json.dumps(build) + "\n", encoding="utf-8")
+
+    (repo / "scripts").mkdir()
+    shutil.copyfile(REPO_ROOT / "scripts/release.py", repo / "scripts/release.py")
+    outputs = repo / "job output"
+    outputs.write_bytes(b"existing=unchanged\n")
+    upload_marker = repo / "upload reached"
+    # uv only selects the test interpreter. The Bash and release command below are real.
+    shell = (
+        'uv() { [[ "$1 $2 $3" == "run --locked python" ]] && "$TEST_PYTHON" "${@:4}"; }\n'
+        + handoff
+        + '\nprintf "%s\\n" reached > "$TEST_UPLOAD"\n'
+    )
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", shell],
+        cwd=repo,
+        env={
+            **os.environ,
+            "BASH_ENV": "",
+            "GITHUB_REF_NAME": tag,
+            "GITHUB_SHA": event,
+            "GITHUB_OUTPUT": str(outputs),
+            "TEST_PYTHON": sys.executable,
+            "TEST_UPLOAD": str(upload_marker),
+            "build_record": original_record,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=PROCESS_TIMEOUT,
+    )
+
+    if changed is None:
+        assert result.returncode == 0, result.stderr
+        assert upload_marker.read_text(encoding="utf-8") == "reached\n"
+        assert outputs.read_text(encoding="utf-8").splitlines() == [
+            "existing=unchanged",
+            f"source_sha={source}",
+            f"wheel_sha256={build['sha256'][wheel]}",
+            f"sdist_sha256={build['sha256'][sdist]}",
+        ]
+    else:
+        assert result.returncode == 1, (result.stderr, outputs.read_text(encoding="utf-8"))
+        assert diagnostic in result.stderr
+        if changed in ("record-source", "both-sources", "tag", "checkout"):
+            assert source in result.stderr
+            assert neighbour in result.stderr
+        assert outputs.read_bytes() == b"existing=unchanged\n"
+        assert not upload_marker.exists()
+
+
 @pytest.mark.parametrize("changed", [None, "event", "source", "wheel", "sdist"])
 def test_smoke_job_verifies_both_files_and_shas_before_install(
     tmp_path: Path, changed: str | None
@@ -952,7 +1079,7 @@ def test_smoke_job_verifies_both_files_and_shas_before_install(
         ("extra", "references/extra.md"),
     ],
 )
-def test_stale_skill_blocks_the_release(tmp_path: Path, change: str, filename: str) -> None:
+def test_a_stale_skill_blocks_the_release(tmp_path: Path, change: str, filename: str) -> None:
     skill = tmp_path / "skills/openlinx"
     command = python_command(str(REPO_ROOT / "scripts/generate_skill.py"), str(skill))
     generated = subprocess.run(

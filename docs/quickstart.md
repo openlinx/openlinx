@@ -56,20 +56,25 @@ served site and the checkout. This keeps settings and Crawl files private.
 ```sh
 linx init
 linx crawl http://127.0.0.1:8000/ --max-urls 10
-linx summary --top 3
 ```
 
 `init` creates `openlinx.toml` and `.openlinx/` in this Workspace. Save
-the `crawl_id` from the Crawl result. In the Summary, check that
-`crawl.state` is `completed` and `totals.pages` is `2`. A request for
-`/robots.txt` returning 404 is expected on this site.
+the `crawl_id` from the Crawl result and use it in place of `CRAWL_ID`
+throughout this example.
+
+```sh
+linx summary --crawl CRAWL_ID --top 3
+```
+
+In the Summary, check that `crawl.state` is `completed` and `totals.pages`
+is `2`. A request for `/robots.txt` returning 404 is expected on this site.
 
 ## Trace one Issue to its Page
 
 ```sh
-linx issues --fields rule_id,priority,affected_count --limit 10
-linx issues title-missing --fields address --limit 10
-linx pages --fields address,title_1 --limit 10
+linx issues --crawl CRAWL_ID --fields rule_id,priority,affected_count --limit 10
+linx issues title-missing --crawl CRAWL_ID --fields address --limit 10
+linx pages --crawl CRAWL_ID --fields address,title_1 --limit 10
 ```
 
 Several Rules can fire on these short Pages. Find `title-missing` in the
@@ -87,20 +92,25 @@ first result. Its `affected_count` is 1. The second Command identifies
 }
 ```
 
-Run `linx page http://127.0.0.1:8000/sale.html`. The Page returned HTTP
+Run `linx page http://127.0.0.1:8000/sale.html --crawl CRAWL_ID`. The Page returned HTTP
 200 and has an H1. Its HTML still needs a descriptive `<title>`. Add
 `<title>Seasonal sale</title>` before the H1 in `sale.html`, then run a
 new Crawl in the same Workspace.
 
 ```sh
 linx crawl http://127.0.0.1:8000/ --max-urls 10
-linx pages --fields address,title_1 --limit 10
-linx issues --fields rule_id,affected_count --limit 10
 ```
 
-Check the new title and confirm `title-missing` has disappeared. To inspect
-the original result, add `--crawl` followed by the first Crawl ID to
-`linx pages`. Stop the local web server with Ctrl+C in its terminal.
+Use the `crawl_id` of the new Crawl in place of `NEW_CRAWL_ID`.
+
+```sh
+linx pages --crawl NEW_CRAWL_ID --fields address,title_1 --limit 10
+linx issues --crawl NEW_CRAWL_ID --fields rule_id,affected_count --limit 10
+```
+
+Check the new title and confirm `title-missing` has disappeared. Use the
+first Crawl's ID to inspect the original result. Stop the local web server
+with Ctrl+C in its terminal.
 
 ## Try a site you control
 

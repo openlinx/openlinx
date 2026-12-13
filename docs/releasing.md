@@ -108,12 +108,44 @@ git tag -a "$TAG" "$SOURCE_SHA" -m "OpenLinx ${TAG#v}" &&
   and sdist. The GitHub release job starts after PyPI succeeds and rechecks
   the tag and bundle before each write.
 
-If PyPI fails, inspect the project version and its file hashes before
-authorizing a retry. If PyPI succeeded and the GitHub job failed, preserve
-the original build, bundle and event SHA. Resume only the failed GitHub job.
-For an existing draft of a release candidate, confirm that GitHub shows it as
-a prerelease before resuming. Correct its state with the release owner before
-retrying if needed.
+### Recover an interrupted PyPI upload
+
+Keep the original run ID and attempt, event SHA, bundle artifact ID and
+verified build outputs. The PyPI job stages and submits both distributions
+on each attempt. It has no retry for an individual missing file.
+
+1. Recheck that the protected tag still resolves to `SOURCE_SHA` and that the
+   active ruleset blocks updates and deletions without bypass. Verify the
+   original bundle with the same event SHA and build outputs.
+2. Inspect the files for the exact `openlinx` version on PyPI. Download each
+   present file into a fresh directory. Compare its exact filename and the
+   SHA-256 of the downloaded bytes with the original build outputs. For
+   each expected file present, set `FILE` to its filename and
+   `EXPECTED_SHA256` to its digest from the original build. Run this from
+   the download directory and record the result.
+
+   ```sh
+   printf '%s  %s\n' "$EXPECTED_SHA256" "$FILE" | sha256sum --strict -c -
+   ```
+
+3. Use the verified state to decide whether to resume.
+
+   | PyPI state | Next step |
+   |---|---|
+   | An authoritative check confirms that neither file was accepted | The release owner can authorize retrying the original PyPI job with the same verified bundle. |
+   | One expected file is present and matches | Pause for the release owner. A recovery would need to submit only the missing file from the original bundle under the release controls. The current workflow submits the pair. |
+   | Both files are present and match | Record the verified pair. If the PyPI job failed or its success is uncertain, pause for the release owner to resolve the workflow state. |
+   | An unexpected filename, a digest mismatch or an uncertain result | Stop all publication steps and pass the evidence to the release owner. |
+
+A verified pair on PyPI and a successful PyPI job are required before
+resuming GitHub publication.
+
+### Resume the GitHub job
+
+If the PyPI job succeeded and the GitHub job failed, resume only the failed
+GitHub job with the original bundle and event SHA. For an existing draft of a
+release candidate, confirm that GitHub shows it as a prerelease before resuming.
+Correct its state with the release owner before retrying if needed.
 
 If GitHub reports an empty `starter` asset, an authorized maintainer confirms
 the expected draft, filename, asset ID, zero size and empty digest, then

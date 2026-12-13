@@ -25,9 +25,14 @@ uv tool install --python 3.14 "openlinx==0.1.0rc1"
 
 ## Quick check
 
-1. Run a bounded foreground Crawl with `linx crawl <url> --max-urls <requests>`.
-2. Read the Summary with `linx summary`.
-3. Read the Issues with `linx issues --fields rule_id,priority,affected_count --limit 20` and answer in chat without building a Report.
+1. Run a bounded foreground Crawl with
+   `linx crawl <url> --workspace "<workspace>" --max-urls <requests>`.
+   Save `crawl_id` from the JSON result as `<id>`. If no ID was returned, report the error in
+   chat and stop. From the selected Workspace, you can omit `--workspace` throughout.
+2. Read the Summary with `linx summary --crawl <id> --workspace "<workspace>"`.
+3. Read the Issues with
+   `linx issues --crawl <id> --workspace "<workspace>" --fields rule_id,priority,affected_count --limit 20`.
+   Answer in chat without building a Report.
 
 ## Large Crawl
 
@@ -72,7 +77,8 @@ Run `linx crawl <section-url> --scope subfolder --max-urls <requests>`, or use
 
 ## Output hygiene
 
-- Start with `linx summary` and `linx issues`.
+- Start with `linx summary --crawl <id>` and `linx issues --crawl <id>`.
+  Use the Crawl's Workspace for those Commands.
 - Pass `--fields` and `--limit` to list Commands. Follow `next_cursor` with `--cursor` when you
   need the next page.
 - Redirect large outputs to a file. Read only the fields and rows needed to answer the question.

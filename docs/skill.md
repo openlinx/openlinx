@@ -77,9 +77,10 @@ counts towards it.
 > Crawl. Ask before installing or upgrading `linx`. Give me a short recap in chat
 > with the number of Pages, the final Crawl State and the top Issues.
 
-Expect a foreground Crawl followed by Summary and Issues. The recap should
-say whether the Crawl completed or stopped at the budget. The URL request
-budget can be reached before that many Pages are stored.
+Expect a foreground Crawl followed by Summary and Issues. Both Commands use
+the `crawl_id` returned by that Crawl and run in the same Workspace. The
+recap should say whether the Crawl completed or stopped at the budget. The
+URL request budget can be reached before that many Pages are stored.
 
 ## Run the Commands yourself
 
@@ -90,8 +91,15 @@ listening on.
 ```sh
 linx init
 linx crawl http://127.0.0.1:8000/ --max-urls 10
-linx summary
-linx issues --fields rule_id,priority,affected_count --limit 20
+```
+
+Replace `CRAWL_ID` in both Commands with the `crawl_id` from the JSON result.
+Run them from the same Workspace or pass the same `--workspace` you used to
+start the Crawl.
+
+```sh
+linx summary --crawl CRAWL_ID
+linx issues --crawl CRAWL_ID --fields rule_id,priority,affected_count --limit 20
 ```
 
 For a Section Crawl, use a section Seed such as `https://example.com/docs/`

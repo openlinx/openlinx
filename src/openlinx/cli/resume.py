@@ -7,7 +7,7 @@ import typer
 
 from openlinx.cli.crawl import _rate
 from openlinx.cli.meta import Example, command_meta
-from openlinx.cli.options import CrawlOpt, FormatOpt, WorkspaceOpt
+from openlinx.cli.options import CrawlOpt, FormatOpt, OptionMeta, WorkspaceOpt
 from openlinx.cli.runner import Invocation
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import SECRETS_REQUIRED
@@ -26,15 +26,19 @@ def resume(
     ctx: typer.Context,
     crawl: CrawlOpt = LATEST,
     max_urls: Annotated[
-        int | None, typer.Option("--max-urls", min=1, help="Raise the total URL limit.")
+        int | None,
+        typer.Option("--max-urls", min=1, help="Raise the total URL limit."),
+        OptionMeta(diagnostic_key="crawl.max_urls"),
     ] = None,
     concurrency: Annotated[
         int | None,
         typer.Option("--concurrency", min=1, max=50, help="Change requests in flight per host."),
+        OptionMeta(diagnostic_key="crawl.concurrency"),
     ] = None,
     rate: Annotated[
         float | None,
         typer.Option("--rate", callback=_rate, help="Change request starts per second per host."),
+        OptionMeta(diagnostic_key="crawl.rate"),
     ] = None,
     detach: Annotated[
         bool, typer.Option("--detach", help="Resume in a separate background process.")

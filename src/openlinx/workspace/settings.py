@@ -109,7 +109,6 @@ def load_settings(
         for name, table in tables.items()
     }
     settings_file = workspace.settings_file
-    values: dict[str, Any] = dict(flags or {})
     try:
         # Validate and order diagnostics from the same bytes even if the file is replaced.
         source = _read_settings_source(settings_file)
@@ -120,13 +119,14 @@ def load_settings(
     except tomllib.TOMLDecodeError as error:
         problem = {"key": None, "message": str(error), "line": _line(error)}
         raise _invalid(settings_file, "is not valid TOML", [problem]) from error
-    root_model = create_model("OpenLinxSettings", __base__=_sources(file_values), **fields)
+    root_model = _settings_model(fields, file_values)
+    # Use the same root keys when validating the overrides and attributing an error.
+    overrides = InitSettingsSource(root_model, dict(flags))() if flags else {}
     source_roots = InitSettingsSource(root_model, {key: key for key in file_values})()
     problems, hint = _conflicting_file_tables(file_values, source_roots, fields)
     canonical_roots = {original: canonical for canonical, original in source_roots.items()}
-    if unrecovered and values:
+    if unrecovered and overrides:
         # A proven valid integer needs no exact conversion if the caller replaces it.
-        overrides = InitSettingsSource(root_model, values)()
         unrecovered = tuple(
             integer
             for integer in unrecovered
@@ -141,23 +141,22 @@ def load_settings(
         validation_error = error
     else:
         if not problems and not unrecovered:
-            if not values:
+            if not overrides:
                 return file_settings
             try:
-                return Settings(root_model(**values))
+                return Settings(_settings_model(fields, overrides, file_values)())
             except ValidationError as error:
-                refused = refused_given_value(error, values)
+                refused = refused_given_value(error, overrides)
                 if refused is not None:
                     raise refused from error
                 validation_error = error
 
-    if values:
+    if overrides:
         # A refused explicit value still comes first, even when the file is invalid.
-        given_model = create_model("OpenLinxSettings", __base__=_sources({}), **fields)
         try:
-            given_model(**values)
+            _settings_model(fields, overrides)()
         except ValidationError as error:
-            refused = refused_given_value(error, InitSettingsSource(given_model, values)())
+            refused = refused_given_value(error, overrides)
             if refused is None:
                 raise RuntimeError("Could not attribute a refused explicit setting") from error
             raise refused from error
@@ -351,14 +350,16 @@ def refused_given_value(
     (023-fix-code-audit D9). `table` names the table of an error from one table's model."""
     keys, tables = _given_paths(given)
     for problem in error.errors():
-        parts = ([] if table is None else [table]) + [str(part) for part in problem["loc"]]
-        # A list's item is located below its key, as crawl.exclude.1.
-        prefixes = (".".join(parts[:size]) for size in range(len(parts), 0, -1))
-        key = next((prefix for prefix in prefixes if prefix in keys), None)
-        located = ".".join(parts)
-        if key is None and located in tables:
-            key = located
-        if key is not None:
+        located: Key = problem["loc"]
+        if table is not None:
+            located = (table, *located)
+        # Match a list item to its setting without flattening literal dots in key parts.
+        prefixes = (located[:size] for size in range(len(located), 0, -1))
+        path = next((prefix for prefix in prefixes if prefix in keys), None)
+        if path is None and located in tables:
+            path = located
+        if path is not None:
+            key = format_toml_key(path)
             # pydantic words a validator's ValueError as "Value error, <its text>".
             reason = problem["msg"].removeprefix("Value error, ")
             return OpenLinxError(
@@ -371,15 +372,15 @@ def refused_given_value(
     return None
 
 
-def _given_paths(given: Mapping[str, Any], prefix: str = "") -> tuple[set[str], set[str]]:
+def _given_paths(given: Mapping[str, Any], prefix: Key = ()) -> tuple[set[Key], set[Key]]:
     # Empty tables have no leaf keys; keep their paths for exact table-error attribution.
-    keys: set[str] = set()
-    tables: set[str] = set()
+    keys: set[Key] = set()
+    tables: set[Key] = set()
     for name, value in given.items():
-        key = f"{prefix}{name}"
+        key = (*prefix, name)
         if isinstance(value, Mapping):
             tables.add(key)
-            child_keys, child_tables = _given_paths(value, f"{key}.")
+            child_keys, child_tables = _given_paths(value, key)
             keys.update(child_keys)
             tables.update(child_tables)
         else:
@@ -442,7 +443,9 @@ def _toml_fields(model: type[BaseModel]) -> dict[str, FieldInfo]:
     return {field.alias or key: field for key, field in model.model_fields.items()}
 
 
-def _sources(file_values: dict[str, Any]) -> type[BaseSettings]:
+def _settings_model(fields: dict[str, Any], *layers: dict[str, Any]) -> type[BaseSettings]:
+    """Build a root model with explicit sources in descending priority."""
+
     class Root(BaseSettings):
         model_config = SettingsConfigDict(extra="forbid")
 
@@ -455,7 +458,7 @@ def _sources(file_values: dict[str, Any]) -> type[BaseSettings]:
             dotenv_settings: PydanticBaseSettingsSource,
             file_secret_settings: PydanticBaseSettingsSource,
         ) -> tuple[PydanticBaseSettingsSource, ...]:
-            # No env, .env or secrets source: settings come only from flags and the settings file.
-            return (init_settings, InitSettingsSource(settings_cls, file_values))
+            # Caller keys belong to these sources so BaseSettings cannot use them as options.
+            return tuple(InitSettingsSource(settings_cls, layer) for layer in layers)
 
-    return Root
+    return create_model("OpenLinxSettings", __base__=Root, **fields)

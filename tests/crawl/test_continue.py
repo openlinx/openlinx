@@ -324,14 +324,24 @@ def test_warnings_cover_the_crawl_s_whole_life(
     links = '<a href="http://a.site.test/a">A</a>' + "".join(
         f'<a href="/p{n}">P{n}</a>' for n in range(1, 6)
     )
+    opened: list[tuple[str, int, str]] = []
+
+    def next_page(path: str) -> Page | None:
+        if path != "/p5":
+            return None
+        [snapshot] = query(
+            stopped.crawl_file,
+            "SELECT state, (SELECT count(*) FROM crawl_runs), warnings FROM crawl",
+        )
+        opened.append(snapshot)
+        return Page(body='<a href="http://a.site.test/c">C</a><a href="http://b.site.test/b">B</a>')
+
     seed_site = Site(
         routes={
             "/": Page(body=links),
             **{f"/p{n}": Page(body=f"<p>{n}</p>") for n in range(1, 5)},
-            "/p5": Page(
-                body='<a href="http://a.site.test/c">C</a><a href="http://b.site.test/b">B</a>'
-            ),
-        }
+        },
+        resolve=next_page,
     )
     seed, down = fixture_site(seed_site), fixture_site(Site(routes={"/robots.txt": Status(503)}))
     resolver = FixtureResolver(
@@ -339,7 +349,18 @@ def test_warnings_cover_the_crawl_s_whole_life(
     )
     stopped = crawl_result("http://site.test/", resolver=resolver, scope="subdomains", max_urls=3)
 
+    [(warnings,)] = query(stopped.crawl_file, "SELECT warnings FROM crawl")
+    previous = json.loads(warnings)
+    assert sorted(w["code"] for w in previous) == ["max_urls_reached", "robots_unreachable"]
+
     result = continued(stopped, CrawlOverrides(max_urls=None), resolver=resolver)
+
+    [(state, runs, warnings)] = opened
+    assert (state, runs, json.loads(warnings)) == (
+        "running",
+        2,
+        [warning for warning in previous if warning["code"] == "robots_unreachable"],
+    )
 
     # Once per host over the Crawl's life, and the first run's max_urls_reached is gone.
     (stored,) = query(result.crawl_file, "SELECT warnings FROM crawl")

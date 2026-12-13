@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from openlinx.output.diagnostics import OpenLinxError
 from openlinx.workspace.creation import create_workspace
 from openlinx.workspace.discovery import resolve_workspace, target_workspace
 from openlinx.workspace.settings import load_settings
@@ -59,14 +60,48 @@ def test_a_settings_file_in_the_home_folder_is_not_read(
     assert settings.table(ExampleSettings).level == "low"
 
 
-def test_flag_over_settings_file(temp_workspace: TempWorkspace) -> None:
+@pytest.mark.parametrize(
+    "source",
+    [
+        b'[example]\nlevel = "high"\n',
+        b'example.level = "high"\n',
+        b'example."level" = "high"\n',
+    ],
+    ids=["table", "dotted-key", "quoted-segment"],
+)
+def test_flag_over_settings_file(temp_workspace: TempWorkspace, source: bytes) -> None:
     shop = workspace_with_data_folder(temp_workspace)
-    (shop / "openlinx.toml").write_bytes(b'[example]\nlevel = "high"\n')
+    (shop / "openlinx.toml").write_bytes(source)
     workspace = resolve_workspace(cwd=shop, flag=None, home=temp_workspace.home)
 
     settings = load_settings(workspace, example_tables(), flags={"example": {"level": "low"}})
 
     assert settings.table(ExampleSettings).level == "low"
+
+
+@pytest.mark.parametrize(
+    ("flags", "key"),
+    [
+        pytest.param({"example": {"level": "medium"}}, "example.level", id="nested-setting"),
+        pytest.param({"example.level": {}}, '"example.level"', id="literal-table"),
+    ],
+)
+def test_a_refused_given_value_names_its_key_beside_a_literal_toml_key(
+    temp_workspace: TempWorkspace, flags: dict[str, dict[str, object]], key: str
+) -> None:
+    shop = workspace_with_data_folder(temp_workspace)
+    (shop / "openlinx.toml").write_bytes(b'"example.level" = "low"\nexample.level = "high"\n')
+    workspace = resolve_workspace(cwd=shop, flag=None, home=temp_workspace.home)
+
+    with pytest.raises(OpenLinxError) as refused:
+        load_settings(workspace, example_tables(), flags=flags)
+
+    error = refused.value
+    assert (error.exit_code, error.code, error.diagnostic.details) == (
+        2,
+        "invalid_value",
+        {"key": key},
+    )
 
 
 def test_setting_variables_are_ignored(

@@ -25,11 +25,16 @@ uv tool install --python 3.14 "{{ package }}=={{ version }}"
 
 ## Quick check
 
-1. Run a bounded foreground Crawl with `{{ command }} crawl <url> --max-urls <requests>`.
+1. Run a bounded foreground Crawl with
+   `{{ command }} crawl <url> --workspace "<workspace>" --max-urls <requests>`.
+   Save `crawl_id` from the JSON result as `<id>`. If no ID was returned, report the error in
+   chat and stop. From the selected Workspace, you can omit `--workspace` throughout.
 {% if "summary" in options %}
-2. Read the Summary with `{{ command }} summary`.
+2. Read the Summary with `{{ command }} summary --crawl <id> --workspace "<workspace>"`.
 {% endif %}
-{{ 3 if "summary" in options else 2 }}. Read the Issues with `{{ command }} issues --fields rule_id,priority,affected_count --limit 20` and answer in chat without building a Report.
+{{ 3 if "summary" in options else 2 }}. Read the Issues with
+   `{{ command }} issues --crawl <id> --workspace "<workspace>" --fields rule_id,priority,affected_count --limit 20`.
+   Answer in chat without building a Report.
 {% if "--max-urls" in options.get("crawl", ()) %}
 {% set detached = "--detach" in options["crawl"] and "status" in options %}
 {% set launch = command ~ (" crawl <url> --detach" if detached else " crawl <url>") %}
@@ -91,10 +96,11 @@ Run `{{ command }} crawl <section-url> --scope subfolder --max-urls <requests>`,
 ## Output hygiene
 
 {% if "summary" in options %}
-- Start with `{{ command }} summary` and `{{ command }} issues`.
+- Start with `{{ command }} summary --crawl <id>` and `{{ command }} issues --crawl <id>`.
 {% else %}
-- Start with the Crawl result and `{{ command }} issues`.
+- Start with the Crawl result and `{{ command }} issues --crawl <id>`.
 {% endif %}
+  Use the Crawl's Workspace for those Commands.
 - Pass `--fields` and `--limit` to list Commands. Follow `next_cursor` with `--cursor` when you
   need the next page.
 - Redirect large outputs to a file. Read only the fields and rows needed to answer the question.

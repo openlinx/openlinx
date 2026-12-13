@@ -1,17 +1,21 @@
 """Read the status of real Crawls through the CLI."""
 
+import json
 import signal
 import sqlite3
 import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import closing
+from datetime import UTC, datetime
 from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+from typer.testing import CliRunner
 
+from openlinx.cli.app import build_app
 from openlinx.store.claim import claim_writer
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
@@ -22,7 +26,8 @@ from tests.support.cli import (
     run_cli_process,
     start_cli_process,
 )
-from tests.support.crawls import create_any_crawl, query, sha256_of
+from tests.support.clock import FakeClock
+from tests.support.crawls import create_any_crawl, create_crawl_at, query, sha256_of
 from tests.support.workspace import TempWorkspace
 
 
@@ -150,6 +155,21 @@ def test_a_claimed_crawl_stays_running_with_an_old_heartbeat(temp_workspace: Tem
         assert reply.json()["state"] == "running"
         assert [warning["code"] for warning in reply.json()["warnings"]] == ["heartbeat_stale"]
         assert query(crawl.path, "SELECT state FROM crawl") == [("running",)]
+
+
+def test_status_uses_the_invocation_clock(temp_workspace: TempWorkspace) -> None:
+    crawl = create_crawl_at(temp_workspace, "2026-09-27T00:00:00+00:00", "k3f9")
+    clock = FakeClock(start=datetime(2026, 9, 27, 0, 1, 6, tzinfo=UTC))
+    with claim_writer(crawl):
+        with closing(sqlite3.connect(crawl.path)) as connection, connection:
+            connection.execute("UPDATE crawl_runs SET heartbeat_at = '2026-09-27T00:00:05.000Z'")
+
+        reply = CliRunner().invoke(build_app(), ["status", "--crawl", crawl.id], clock=clock)
+
+    assert reply.exit_code == 0, reply.stderr_bytes
+    status = json.loads(reply.stdout_bytes)
+    assert (status["state"], status["elapsed_s"], status["heartbeat_age_s"]) == ("running", 66, 61)
+    assert [warning["code"] for warning in status["warnings"]] == ["heartbeat_stale"]
 
 
 def test_status_keeps_a_pre_timing_crawl_readable(temp_workspace: TempWorkspace) -> None:

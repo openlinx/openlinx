@@ -62,23 +62,14 @@ jobs:
       - name: Build and verify reproducibility
         id: bundle
         run: |
-          uv run --locked python scripts/release.py build --tag "$GITHUB_REF_NAME" \
-            --event-sha "$GITHUB_SHA" --backend-version 0.12.24 --out-dir release-bundle
+          build_record="$(uv run --locked python scripts/release.py build --tag "$GITHUB_REF_NAME" \
+            --event-sha "$GITHUB_SHA" --backend-version 0.12.24 --out-dir release-bundle)"
           uv run --locked python scripts/release.py build --tag "$GITHUB_REF_NAME" \
             --event-sha "$GITHUB_SHA" --backend-version 0.12.24 --out-dir release-rebuild
           diff -r release-bundle release-rebuild
-          uv run --locked python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          record = json.loads(Path("release-bundle/build.json").read_text(encoding="utf-8"))
-          version = os.environ["GITHUB_REF_NAME"][1:]
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
-              outputs.write(f"source_sha={record['source_sha']}\n")
-              outputs.write(f"wheel_sha256={record['sha256'][f'openlinx-{version}-py3-none-any.whl']}\n")
-              outputs.write(f"sdist_sha256={record['sha256'][f'openlinx-{version}.tar.gz']}\n")
-          PY
+          printf '%s\n' "$build_record" | uv run --locked python scripts/release.py verify-handoff \
+            --tag "$GITHUB_REF_NAME" --event-sha "$GITHUB_SHA" --record release-bundle/build.json \
+            --github-output "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload

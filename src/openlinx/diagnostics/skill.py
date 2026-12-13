@@ -12,10 +12,8 @@ from openlinx.skill.stamp import SKILL_FILENAME, read_stamp
 
 
 def _stamp_status(
-    installed: Version | None, cli: Version, install: str, *, present: bool
+    installed: Version | None, cli: Version, install: str
 ) -> tuple[CheckStatus, str, str | None]:
-    if not present:
-        return "ok", "not installed", install
     if installed is None:
         return "warn", "The Skill has no recognised version stamp.", install + " --force"
     if installed < cli:
@@ -37,10 +35,22 @@ def _skill_check(target: SkillTarget, base: Path, *, project: bool, cli: Version
     check_id = f"skill.{target}" + (".project" if project else "")
     try:
         check_install_path(path)
-        (path / SKILL_FILENAME).lstat()
+        path.lstat()
+        try:
+            (path / SKILL_FILENAME).lstat()
+        except FileNotFoundError:
+            return Check(
+                id=check_id,
+                status="warn",
+                message=f"The Skill directory at {path} exists without {SKILL_FILENAME}.",
+                hint="Review the folder and move it outside the skills directory, then install.",
+                details=details,
+            )
         installed = read_stamp(path)
     except FileNotFoundError:
-        installed, exists = None, False
+        return Check(
+            id=check_id, status="ok", message="not installed", hint=install, details=details
+        )
     except OSError as error:
         return Check(
             id=check_id,
@@ -49,12 +59,10 @@ def _skill_check(target: SkillTarget, base: Path, *, project: bool, cli: Version
             hint="Check permissions and use a regular directory for this Skill.",
             details=details,
         )
-    else:
-        exists = True
 
     if installed is not None:
         details["installed_version"] = str(installed)
-    status, message, hint = _stamp_status(installed, cli, install, present=exists)
+    status, message, hint = _stamp_status(installed, cli, install)
     return Check(id=check_id, status=status, message=message, hint=hint, details=details)
 
 

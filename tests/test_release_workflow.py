@@ -109,6 +109,7 @@ def test_pypi_uses_trusted_publishing() -> None:
     workflow = _workflow()
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
+    assert jobs["build"].get("permissions", workflow["permissions"]) == {"contents": "read"}
     assert jobs["pypi"]["environment"]["name"] == "pypi"
     assert jobs["pypi"]["permissions"] == {"contents": "read", "id-token": "write"}
     assert jobs["github-release"]["permissions"] == {"contents": "write"}
@@ -125,14 +126,24 @@ def test_publication_uses_the_checked_artifacts() -> None:
     jobs = _workflow()["jobs"]
     build = jobs["build"]
     expected = {"source_sha", "wheel_sha256", "sdist_sha256"}
-    assert build["outputs"].keys() == expected | {"artifact_id"}
-    assert build["outputs"]["artifact_id"] == "${{ steps.upload.outputs.artifact-id }}"
+    assert build["outputs"] == {
+        "artifact_id": "${{ steps.upload.outputs.artifact-id }}",
+        **{name: f"${{{{ steps.bundle.outputs.{name} }}}}" for name in expected},
+    }
     upload = next(
         step for step in build["steps"] if "actions/upload-artifact@" in step.get("uses", "")
     )
     assert upload["id"] == "upload"
     assert upload["with"]["if-no-files-found"] == "error"
     assert upload["with"]["name"] == "release-bundle-${{ github.run_attempt }}"
+    assert upload["with"]["path"] == "release-bundle"
+    bundle = build["steps"][build["steps"].index(upload) - 1]
+    assert bundle["id"] == "bundle"
+    builds, compare, handoff = bundle["run"].partition("diff -r release-bundle release-rebuild\n")
+    assert compare
+    assert 'build_record="$(uv run --locked python scripts/release.py build ' in builds
+    assert '--out-dir release-bundle)"' in builds
+    assert "scripts/release.py verify-handoff" in handoff
     for job_id in ["smoke", "pypi", "github-release"]:
         job = jobs[job_id]
         for output in expected:

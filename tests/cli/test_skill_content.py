@@ -1,11 +1,14 @@
-"""Execute every installed SQL recipe against a Crawl through the public CLI."""
+"""Exercise the installed Skill's commands and recipes through the public CLI."""
 
 import re
 import shlex
+from pathlib import Path
+
+import pytest
 
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Redirect, Site, Status
-from tests.support.cli import run_cli
+from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli, run_cli_process
 from tests.support.workspace import TempWorkspace
 
 
@@ -172,6 +175,70 @@ def test_installed_guidance_uses_available_commands(temp_workspace: TempWorkspac
             flags = [part.split("=", 1)[0] for part in args[1:] if part.startswith("-")]
             assert set(flags) <= accepted, line
     assert {"crawl", "issues", "status", "sql", "skill install"} <= checked
+
+
+def test_quick_check_reads_the_crawl_it_started(
+    tmp_path: Path, isolated_home: Path, monkeypatch: pytest.MonkeyPatch, fixture_site: StartSite
+) -> None:
+    workspace = tmp_path / "selected Workspace"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    initialized = run_cli_process("init")
+    assert initialized.exit_code == 0, initialized.stderr
+    installed = run_cli_process("skill", "install", "--project", "--target", "codex")
+    assert installed.exit_code == 0, installed.stderr
+    skill = (workspace / ".agents/skills/openlinx/SKILL.md").read_text(encoding="utf-8")
+    quick = skill.split("## Quick check\n", 1)[1].split("\n## ", 1)[0]
+    launch, summarize, issues = (
+        shlex.split(example) for example in re.findall(r"`linx ([^`\n]+)`", quick)
+    )
+    assert [launch[0], summarize[0], issues[0]] == ["crawl", "summary", "issues"]
+
+    site = fixture_site(
+        Site(
+            {
+                "/first": Page(body="<h1>First</h1>"),
+                "/second": Page(body='<title>Second</title><a href="/leaf">Leaf</a>'),
+                "/leaf": Page(body="<title>Leaf</title>"),
+            }
+        )
+    )
+    values = {"<url>": site.url("/first"), "<requests>": "10", "<workspace>": str(workspace)}
+    first = run_cli_process(
+        *(values.get(arg, arg) for arg in launch), timeout=CRAWL_PROCESS_TIMEOUT
+    )
+    assert first.exit_code == 0, first.stderr
+    assert (first.json()["state"], first.json()["pages"]) == ("completed", 1)
+    values["<id>"] = first.json()["crawl_id"]
+
+    second = run_cli_process(
+        "crawl", site.url("/second"), "--max-urls", "10", timeout=CRAWL_PROCESS_TIMEOUT
+    )
+    assert second.exit_code == 0, second.stderr
+    assert (second.json()["state"], second.json()["pages"]) == ("completed", 2)
+    assert second.json()["crawl_id"] != values["<id>"]
+    latest = run_cli_process("summary")
+    assert latest.exit_code == 0, latest.stderr
+    assert latest.json()["crawl"]["seeds"] == [site.url("/second")]
+
+    # First prove what the examples select where latest exists. Then run the same
+    # examples from its parent to exercise their explicit Workspace option.
+    for folder in (workspace, tmp_path):
+        monkeypatch.chdir(folder)
+        summary = run_cli_process(*(values.get(arg, arg) for arg in summarize))
+        assert summary.exit_code == 0, summary.stderr
+        assert (summary.json()["crawl"]["seeds"], summary.json()["totals"]["pages"]) == (
+            [site.url("/first")],
+            1,
+        )
+        listed = run_cli_process(*(values.get(arg, arg) for arg in issues))
+        assert listed.exit_code == 0, listed.stderr
+        counts = {item["rule_id"]: item["affected_count"] for item in listed.json()["items"]}
+        assert counts.get("title-missing") == 1, counts
+        assert "h1-missing" not in counts
+
+    assert "`crawl_id`" in quick
+    assert not list(isolated_home.iterdir())
 
 
 def test_large_crawl_followups_use_the_selected_workspace_and_resume_budget(

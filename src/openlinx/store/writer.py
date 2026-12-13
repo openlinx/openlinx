@@ -70,7 +70,7 @@ class _Control(Enum):
     CLOSE = "close"
 
 
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class _Job:
     work: Unit[Any] | _Control
     done: Future[Any]
@@ -79,7 +79,7 @@ class _Job:
     commit: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class _Ran:
     """A unit in the open transaction, with its first result and row-change count."""
 
@@ -422,7 +422,14 @@ class CrawlWriter:
             self._replay(job, _identity_error(job.work, identity), connection)
             return True
         # Only units that succeeded run again, so a failing unit never does.
-        self._batch.append(_Ran(job.work, result, changes, job.done if job.submitted else None))
+        self._batch.append(
+            _Ran(
+                unit=job.work,
+                result=result,
+                changes=changes,
+                future=job.done if job.submitted else None,
+            )
+        )
         if job.commit or temp_only:
             self._commit(connection)
         else:

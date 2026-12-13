@@ -26,9 +26,9 @@ def _is_dataclass(decorator: ast.expr) -> bool:
     )
 
 
-def _sets_frozen(keywords: list[ast.keyword]) -> bool:
+def _sets_true(keywords: list[ast.keyword], name: str) -> bool:
     return any(
-        keyword.arg == "frozen"
+        keyword.arg == name
         and isinstance(keyword.value, ast.Constant)
         and keyword.value.value is True
         for keyword in keywords
@@ -36,7 +36,7 @@ def _sets_frozen(keywords: list[ast.keyword]) -> bool:
 
 
 def _is_frozen(decorator: ast.expr) -> bool:
-    return isinstance(decorator, ast.Call) and _sets_frozen(decorator.keywords)
+    return isinstance(decorator, ast.Call) and _sets_true(decorator.keywords, "frozen")
 
 
 def _base_name(base: ast.expr) -> str | None:
@@ -82,7 +82,7 @@ def violations(sources: Mapping[str, str]) -> list[str]:
                 for decorator in node.decorator_list
                 if _is_dataclass(decorator) and not _is_frozen(decorator)
             ]
-            if "Struct" in map(_base_name, node.bases) and not _sets_frozen(node.keywords):
+            if "Struct" in map(_base_name, node.bases) and not _sets_true(node.keywords, "frozen"):
                 found.append(f"{module}: {node.name} is a Struct that is not frozen")
             found += [
                 f"{module}: {node.name} subclasses {name}"
@@ -108,6 +108,25 @@ def test_the_decidable_rules_of_adr_0006_hold_over_src_openlinx() -> None:
         "ADR-0006: give the dataclass or Struct frozen=True, compose instead of subclassing an "
         "own class, and give a memo an explicit maxsize"
     )
+
+
+@pytest.mark.parametrize("record_name", ["_Job", "_Ran"])
+def test_a_writer_batch_record_uses_slots_and_named_fields(record_name: str) -> None:
+    path = SRC / "openlinx/store/writer.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    record = next(
+        (node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == record_name),
+        None,
+    )
+    assert record is not None, f"{path.name}: missing Writer record {record_name}"
+    decorator = next((deco for deco in record.decorator_list if _is_dataclass(deco)), None)
+    assert isinstance(decorator, ast.Call), f"{path.name}: configure {record_name}'s dataclass"
+    missing = [
+        f"{option}=True"
+        for option in ("slots", "kw_only")
+        if not _sets_true(decorator.keywords, option)
+    ]
+    assert missing == [], f"ADR-0006: {path.name} {record_name} requires {', '.join(missing)}"
 
 
 def test_a_dataclass_that_is_not_frozen_is_named() -> None:

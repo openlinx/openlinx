@@ -84,7 +84,8 @@ Crawl files. Reads and Continue preserve the original value in the file. See the
 [schema compatibility notes](schema.md#compatibility-with-earlier-crawl-files).
 
 - **Exact counts** of URLs, Pages and Issues come from the tables that hold them. For live Status, the current `crawl_runs` row holds a progress snapshot from admission or the latest heartbeat. Derived values such as scores are stored by passes that run after the Crawl.
-- **`started_at`** is the same instant as the time in the crawl id, read once when the Crawl is created.
+- **`started_at`** uses the same UTC instant as the Crawl ID. A foreground Crawl reads the clock
+  once at creation. A detached Crawl uses the time from the parent's ID reservation.
 - **`settings_file`** is the `openlinx.toml` the settings were read from, or NULL when there was none. `config` holds the settings the Crawl ran with, with every table and key and service-owned request policy metadata, so the file says how it was made even when `openlinx.toml` changes later.
 - **Request policy metadata:** every Crawl planned by the Crawl Service records
   `"request_policy": {"custom_user_agent": true}` or

@@ -49,7 +49,6 @@ from openlinx.store.crawls import (
     RunAdmission,
     admit_continue,
     current_run_id,
-    record_warnings,
 )
 from openlinx.store.failures import is_write_failure
 from openlinx.store.identity import verify_file_identity
@@ -134,10 +133,14 @@ def start_crawl(
     fetchers: FetcherFactory = aiohttp_fetcher,
     stop: StopSignal | None = None,
     chosen_id: str | None = None,
+    reserved_at: datetime | None = None,
 ) -> CrawlResult:
     """`pages` builds the page executor instead of `default_page_executor`, `fetchers` opens
     the Fetcher, and the caller supplies one `stop` flag per run because it binds the loop
-    of the run that first sets or awaits it (020-add-crawl-core D15)."""
+    of the run that first sets or awaits it (020-add-crawl-core D15).
+
+    A detached start supplies its chosen id and reservation time together.
+    """
     log = WarningLog(reporter)
     planned = new_run_plan(plan)
     started = clock.monotonic()
@@ -146,7 +149,7 @@ def start_crawl(
         plan.seed, is_internal=decision.is_internal, in_scope=decision.in_scope
     )
     with create_crawl_with_admission(
-        plan.new_crawl, clock, log, seed=write_seed, chosen_id=chosen_id
+        plan.new_crawl, clock, log, seed=write_seed, chosen_id=chosen_id, reserved_at=reserved_at
     ) as (
         crawl_file,
         admission,
@@ -467,8 +470,6 @@ async def _end(
     finish_checks: Callable[[], Awaitable[None]] | None = None,
     failure: OpenLinxError | None = None,
 ) -> _End:
-    # Before the end, so a reader that sees the end sees every warning.
-    await writer.run_async(record_warnings([w.to_json() for w in crawl.log.warnings]))
     counts = await writer.run_async(url_counts())
     if finish_checks is not None:
         await finish_checks()
@@ -482,6 +483,7 @@ async def _end(
         stop_after=crawl.stop_after,
         run_id=crawl.run_id,
         error=failure.diagnostic if failure is not None else None,
+        warnings=crawl.log.warnings,
     )
     if summary.stop_reason == "requested":
         crawl.stop.request_from_store()

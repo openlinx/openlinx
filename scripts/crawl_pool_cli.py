@@ -8,14 +8,15 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter, sleep
-from typing import TypedDict
+from typing import BinaryIO, Literal, TypedDict
 
 import psutil
 
+from openlinx.file_open import open_file_no_follow
 from openlinx.workspace.discovery import resolve_workspace
 from scripts.crawl_500k import _clock_mhz
 from tests.fixture_site.synthetic.accounting import accounted_urls, table_bytes, wal_bytes
@@ -129,7 +130,13 @@ def wait_for_children(
 
 
 def crawl(
-    result: Path, console: Path, workspace: Path, seed: str, env: Mapping[str, str]
+    console: Path,
+    workspace: Path,
+    seed: str,
+    env: Mapping[str, str],
+    *,
+    out: BinaryIO,
+    err: BinaryIO,
 ) -> tuple[Path, CrawlMetrics, list[RssSample]]:
     argv = [str(console), "crawl", seed, "--workspace", str(workspace)]
     resolved = resolve_workspace(cwd=workspace, flag=workspace, home=Path.home())
@@ -141,11 +148,7 @@ def crawl(
     next_clock = 0.0
     started = perf_counter()
     psutil.cpu_percent()
-    with (
-        (result / "cli.json").open("wb") as out,
-        (result / "cli-events.jsonl").open("wb") as err,
-        subprocess.Popen(argv, stdout=out, stderr=err, env=env) as command,
-    ):
+    with subprocess.Popen(argv, stdout=out, stderr=err, env=env) as command:
         try:
             owner = psutil.Process(command.pid)
             while command.poll() is None:
@@ -182,7 +185,8 @@ def crawl(
             raise RuntimeError(f"Crawl CLI exited {command.returncode}, see {err.name}")
     elapsed = perf_counter() - started
     at_exit, after_shutdown, shutdown_seconds = wait_for_children(children)
-    document: dict[str, object] = json.loads((result / "cli.json").read_text(encoding="utf-8"))
+    out.seek(0)
+    document: dict[str, object] = json.loads(out.read().decode("utf-8"))
     crawl_file = document["crawl_file"]
     if not isinstance(crawl_file, str):
         raise ValueError("Crawl CLI did not report a crawl file path")
@@ -208,6 +212,11 @@ def crawl(
     return Path(crawl_file), metrics, root_samples
 
 
+def _open_report(path: Path, mode: Literal["xb", "x+b"]) -> BinaryIO:
+    # Path.open cannot supply an opener. The stream owns the returned descriptor.
+    return open(path, mode, opener=open_file_no_follow)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--result", required=True, type=Path)
@@ -218,20 +227,36 @@ def main() -> None:
     workspace = result / "workspace"
     if workspace.exists():
         parser.error(f"Workspace path already exists: {workspace}")
+    init_path = result / "init.json"
+    out_path = result / "cli.json"
+    events_path = result / "cli-events.jsonl"
+    # Check every name before creating any. Exclusive opens also catch a later arrival.
+    for path in (init_path, out_path, events_path):
+        if path.exists(follow_symlinks=False):
+            parser.error(f"Report path already exists: {path}")
     console = Path(sys.executable).parent / "linx"
     shares: dict[Fault, float] = {
         k: v for k, v in DEFAULT_SHARES.items() if k not in (Fault.NESTED_DIVS, Fault.ENDS_WORKER)
     }
     site = SyntheticSite(pages=args.pages, seed=args.seed, shares=shares, latency=0.0)
     env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
-    with (result / "init.json").open("wb") as init:
+    with ExitStack() as reports:
+        try:
+            init = reports.enter_context(_open_report(init_path, "xb"))
+            out = reports.enter_context(_open_report(out_path, "x+b"))
+            events = reports.enter_context(_open_report(events_path, "xb"))
+        except FileExistsError as error:
+            parser.error(f"Report path already exists: {error.filename}")
         subprocess.run(
             [console, "init", "--workspace", workspace], env=env, stdout=init, check=True
         )
-    with SiteProcess(site) as fixture:
-        origin = fixture.base_url.rstrip("/")
-        story, metrics, samples = crawl(result, console, workspace, origin + "/", env)
-        tally = fixture.stop()
+        init.close()
+        with SiteProcess(site) as fixture:
+            origin = fixture.base_url.rstrip("/")
+            story, metrics, samples = crawl(
+                console, workspace, origin + "/", env, out=out, err=events
+            )
+            tally = fixture.stop()
     stored, page_rows = accounted_urls(story, site, origin)
     memory, growth = rss_report(samples, require_verdict=True)
     process_cpus = None

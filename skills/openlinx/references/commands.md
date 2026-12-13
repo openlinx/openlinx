@@ -63,7 +63,7 @@ Creates only what is missing: the data folder with its .gitignore and crawls fol
 
 Output `document`. Formats `json`, `table`.
 
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. Folder to initialise as a Workspace. Defaults to the current folder.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `table`. Output format.
 
 ## linx issues

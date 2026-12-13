@@ -38,17 +38,25 @@ def extract_page_links(tree: LexborHTMLParser, page: PageInput, config: None) ->
     positions: dict[int, LinkPosition] = {}
     located = locate_links(tree, page.links, expected_total=len(page.links))
     attributes: list[LinkAttributes] = []
+    previous_element: int | None = None
+    alt_text: str | None = None
     for link in page.links:
         if link.declared_in == "http_header":
             continue
         location = located[link.ordinal]
+        element = location.element
+        element_id = element.mem_id
+        # Discovery keeps an element's Links together, so one alt covers its src and srcset.
+        if element_id != previous_element:
+            previous_element = element_id
+            alt_text = _alt_text(link, element)
         attributes.append(
             LinkAttributes(
                 ordinal=link.ordinal,
-                anchor_text=_anchor_text(link, location.element),
-                alt_text=_alt_text(link, location.element),
-                hreflang=_attribute(link, location.element, "hreflang", "hreflang"),
-                media=_attribute(link, location.element, "mobile_alternate", "media"),
+                anchor_text=_anchor_text(link, element),
+                alt_text=alt_text,
+                hreflang=_attribute(link, element, "hreflang", "hreflang"),
+                media=_attribute(link, element, "mobile_alternate", "media"),
                 link_position=_position(link, location.placing, positions),
             )
         )
@@ -68,10 +76,11 @@ def _anchor_text(link: DiscoveredLink, element: LexborNode) -> str | None:
 
 
 def _alt_text(link: DiscoveredLink, element: LexborNode) -> str | None:
-    # An <img>'s src and srcset Links both carry its alt; <img alt> is the empty string.
-    if link.type != "image" or element.tag != "img" or "alt" not in element.attributes:
+    if link.type != "image" or element.tag != "img":
         return None
-    return normalized(element.attributes["alt"] or "")
+    attributes = element.attributes
+    # <img alt> has an empty value, while a missing attribute has no alt text.
+    return normalized(attributes["alt"] or "") if "alt" in attributes else None
 
 
 def _attribute(

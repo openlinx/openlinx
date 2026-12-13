@@ -5,8 +5,9 @@ import json
 import os
 import secrets
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, Protocol
+from typing import Annotated, Any, BinaryIO, Literal, Protocol
 
 import msgspec
 
@@ -34,6 +35,7 @@ class DetachedChild(msgspec.Struct, frozen=True, kw_only=True):
     command_argv: tuple[str, ...]
     selected_path: str | None = None
     selected_identity: tuple[int, int] | None = None
+    reserved_at: Annotated[datetime, msgspec.Meta(tz=True)] | None = None
 
 
 class DetachedResult(msgspec.Struct, frozen=True, kw_only=True):
@@ -75,6 +77,7 @@ def read_handover(args: Sequence[str]) -> DetachedChild | None:
         or child.crawl_id != args[2]
         or ((args[0] == "resume") != (child.selected_path is not None))
         or ((args[0] == "resume") != (child.selected_identity is not None))
+        or ((args[0] == "crawl") != (child.reserved_at is not None))
     ):
         raise RuntimeError("The background Crawl handover does not match the entry point.")
     return child
@@ -88,9 +91,19 @@ def detach_new_crawl(
     *,
     spawn: Spawn = spawn_detached,
 ) -> DetachedResult:
-    with reserve_crawl_log(workspace, clock.now(), secrets.choice) as (selected, log, stream):
+    reserved_at = clock.now()
+    with reserve_crawl_log(workspace, reserved_at, secrets.choice) as (selected, log, stream):
         return _launch(
-            selected, log, stream, command_argv, cwd, clock, spawn, leaf="crawl", previous_run=0
+            selected,
+            log,
+            stream,
+            command_argv,
+            cwd,
+            clock,
+            spawn,
+            leaf="crawl",
+            previous_run=0,
+            reserved_at=reserved_at,
         )
 
 
@@ -133,6 +146,7 @@ def _launch(
     *,
     leaf: DetachedLeaf,
     previous_run: int,
+    reserved_at: datetime | None = None,
 ) -> DetachedResult:
     identity = selected.identity
     handover = DetachedChild(
@@ -141,6 +155,7 @@ def _launch(
         command_argv=command_argv,
         selected_path=str(identity.path) if identity is not None else None,
         selected_identity=(identity.device, identity.inode) if identity is not None else None,
+        reserved_at=reserved_at,
     )
     environment = {**os.environ, _HANDOVER: json.dumps(msgspec.to_builtins(handover))}
     try:

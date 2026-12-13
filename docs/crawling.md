@@ -216,12 +216,15 @@ The `urls` table is the queue, and nothing else is: a URL leaves `queued` only i
 ### Continuing a Crawl
 
 Use [`linx resume`](crawl-control.md#resume-a-crawl) to continue a `stopped`,
-`failed` or `interrupted` Crawl with its recorded settings and fresh secret
-inputs. The Crawl Service takes these steps.
+`failed` or `interrupted` Crawl with its recorded settings and supported
+overrides. The Crawl Service takes these steps.
 
 1. builds the Crawl from the file: the `[crawl]` settings from `crawl.config`, the Scope from `crawl.scope` and the Seed from `seeds`, none of them decided again
 2. in one unit, sets `crawl.state` back to `running` with `stop_reason` NULL, writes the settings it runs with into `crawl.config`, and queues again every `error` URL and every URL skipped as `robots_unreachable`, since those outcomes are usually transient
 3. runs as a new Crawl would: it requests only `queued` URLs, so no URL fetched before is requested again, and it runs the post-crawl passes again when it ends
+
+If Resume reports `secrets_required`, follow its Workspace hint and start a
+new Crawl of the same Seed.
 
 For an earlier Follow links file, the Continue result and its `crawl_started` event
 report `links`. The [stored Crawl Mode](schema.md#table-crawl) keeps its original value.

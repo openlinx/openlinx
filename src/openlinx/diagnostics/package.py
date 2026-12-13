@@ -14,7 +14,14 @@ from openlinx.naming import PRODUCT_NAME
 
 
 def _required_imports(python_version: tuple[int, int]) -> tuple[str, ...]:
-    return "aiohttp", "brotlicffi", "msgspec", "selectolax.lexbor", zstd_module_name(python_version)
+    return (
+        "aiohttp",
+        "brotlicffi",
+        "msgspec",
+        "psutil",
+        "selectolax.lexbor",
+        zstd_module_name(python_version),
+    )
 
 
 def package_check(

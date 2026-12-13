@@ -1,6 +1,6 @@
 """Order stop requests and writer checks against the Crawl's final state."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -25,6 +25,7 @@ from openlinx.store.crawls import (
     has_run_status,
     has_run_timing,
     last_run_id,
+    record_warnings,
     set_run_end,
     set_state,
 )
@@ -282,9 +283,15 @@ async def record_end(
     stop_after: int | None,
     run_id: int | None,
     error: Diagnostic | None = None,
+    warnings: Sequence[Diagnostic] | None = None,
 ) -> tuple[datetime, CrawlSummary]:
-    """Finalize under the same SQLite write lock a stop needs to inspect the running state."""
+    """Publish the run end and its warnings under the same write lock that Stop uses."""
     summary = crawl_summary()
+    save_warnings = (
+        record_warnings([warning.to_json() for warning in warnings])
+        if warnings is not None
+        else None
+    )
 
     def unit(connection: Connection) -> tuple[datetime, CrawlSummary]:
         # The writer commits immediately after this unit. Sample the Clock under the lock
@@ -302,6 +309,8 @@ async def record_end(
             record_stop_handled(request, at, run_id=run_id)(connection)
             end_state, end_reason = "stopped", "requested"
         set_state(connection, end_state, at, end_reason)
+        if save_warnings is not None:
+            save_warnings(connection)
         set_run_end(connection, end_state, at, reason=end_reason, error=error)
         return at, summary(connection)
 

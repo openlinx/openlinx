@@ -25,6 +25,7 @@ from openlinx.cli.runner import (
     OpenLinxCommand,
     OpenLinxGroup,
     option_before_the_command,
+    utf8_help_option,
 )
 from openlinx.cli.schema import schema
 from openlinx.cli.skill import SKILL_GROUP
@@ -119,6 +120,9 @@ def _group_app(group: CommandGroup) -> typer.Typer:
     default = names[group.default] if group.default is not None else None
 
     class Group(TyperGroup):
+        def get_help_option(self, ctx: Context) -> TyperOption | None:
+            return utf8_help_option(super().get_help_option(ctx))
+
         def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
             if not args:
                 if default is None:

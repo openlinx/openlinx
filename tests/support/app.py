@@ -122,7 +122,7 @@ def example_rows_interrupted(output_format: FormatOpt = Format.JSONL) -> Iterato
 
 @command_meta(output="document", formats=[Format.JSON, Format.TABLE])
 def example_needs_argument(name: str, output_format: FormatOpt = Format.JSON) -> Any:
-    """Takes one required argument."""
+    """Takes one required argument, for example Проверка."""
     return {"name": name}
 
 
