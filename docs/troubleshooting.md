@@ -28,7 +28,7 @@ for what each check measures.
 
 | Symptom | Check | Safe action and expected result |
 |---|---|---|
-| `detach_unconfirmed` or `detach_failed` | Look for the Crawl ID or log path in the response. | For `detach_unconfirmed`, run `linx status` with the reported Crawl ID in the same Workspace before starting another Crawl. For `detach_failed`, read the given log locally to find the startup error. |
-| Windows reports `job_may_end_crawl` | Check the Crawl State with `linx status` using the reported Crawl ID. | Monitor a running Crawl. If the session ends and Status reports `interrupted`, use Resume from a normal terminal. Future Crawls that need to survive the session can start there. |
+| `detach_unconfirmed` or `detach_failed` | Look for `hint` or the log path in the response. | For `detach_unconfirmed`, run the Status command in `hint` before starting another Crawl. Keep the selected file path and any `--workspace` argument. For `detach_failed`, read the given log locally to find the startup error. |
+| Windows reports `job_may_end_crawl` | In PowerShell, run the Status command from `hint` to check the selected Crawl. | Monitor a running Crawl. If the session ends and Status reports `interrupted`, use Resume from a normal terminal. Future Crawls that need to survive the session can start there. |
 
 See [Crawl control](crawl-control.md) for background admission, Status, Stop and Resume.

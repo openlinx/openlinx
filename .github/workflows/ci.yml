@@ -1,63 +1,99 @@
-name: Verify project checks
-'on':
+# Run every gate on each supported OS and Python version.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
-    inputs:
-      source_sha:
-        description: Reviewed source commit SHA
-        required: true
-        type: string
-      source_tree:
-        description: Git tree of the reviewed source commit
-        required: true
-        type: string
+
 permissions:
   contents: read
-defaults:
-  run:
-    shell: bash
-env:
-  REHEARSAL_SOURCE_SHA: ${{ inputs.source_sha }}
-  REHEARSAL_SOURCE_TREE: ${{ inputs.source_tree }}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A new PR run cancels the active one. On main, the active run can finish.
+  # A newer pending run can still replace an older pending run on the same ref.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  full-check:
-    name: Full project check
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+  checks:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    # The full coverage run can take over 50 minutes on Windows.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 90 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.12", "3.13", "3.14"]
     env:
-      OPENSPEC_TELEMETRY: '0'
-      PYTHONUNBUFFERED: '1'
+      HYPOTHESIS_PROFILE: ci
+      OPENSPEC_TELEMETRY: "0"
+    defaults:
+      run:
+        # Git Bash on Windows too, so globs such as dist/*.whl expand the same everywhere.
+        shell: bash
     steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-        ref: ${{ inputs.source_sha }}
-    - name: Verify source commit and tree
-      run: |
-        [[ "$REHEARSAL_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-        [[ "$REHEARSAL_SOURCE_TREE" =~ ^[0-9a-f]{40}$ ]]
-        test "$(git rev-parse --verify HEAD)" = "$REHEARSAL_SOURCE_SHA"
-        test "$(git rev-parse --verify HEAD^{tree})" = "$REHEARSAL_SOURCE_TREE"
-        printf "candidate commit %s, tree %s
-        " "$REHEARSAL_SOURCE_SHA" "$REHEARSAL_SOURCE_TREE"
-    - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
-      with:
-        python-version: '3.14'
-        enable-cache: false
-    - name: Install the locked dependencies
-      run: uv sync --locked
-    - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-      with:
-        node-version: lts/*
-    - name: Install OpenSpec
-      run: npm install -g @fission-ai/openspec@1.13.0
-    - name: Run full project check
-      run: |
-        set -euo pipefail
-        test "$(git rev-parse HEAD^{tree})" = "$REHEARSAL_SOURCE_TREE"
-        command -v openspec
-        command -v node
-        uv run --locked python -c "import sys; assert sys.version_info[:2] == (3, 14)"
-        uv run scripts/check.py
-        git diff --exit-code HEAD
-        test -z "$(git ls-files --others --exclude-standard)"
-        printf 'PASS %s\n' "$REHEARSAL_SOURCE_TREE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+
+      - name: Install the locked dependencies
+        run: uv sync --locked
+
+      # .python-version pins 3.14; without this check a cell could silently test 3.14.
+      - name: Check the cell runs the matrix Python
+        env:
+          EXPECTED_PYTHON: ${{ matrix.python }}
+        run: >-
+          uv run python -c "import os, sys;
+          v = '.'.join(map(str, sys.version_info[:2])); print(sys.version);
+          assert v == os.environ['EXPECTED_PYTHON'], v"
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      - name: Types
+        run: uv run mypy
+
+      - name: Tests and coverage
+        id: pytest
+        run: uv run pytest -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pytest-ci.xml"
+
+      - name: Native Windows repeat-interrupt acceptance (026 4.2c)
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.pytest.outcome != 'skipped' }}
+        run: uv run --locked python scripts/check_windows_owner_death.py "$RUNNER_TEMP/pytest-ci.xml"
+
+      - name: Build
+        run: uv build
+
+      - name: Wheel smoke test
+        # Both console scripts of the built wheel run, and print the same OpenLinx version line.
+        run: |
+          wheel="$(ls dist/*.whl)"
+          linx="$(uv run --isolated --no-project --with "$wheel" linx --version)"
+          openlinx="$(uv run --isolated --no-project --with "$wheel" openlinx --version)"
+          echo "$linx"
+          test "${linx#OpenLinx }" != "$linx" && test "$linx" = "$openlinx"
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: lts/*
+
+      - name: Install OpenSpec
+        run: npm install -g @fission-ai/openspec@1.13.0
+
+      - name: Specs
+        run: openspec validate --all --strict
+
+      - name: Report script (seam 9)
+        run: node --test "tests/js/**/*.test.mjs"

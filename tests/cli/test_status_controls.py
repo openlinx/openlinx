@@ -168,21 +168,21 @@ def test_detach_hints_target_the_selected_crawl(
             assert len(matches) == 2
             assert commands.keys() == {"status", "stop"}
             status_command, stop_command = commands["status"], commands["stop"]
-            status = _run_hinted_command(status_command)
             stop = _run_hinted_command(f"{stop_command} --wait 0")
-            assert status.returncode == stop.returncode == 0, (status.stderr, stop.stderr)
-            status_document = CliResult(status.returncode, status.stdout, status.stderr).json()
-            decoy_requests = query(decoy, "SELECT kind FROM control_requests")
-            selected_requests = query(path, "SELECT kind FROM control_requests")
+            assert stop.returncode == 0, stop.stderr
         finally:
             pass_barrier(site, "/release")
-        await_end(path, "stopped" if selected_requests else "completed")
 
-    assert (status_document["detached"], decoy_requests, selected_requests) == (
-        True,
-        [],
-        [("stop",)],
-    )
+        selected_requests = query(path, "SELECT kind FROM control_requests")
+        await_end(path, "stopped" if selected_requests else "completed")
+        # Only Stop needs a live worker. Keep the Status shell startup outside the HTTP barrier.
+        status = _run_hinted_command(status_command)
+        assert status.returncode == 0, status.stderr
+        status_document = CliResult(status.returncode, status.stdout, status.stderr).json()
+        decoy_requests = query(decoy, "SELECT kind FROM control_requests")
+
+    assert (decoy_requests, selected_requests) == ([], [("stop",)])
+    assert (status_document["detached"], status_document["state"]) == (True, "stopped")
     if selection != "resume-path":
         assert status_command.startswith(f"linx status --crawl {document['crawl_id']} --workspace ")
         assert stop_command.startswith(f"linx stop --crawl {document['crawl_id']} --workspace ")

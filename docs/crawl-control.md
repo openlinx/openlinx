@@ -237,8 +237,9 @@ file and log. The log contains progress and diagnostics. A detached Resume
 appends to an existing log. The Status and Stop commands in the hint keep an
 explicit Workspace and use the selected file's absolute path when Resume
 selected it by path. For a new Crawl or a Workspace selection, the commands
-use the Crawl ID. Use the Status command in the hint to confirm the final
-result.
+use the Crawl ID. Run the Status command in `hint` to confirm the final
+result. Paths in these commands are quoted for PowerShell on Windows and
+for a POSIX shell on Linux and macOS.
 
 If the process exits before recording its run, `detach_failed` gives the log
 path. If the start is still unconfirmed after 10 seconds, `detach_unconfirmed`
