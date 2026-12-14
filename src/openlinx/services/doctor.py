@@ -3,7 +3,7 @@
 import platform
 import sys
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -24,23 +24,28 @@ from openlinx.store.settings import StoreSettings
 from openlinx.workspace.tables import SettingsTables
 
 
-@dataclass(frozen=True, kw_only=True)
-class DoctorReport:
-    status: CheckStatus
-    version: str
-    counts: dict[CheckStatus, int]
-    checks: tuple[Check, ...]
-
-
 def report_outcome(checks: Sequence[Check]) -> dict[str, Any] | Outcome:
     """Preserve the full report when failed checks also need an error on stderr."""
     counts: dict[CheckStatus, int] = {"ok": 0, "warn": 0, "fail": 0}
     for check in checks:
         counts[check.status] += 1
     status: CheckStatus = "fail" if counts["fail"] else "warn" if counts["warn"] else "ok"
-    report = DoctorReport(status=status, version=__version__, counts=counts, checks=tuple(checks))
-    # The package check must be able to report an unusable msgspec installation.
-    document = asdict(report)
+    # Doctor must be able to produce the report when msgspec cannot be imported.
+    document = {
+        "status": status,
+        "version": __version__,
+        "counts": counts,
+        "checks": tuple(
+            {
+                "id": check.id,
+                "status": check.status,
+                "message": check.message,
+                "hint": check.hint,
+                "details": deepcopy(check.details),
+            }
+            for check in checks
+        ),
+    }
     if status == "fail":
         failed_ids = ", ".join(check.id for check in checks if check.status == "fail")
         return Outcome(

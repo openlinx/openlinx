@@ -11,12 +11,13 @@ from typing import Annotated, Any, BinaryIO, Literal, Protocol
 
 import msgspec
 
+from openlinx.aio import loop_factory
 from openlinx.clock import Clock
 from openlinx.naming import COMMAND_NAME, PACKAGE_NAME
 from openlinx.output.codes import CRAWL_BUSY, DETACH_FAILED, DETACH_UNCONFIRMED, JOB_MAY_END_CRAWL
 from openlinx.output.diagnostics import Diagnostic, OpenLinxError
 from openlinx.services.detach_process import spawn_detached
-from openlinx.store.ids import crawl_log_path, is_crawl_id
+from openlinx.store.ids import is_crawl_id
 from openlinx.store.records import CrawlFile
 from openlinx.store.run_launch import read_admitted_run, reserve_crawl_log
 from openlinx.workspace.discovery import Workspace
@@ -116,7 +117,7 @@ def detach_resume(
     *,
     spawn: Spawn = spawn_detached,
 ) -> DetachedResult:
-    log = crawl_log_path(selected.path, selected.id)
+    log = selected.log_path
     try:
         stream = log.open("ab")
     except OSError as error:
@@ -164,7 +165,9 @@ def _launch(
         )
     except OSError as error:
         raise _detach_failed(selected, log) from error
-    admitted = asyncio.run(_await_admission(selected, previous_run, process, clock, log))
+    admitted = asyncio.run(
+        _await_admission(selected, previous_run, process, clock, log), loop_factory=loop_factory
+    )
     warnings = []
     if admitted is None:
         warnings.append(

@@ -68,7 +68,7 @@ Join predicates with `and` to require every predicate to match.
 
 | Operator | Example expression |
 |---|---|
-| `=` | `canonical_relative = true` |
+| `=` | `canonical_relative = true` or `canonical_relative = false` |
 | `!=` or `<>` | `status_code != 200` or `status_code <> 200` |
 | `<` | `word_count < 300` |
 | `<=` | `crawl_depth <= 2` |

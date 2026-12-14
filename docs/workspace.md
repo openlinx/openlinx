@@ -39,7 +39,20 @@ On Windows, `--workspace` accepts `/` as well as `\`, and home folders with non-
 
 No environment variable selects the Workspace, sets a setting or changes a Command's output. The only inputs are flags, `openlinx.toml`, and the operating system's own home folder and current folder. There is no `OPENLINX_WORKSPACE`: MCP clients pass `linx mcp --workspace <dir>` instead.
 
-The one exception is the standard proxy variables: `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, in any letter case, are honoured for fetching, because they are the operating system's network configuration, and they are the only variables that `linx commands` lists under `environment` (see [Proxy variables](crawling.md#proxy-variables)). One other kind may be read: **detection signals**, variables that host agents set, such as Codex's `CODEX_SANDBOX_NETWORK_DISABLED`, may shape the wording of diagnostics and hints. They never change a result, an exit code, the Workspace or a setting.
+The one exception is the standard proxy variables listed under `environment` by
+`linx commands`. Use `http_proxy`, `https_proxy` and `no_proxy`, or their uppercase
+forms `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. If both forms are set, the
+lowercase value wins. An empty value counts as unset.
+
+On systems with case-sensitive environment names, the current release ignores
+mixed-case names. For example, setting only `Http_Proxy` can send an HTTP request
+directly to the site. A host listed only in `No_Proxy` can still go through the
+proxy. See [Proxy variables](crawling.md#proxy-variables) for bypass rules and
+the effect of an explicit proxy.
+
+Host agents also set **detection signals** such as `CODEX_SANDBOX_NETWORK_DISABLED`.
+These may affect the wording of diagnostics and hints. They never change a result,
+an exit code, the Workspace or a setting.
 
 ## Creating a Workspace: `linx init`
 

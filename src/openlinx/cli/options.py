@@ -1,4 +1,4 @@
-"""Define global CLI options once for all Commands."""
+"""Define shared CLI options, callbacks and metadata."""
 
 import inspect
 import re
@@ -13,6 +13,7 @@ from typer.core import TyperOption
 from typer.models import OptionInfo
 
 from openlinx.cli.click_compat import Command, Context, ParameterSource
+from openlinx.crawl.setting_rules import as_rate
 from openlinx.naming import DATA_DIR_NAME, GLOBAL_DATA_DIR, SETTINGS_FILE_NAME
 from openlinx.output.codes import INVALID_SORT
 from openlinx.output.diagnostics import OpenLinxError
@@ -74,6 +75,14 @@ SortOpt = Annotated[
     ),
 ]
 _SORT_COLUMN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def validate_rate(rate: float | None) -> float | None:
+    """Apply the shared rate rule to a parsed flag and preserve an omitted value."""
+    try:
+        return None if rate is None else as_rate(rate)
+    except ValueError as refusal:
+        raise typer.BadParameter(f"{rate}: {refusal}.") from None
 
 
 def sort_keys(values: list[str] | None) -> tuple[SortKey, ...]:

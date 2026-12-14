@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -71,6 +72,36 @@ def test_non_utf8_text_argv_keeps_the_public_diagnostic(
     help_result = _run_with_byte_args(b"schema", *args, b"--help")
     assert (help_result.exit_code, help_result.stderr) == (0, b"")
     assert b"Usage:" in help_result.stdout
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX byte arguments")
+@pytest.mark.parametrize(
+    ("command", "field"),
+    [((b"pages",), b"address"), ((b"issues", b"h1-missing"), b"url")],
+    ids=["pages", "affected-urls"],
+)
+def test_non_utf8_where_argv_reports_its_position_without_revealing_the_literal(
+    temp_workspace: TempWorkspace, command: tuple[bytes, ...], field: bytes
+) -> None:
+    crawl = crawl_store(temp_workspace, pages={"https://example.com/a": "<title>Кириллица</title>"})
+    args = (*command, b"--crawl", os.fsencode(crawl), b"--fields", field, b"--where")
+    where = "title_1 contains 'КИРИЛЛИЦА'".encode()
+    valid = _run_with_byte_args(*args, where)
+    assert (valid.exit_code, valid.stderr) == (0, b"")
+    assert valid.json()["items"] == [{field.decode("ascii"): "https://example.com/a"}]
+
+    for expression, position in ((where + b" ?", 30), (where[:-1] + b"\xff'", 28)):
+        result = _run_with_byte_args(*args, expression)
+
+        assert (result.exit_code, result.stdout) == (2, b""), result.stderr
+        assert result.stderr.count(b"\n") == 1
+        error = json.loads(result.stderr.decode("utf-8"))
+        assert (error["level"], error["code"]) == ("error", "invalid_where")
+        assert re.search(rf"\bposition {position}\b", error["message"])
+        diagnostic = json.dumps(error, ensure_ascii=False)
+        assert "КИРИЛЛИЦА" not in diagnostic
+        assert b"udcff" not in result.stderr.lower()
+        assert "Traceback" not in diagnostic
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX byte arguments and paths")

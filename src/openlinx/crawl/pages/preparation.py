@@ -236,7 +236,7 @@ class PageExecutor(Protocol):
 
 
 class InProcessExecutor:
-    """Prepare Pages on the event loop; 026-add-parse-pool owns the planned process pool."""
+    """Prepare Pages on the Crawl's event loop for reference runs with `--in-process`."""
 
     backlog = 0
     workers = 0

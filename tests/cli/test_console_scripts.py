@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from openlinx import __version__
 from openlinx.output.codes import DECLARED
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
@@ -35,6 +36,26 @@ def test_both_console_scripts_run_the_same_entry_point() -> None:
     }
 
     assert scripts == {"linx": "openlinx.cli.app:main", "openlinx": "openlinx.cli.app:main"}
+
+
+@pytest.mark.parametrize("name", ["linx", "openlinx"])
+def test_installed_console_scripts_report_the_package_version(name: str) -> None:
+    installed = distribution("openlinx").version
+    assert isinstance(__version__, str)
+    assert __version__ == installed
+
+    completed = subprocess.run(
+        [console_script(name), "--version"],
+        capture_output=True,
+        timeout=PROCESS_TIMEOUT,
+        check=False,
+    )
+
+    assert (completed.returncode, completed.stdout, completed.stderr) == (
+        0,
+        f"OpenLinx {installed}\n".encode(),
+        b"",
+    )
 
 
 def test_usage_names_the_script_that_ran() -> None:

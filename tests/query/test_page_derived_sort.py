@@ -8,8 +8,8 @@ import pytest
 from openlinx.crawl.engine.hooks import Pass, PassContext
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.query.sort import SortKey
-from openlinx.services import query
 from openlinx.services.hooks import count_inlinks, default_hooks
+from openlinx.services.query import QueryRequest, pages
 from openlinx.store.crawls import crawl_summary
 from openlinx.store.urls import queued_batch
 from openlinx.store.writer import CrawlWriter
@@ -61,7 +61,7 @@ def test_inlink_recalculation_requires_restarting_a_derived_sort(
             }
         )
     )
-    request = query.QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home)
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home)
     sort = (SortKey(key),)
     where = "crawl_depth = 1"
     fields = f"address,{key}"
@@ -70,10 +70,10 @@ def test_inlink_recalculation_requires_restarting_a_derived_sort(
     async def before_inlinks(context: PassContext) -> None:
         await context.writer.flush_async()
         assert (await context.writer.run_async(crawl_summary())).state == "running"
-        first = query.pages(request, fields=fields, where=where, sort=sort, limit=1)
+        first = pages(request, fields=fields, where=where, sort=sort, limit=1)
         assert (first.total, first.items) == (3, [{"address": site.url("/a"), key: None}])
         assert first.next_cursor is not None
-        address_order = query.pages(request, fields="address", where=where, limit=1)
+        address_order = pages(request, fields="address", where=where, limit=1)
         assert address_order.next_cursor is not None
         cursors.extend((first.next_cursor, address_order.next_cursor))
 
@@ -81,16 +81,16 @@ def test_inlink_recalculation_requires_restarting_a_derived_sort(
         assert (await context.writer.run_async(crawl_summary())).state == "running"
         derived, address = cursors
         with pytest.raises(OpenLinxError) as caught:
-            query.pages(request, fields=fields, where=where, sort=sort, cursor=derived)
+            pages(request, fields=fields, where=where, sort=sort, cursor=derived)
         assert (caught.value.code, caught.value.exit_code) == ("invalid_cursor", 2)
         assert_cursor_restart_hint(caught.value.diagnostic.hint)
-        restarted = query.pages(request, fields=fields, where=where, sort=sort)
+        restarted = pages(request, fields=fields, where=where, sort=sort)
         assert restarted.items == [
             {"address": site.url("/b"), key: low},
             {"address": site.url("/c"), key: low},
             {"address": site.url("/a"), key: high},
         ]
-        unaffected = query.pages(request, fields="address", where=where, cursor=address)
+        unaffected = pages(request, fields="address", where=where, cursor=address)
         assert (unaffected.total, unaffected.items, unaffected.next_cursor) == (
             3,
             [{"address": site.url("/b")}, {"address": site.url("/c")}],
@@ -120,26 +120,24 @@ def test_publishing_inlinks_invalidates_an_earlier_cursor(
         pages={f"https://example.com/{path}": "<p>Page</p>" for path in "abc"},
         completed=False,
     )
-    request = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem
-    )
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem)
     sort = (SortKey("inlinks"),)
     where = "crawl_depth = 1"
     fields = "address,url_id,inlinks"
-    first = query.pages(request, fields=fields, where=where, sort=sort, limit=1)
+    first = pages(request, fields=fields, where=where, sort=sort, limit=1)
     assert first.next_cursor is not None
 
     clock = FakeClock()
     with CrawlWriter(crawl, clock) as writer:
         asyncio.run(count_inlinks(PassContext(writer, clock)))
-        during = query.pages(request, fields="address,inlinks", where=where, sort=sort)
+        during = pages(request, fields="address,inlinks", where=where, sort=sort)
         assert during.items == [
             {"address": "https://example.com/a", "inlinks": 1},
             {"address": "https://example.com/b", "inlinks": 1},
             {"address": "https://example.com/c", "inlinks": 1},
         ]
         with pytest.raises(OpenLinxError) as caught:
-            query.pages(request, fields=fields, where=where, sort=sort, cursor=first.next_cursor)
+            pages(request, fields=fields, where=where, sort=sort, cursor=first.next_cursor)
         assert (caught.value.code, caught.value.exit_code) == ("invalid_cursor", 2)
         assert_cursor_restart_hint(caught.value.diagnostic.hint)
     result = run_cli(
@@ -169,9 +167,7 @@ def test_a_derived_sort_cursor_continues_after_inserts_and_unchanged_recalculati
         completed=False,
         deferred=("https://example.com/b",),
     )
-    request = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem
-    )
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem)
     sort = (SortKey("inlinks"),)
     where = "crawl_depth = 1"
     fields = "address,inlinks"
@@ -179,7 +175,7 @@ def test_a_derived_sort_cursor_continues_after_inserts_and_unchanged_recalculati
     clock = FakeClock()
     with CrawlWriter(crawl, clock) as writer:
         asyncio.run(count_inlinks(PassContext(writer, clock)))
-        first = query.pages(request, fields=fields, where=where, sort=sort, limit=1)
+        first = pages(request, fields=fields, where=where, sort=sort, limit=1)
         assert (first.total, first.items) == (
             2,
             [{"address": "https://example.com/a", "inlinks": 1}],
@@ -192,9 +188,7 @@ def test_a_derived_sort_cursor_continues_after_inserts_and_unchanged_recalculati
         assert queued.url == "https://example.com/b"
         store_queued_response(writer, queued, html, STARTED_AT)
         writer.flush()
-        second = query.pages(
-            request, fields=fields, where=where, sort=sort, cursor=first.next_cursor
-        )
+        second = pages(request, fields=fields, where=where, sort=sort, cursor=first.next_cursor)
 
     assert (second.total, second.items, second.next_cursor) == (
         3,

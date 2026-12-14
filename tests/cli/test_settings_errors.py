@@ -63,6 +63,109 @@ def test_a_setting_suggestion_uses_the_aliased_table_name(shop: Path) -> None:
     assert error["hint"] == "Did you mean rules.title-too-long.max_chars?"
 
 
+def _assert_setting_suggestions(hint: str, expected: list[tuple[str, str]]) -> None:
+    sentences = re.split(r"(?<=[.?])\s+", hint.strip())
+    assert len(sentences) == len(expected), hint
+    for sentence, (unknown, replacement) in zip(sentences, expected, strict=True):
+        unknown = rf"`?{re.escape(unknown)}`?"
+        replacement = rf"`?{re.escape(replacement)}`?"
+        assert re.fullmatch(
+            rf"(?:For {unknown}, did you mean {replacement}|Replace {unknown} with {replacement})"
+            r"[.?]",
+            sentence,
+        ), sentence
+
+
+def test_setting_suggestion_checks_accept_rewording_and_reject_wrong_advice() -> None:
+    expected = [("rules.title-to-long", "rules.title-too-long")]
+    _assert_setting_suggestions(
+        "Replace `rules.title-to-long` with `rules.title-too-long`.", expected
+    )
+    with pytest.raises(AssertionError):
+        _assert_setting_suggestions("For rules.title-to-long, keep rules.title-too-long.", expected)
+    with pytest.raises(AssertionError):
+        _assert_setting_suggestions(
+            "Replace rules.title-too-long with rules.title-to-long.", expected
+        )
+
+
+@pytest.mark.parametrize(
+    ("reverse", "format_name"), [(False, "json"), (True, "table")], ids=["forward", "reverse"]
+)
+def test_multiple_settings_suggestions_follow_file_order(
+    shop: Path, fixture_site: StartSite, format_name: str, *, reverse: bool
+) -> None:
+    declarations = [
+        (
+            "rules.title-too-long.max_char",
+            "'fixture-private-value'",
+            "rules.title-too-long.max_chars",
+        ),
+        ("rules.title-to-long", "{enabled = true}", "rules.title-too-long"),
+        ("rules.title-too-long.enable", "false", "rules.title-too-long.enabled"),
+        ("rules.title-too-long.xyz", "'fixture-private-value'", None),
+        ("crawl.concurrncy", "2", "crawl.concurrency"),
+    ]
+    if reverse:
+        declarations.reverse()
+    settings = shop / "openlinx.toml"
+    contents = "".join(f"{key} = {value}\n" for key, value, _ in declarations)
+    settings.write_text(contents, encoding="utf-8")
+    server = fixture_site(Site({"/": Page(body="<title>Home</title>")}))
+
+    result = run_cli_process(
+        "crawl", server.url("/"), "--concurrency", "5", "--format", format_name
+    )
+
+    assert result.stdout == b""
+    assert b"fixture-private-value" not in result.stderr
+    (error,) = result.stderr_json_lines()
+    assert set(error) == {"level", "code", "message", "hint", "details"}
+    assert (result.exit_code, error["level"], error["code"]) == (3, "error", "settings_invalid")
+    assert set(error["details"]) == {"file", "errors"}
+    assert error["details"]["file"] == str(settings)
+    for problem, (key, _, _) in zip(error["details"]["errors"], declarations, strict=True):
+        assert_setting_problem(problem, key, UNKNOWN_SETTING_REASON)
+    assert list(shop.iterdir()) == [settings]
+    assert settings.read_text(encoding="utf-8") == contents
+    assert server.requests == ()
+    _assert_setting_suggestions(
+        error["hint"],
+        [(key, replacement) for key, _, replacement in declarations if replacement is not None],
+    )
+
+
+def test_suggestions_also_cover_the_conflicting_root_table(shop: Path) -> None:
+    settings = shop / "openlinx.toml"
+    settings.write_bytes(
+        b"crawl.concurrncy = 2\nCRAWL.max_urs = 2\ncrawl.max_dept = 1\nCRAWL.timout = 1\n"
+    )
+
+    result = run_cli_process("init")
+
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (result.exit_code, error["code"]) == (3, "settings_invalid")
+    assert error["details"]["file"] == str(settings)
+    assert [problem["key"] for problem in error["details"]["errors"]] == [
+        "crawl.concurrncy",
+        "CRAWL",
+        "CRAWL.max_urs",
+        "crawl.max_dept",
+        "CRAWL.timout",
+    ]
+    assert list(shop.iterdir()) == [settings]
+    _assert_setting_suggestions(
+        error["hint"],
+        [
+            ("crawl.concurrncy", "crawl.concurrency"),
+            ("CRAWL.max_urs", "CRAWL.max_urls"),
+            ("crawl.max_dept", "crawl.max_depth"),
+            ("CRAWL.timout", "CRAWL.timeout"),
+        ],
+    )
+
+
 def test_output_flags_have_no_settings_key(shop: Path) -> None:
     (shop / "openlinx.toml").write_bytes(b'[output]\nformat = "table"\n')
 

@@ -52,6 +52,7 @@ def describe_schema(table: str | None = None) -> SchemaDescription:
 def _column(column: "Column[Any]") -> dict[str, Any]:
     from sqlalchemy.dialects import sqlite
 
+    values: list[str] | None = column.info.get("values")
     return {
         "name": column.name,
         "description": column.comment,
@@ -62,7 +63,7 @@ def _column(column: "Column[Any]") -> dict[str, Any]:
             (key.target_fullname for key in column.foreign_keys), column.info.get("references")
         ),
         "format": getattr(column.type, "format", None),
-        "values": column.info.get("values"),
+        "values": values.copy() if values is not None else None,
     }
 
 

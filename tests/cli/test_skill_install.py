@@ -4,10 +4,17 @@ import os
 import shutil
 import subprocess
 import sys
+from io import BytesIO
 from pathlib import Path
+from typing import cast
 
 import pytest
+from typer.main import get_command
 
+from openlinx.cli.app import build_app
+from openlinx.cli.runner import Invocation, OpenLinxGroup
+from openlinx.output.reporter import Collected
+from openlinx.output.writer import Document, Output
 from tests.support.cli import CliResult, run_cli, run_cli_process
 from tests.support.permissions import unwritable_folder
 from tests.support.processes import python_command
@@ -180,10 +187,76 @@ def test_incomplete_install_reports_both_targets(locations: tuple[Path, Path]) -
     assert _files(folder) == previous
 
 
+def test_cleanup_failure_uses_the_selected_reporter(
+    locations: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, project = locations
+    agent = project / ".agents"
+    removals: list[Path] = []
+
+    def refuse_cleanup(path: Path) -> None:
+        assert path.parent == agent
+        assert not any(path.iterdir())
+        removals.append(path)
+        raise PermissionError("Filesystem refused to remove the empty staging folder")
+
+    reporter = Collected()
+    stderr = BytesIO()
+    root = cast(OpenLinxGroup, get_command(build_app()))
+    invocation = Invocation(
+        output=Output(BytesIO(), stderr), reporter=reporter, settings_tables=root.settings_tables
+    )
+    args = ["skill", "install", "--project", "--target", "codex"]
+    with monkeypatch.context() as fault, root.make_context("linx", args, obj=invocation) as ctx:
+        fault.setattr(shutil, "rmtree", refuse_cleanup)
+        result = root.invoke(ctx)
+
+    assert isinstance(result, Document)
+    assert result.error is None
+    assert result.value["targets"][0]["status"] == "installed"
+    assert sorted(_files(agent / "skills/openlinx")) == _FILES
+    assert not list(home.iterdir())
+    (remnant,) = removals
+    assert remnant.is_dir()
+    assert len(reporter.warnings) == 1, stderr.getvalue()
+    (warning,) = reporter.warnings
+    payload = warning.to_json()
+    assert (payload["level"], payload["code"]) == ("warning", "skill_cleanup_failed")
+    assert payload["details"] == {"path": str(remnant), "target": "codex"}
+    assert stderr.getvalue() == b""
+
+
+_REFUSE_STAGING_CLEANUP = """
+import runpy
+import shutil
+import sys
+from pathlib import Path
+
+agent_dir = Path(sys.argv[1])
+upgrade = sys.argv[2] == 'upgrade'
+remove_tree = shutil.rmtree
+
+
+def refuse_cleanup(path, **options):
+    if path.parent == agent_dir and path.name.startswith('.openlinx-staging-'):
+        if upgrade and (backup := path / 'previous').is_dir():
+            (backup / 'references/old.md').unlink()
+            raise PermissionError('Filesystem refused to remove the rest of the backup')
+        if not upgrade and not any(path.iterdir()):
+            raise PermissionError('Filesystem refused to remove the empty staging folder')
+    remove_tree(path, **options)
+
+
+shutil.rmtree = refuse_cleanup
+sys.argv = ['openlinx', 'skill', 'install']
+runpy.run_module('openlinx', run_name='__main__')
+"""
+
+
 @pytest.mark.parametrize("agent_dir", [".claude", ".agents"], ids=["claude", "codex"])
 @pytest.mark.parametrize("upgrade", [False, True], ids=["empty-staging", "partial-backup"])
 def test_cleanup_failure_keeps_successful_install_and_names_the_remnant(
-    locations: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, agent_dir: str, upgrade: bool
+    locations: tuple[Path, Path], agent_dir: str, upgrade: bool
 ) -> None:
     home, _ = locations
     skills = tuple(home / agent / "skills/openlinx" for agent in (".claude", ".agents"))
@@ -193,21 +266,13 @@ def test_cleanup_failure_keeps_successful_install_and_names_the_remnant(
     unrelated = home / agent_dir / ".openlinx-staging-unrelated"
     unrelated.mkdir(parents=True)
     (unrelated / "notes.md").write_bytes(b"Another operation\r\n")
-    remove_tree = shutil.rmtree
-
-    def refuse_cleanup(path: Path) -> None:
-        stage = path.parent if path.name == "previous" else path
-        if stage.parent == unrelated.parent and stage.name.startswith(".openlinx-staging-"):
-            if upgrade and (backup := stage / "previous").is_dir():
-                (backup / "references/old.md").unlink()
-                raise PermissionError("Filesystem refused to remove the rest of the backup")
-            if not upgrade and not any(stage.iterdir()):
-                raise PermissionError("Filesystem refused to remove the empty staging folder")
-        remove_tree(path)
-
-    with monkeypatch.context() as fault:
-        fault.setattr(shutil, "rmtree", refuse_cleanup)
-        result = run_cli("skill", "install")
+    command = python_command(
+        "-c", _REFUSE_STAGING_CLEANUP, str(unrelated.parent), "upgrade" if upgrade else "fresh"
+    )
+    process = subprocess.run(
+        command.argv, env=command.env, capture_output=True, check=False, timeout=30
+    )
+    result = CliResult(process.returncode, process.stdout, process.stderr)
 
     assert result.exit_code == 0, (result.stdout, result.stderr)
     assert result.json()["files"] == _FILES

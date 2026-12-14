@@ -131,11 +131,11 @@ def test_resume_refuses_invalid_crawl_metadata(
 
 @pytest.mark.parametrize("detached", [False, True], ids=["foreground", "background"])
 @pytest.mark.parametrize(
-    ("key", "value", "required"),
+    ("key", "value"),
     [
-        ("auth", '"***"', "Basic Auth credentials"),
-        ("header", '["Authorization: ***"]', "sensitive header values"),
-        ("proxy", '"http://u:***@127.0.0.1:1"', "proxy credentials"),
+        ("auth", '"***"'),
+        ("header", '["Authorization: ***"]'),
+        ("proxy", '"http://u:***@127.0.0.1:1"'),
     ],
 )
 def test_resume_requires_fresh_secrets_before_launch(
@@ -144,7 +144,6 @@ def test_resume_requires_fresh_secrets_before_launch(
     tmp_path: Path,
     key: str,
     value: str,
-    required: str,
     *,
     detached: bool,
 ) -> None:
@@ -171,7 +170,7 @@ def test_resume_requires_fresh_secrets_before_launch(
     assert result.stdout == b""
     [error] = result.stderr_json_lines()
     assert (error["level"], error["code"]) == ("error", "secrets_required")
-    _assert_recovery_hint(error["message"], error["hint"], key, required, settings)
+    _assert_recovery_hint(error["message"], error["hint"], key, settings)
     assert error["details"] == {"key": f"crawl.{key}"}
     assert file.read_bytes() == before
     assert query(file, "SELECT state FROM crawl") == [("stopped",)]
@@ -221,10 +220,22 @@ def test_resume_requires_fresh_secrets_before_launch(
     assert file.read_bytes() == before
 
 
-def _assert_recovery_hint(message: str, hint: str, key: str, required: str, settings: Path) -> None:
-    assert re.search(r"\b(?:requires|needs) fresh\b", message, re.IGNORECASE), message
-    assert required.casefold() in message.casefold(), message
-    assert f"crawl.{key}" in hint, hint
+def _assert_recovery_hint(message: str, hint: str, key: str, settings: Path) -> None:
+    credential = {
+        "auth": r"Basic Auth(?: credentials)?",
+        "header": r"sensitive header values",
+        "proxy": r"proxy credentials",
+    }[key]
+    requirement = (
+        rf"(?:Continuing this Crawl|This Crawl|Resume) (?:requires|needs) fresh {credential}"
+        rf"|{credential} must be (?:supplied|provided|given) again"
+        rf"|To (?:continue this Crawl|resume), (?:supply|provide|give) "
+        rf"(?:fresh {credential}|{credential} again)"
+    )
+    sentence = rf"(?:^|[.!?]\s+)(?:{requirement})(?:[.!?]|$)"
+    assert re.search(sentence, message, re.IGNORECASE), message
+    setting_names = re.findall(r"(?<![\w.-])crawl(?:\.[\w-]+)+", hint)
+    assert f"crawl.{key}" in setting_names, hint
     assert str(settings) in hint, hint
     assert re.search(r"\b(?:start|begin) (?:a new|another) Crawl\b", hint, re.IGNORECASE), hint
     assert re.search(r"\blinx crawl\b", hint), hint
@@ -235,13 +246,12 @@ def test_resume_recovery_hint_checks_the_reason_and_action(tmp_path: Path) -> No
     settings = tmp_path / "another workspace" / "openlinx.toml"
     message = "This Crawl needs fresh Basic Auth credentials."
     paraphrase = f"In {settings}, provide crawl.auth. Use linx crawl to begin another Crawl."
-    _assert_recovery_hint(message, paraphrase, "auth", "Basic Auth credentials", settings)
+    _assert_recovery_hint(message, paraphrase, "auth", settings)
     with pytest.raises(AssertionError):
         _assert_recovery_hint(
             "This Crawl needs fresh sensitive header values.",
             paraphrase,
             "auth",
-            "Basic Auth credentials",
             settings,
         )
     with pytest.raises(AssertionError):
@@ -249,9 +259,48 @@ def test_resume_recovery_hint_checks_the_reason_and_action(tmp_path: Path) -> No
             message,
             f"{paraphrase} You can also use linx resume --auth.",
             "auth",
-            "Basic Auth credentials",
             settings,
         )
+
+
+def test_resume_recovery_hint_accepts_an_equivalent_reason(tmp_path: Path) -> None:
+    settings = tmp_path / "another workspace" / "openlinx.toml"
+    _assert_recovery_hint(
+        "Basic Auth must be supplied again.",
+        f"In {settings}, provide crawl.auth. Use linx crawl to begin another Crawl.",
+        "auth",
+        settings,
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "setting"),
+    [
+        pytest.param(
+            "No fresh Basic Auth credentials are needed.", "crawl.auth", id="no-credentials"
+        ),
+        pytest.param(
+            "This Crawl no longer requires fresh Basic Auth credentials.",
+            "crawl.auth",
+            id="negated-requirement",
+        ),
+        pytest.param(
+            "This Crawl needs fresh Basic Auth credentials.", "crawl.header", id="wrong-setting"
+        ),
+        pytest.param(
+            "This Crawl needs fresh Basic Auth credentials.",
+            "crawl.auth_backup",
+            id="setting-prefix",
+        ),
+    ],
+)
+def test_resume_recovery_hint_rejects_an_incorrect_reason_or_setting(
+    tmp_path: Path, message: str, setting: str
+) -> None:
+    settings = tmp_path / "another workspace" / "openlinx.toml"
+    hint = f"In {settings}, provide {setting}. Use linx crawl to begin another Crawl."
+    with pytest.raises(AssertionError):
+        _assert_recovery_hint(message, hint, "auth", settings)
 
 
 @pytest.mark.parametrize("detached", [False, True], ids=["foreground", "background"])

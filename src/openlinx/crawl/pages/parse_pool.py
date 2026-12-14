@@ -104,22 +104,43 @@ def _read_work(tasks: BinaryIO, results: socket.socket) -> None:
 
 
 def worker_limit(platform: str, version: tuple[int, int]) -> int | None:
-    """Keep the Windows worker bound documented for Python before 3.13 (design D1)."""
+    """Return the worker cap for the Windows wait-handle limit before Python 3.13."""
     if platform == "win32" and version < (3, 13):
         return _WINDOWS_WAIT_HANDLES - 1
     return None
 
 
-def default_workers() -> int:
+def worker_count(
+    *,
+    physical: int | None,
+    logical: int | None,
+    available: int | None,
+    platform: str,
+    version: tuple[int, int],
+) -> int:
     """Reserve two cores for the Crawl process, respecting CPU availability and wait handles."""
-    cores = psutil.cpu_count(logical=False) or (os.cpu_count() or 2) // 2
+    cores = physical or (logical or 2) // 2
+    if available is not None:
+        cores = min(cores, available)
+    workers = max(1, cores - 2)
+    cap = worker_limit(platform, version)
+    return workers if cap is None else min(workers, cap)
+
+
+def default_workers() -> int:
+    """Read the CPU counts of the running Crawl process to size its pool."""
+    physical = psutil.cpu_count(logical=False)
+    logical = None if physical else os.cpu_count()
+    available: int | None = None
     if sys.version_info >= (3, 13):
         available = os.process_cpu_count()
-        if available is not None:
-            cores = min(cores, available)
-    workers = max(1, cores - 2)
-    cap = worker_limit(sys.platform, (sys.version_info.major, sys.version_info.minor))
-    return workers if cap is None else min(workers, cap)
+    return worker_count(
+        physical=physical,
+        logical=logical,
+        available=available,
+        platform=sys.platform,
+        version=(sys.version_info.major, sys.version_info.minor),
+    )
 
 
 def _reap(process: BaseProcess, clock: SystemClock) -> None:
@@ -175,7 +196,7 @@ class PoolExecutor:
         self.workers = workers
         limit = worker_limit(sys.platform, (sys.version_info.major, sys.version_info.minor))
         if self.workers < 1 or (limit is not None and self.workers > limit):
-            raise ValueError(
+            raise RuntimeError(
                 f"{self.workers} parse workers: the pool runs at least 1"
                 + ("" if limit is None else f" and at most {limit} here")
             )
@@ -524,7 +545,7 @@ class PoolExecutor:
             return
         name = worker.process.name
         worker.process.kill()
-        # Never replaced: a replacement would wait as long (design D1).
+        # Fail the pool at the readiness deadline to bound the wait for a worker.
         self._break(
             WorkerStartError(
                 f"The parse worker {name} was not ready within {self._ready_deadline} s."
@@ -584,7 +605,8 @@ class PoolExecutor:
         if worker in self._ready:
             self._ready.remove(worker)
         else:
-            # It would end the same way again: never replaced (design D1).
+            # A startup failure can recur with the same snapshot. Breaking the pool leaves
+            # retirement to release the worker's resources.
             self._break(WorkerStartError(f"The parse worker {name} ended before it was ready."))
         timer = self._readiness.pop(worker, None)
         if timer is not None:

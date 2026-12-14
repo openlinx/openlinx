@@ -19,19 +19,20 @@ from openlinx.cli.options import (
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.paging import Page
 from openlinx.output.writer import Format
-from openlinx.services import query
+from openlinx.services.query import PAGE_FIELDS, PAGES, QueryRequest
+from openlinx.services.query import pages as query_pages
 from openlinx.store.records import LATEST
 
 
 @command_meta(
-    name=query.PAGES,
+    name=PAGES,
     output="list",
     formats=[Format.JSON, Format.JSONL, Format.TABLE],
-    fields=query.PAGE_FIELDS,
+    fields=PAGE_FIELDS,
     examples=[
-        Example(f"{COMMAND_NAME} {query.PAGES} --fields address,title_1", "List Page titles."),
+        Example(f"{COMMAND_NAME} {PAGES} --fields address,title_1", "List Page titles."),
         Example(
-            f"{COMMAND_NAME} {query.PAGES} --sort crawl_depth,-word_count",
+            f"{COMMAND_NAME} {PAGES} --sort crawl_depth,-word_count",
             "Sort by Crawl Depth, then by decreasing word count.",
         ),
     ],
@@ -47,9 +48,7 @@ def pages(
     sort: SortOpt = None,
 ) -> Page:
     """List the Pages of a Crawl."""
-    request = query.QueryRequest(
-        cwd=Path.cwd(), home=Path.home(), workspace=workspace_dir, crawl=crawl
-    )
-    return query.pages(
+    request = QueryRequest(cwd=Path.cwd(), home=Path.home(), workspace=workspace_dir, crawl=crawl)
+    return query_pages(
         request, limit=limit, cursor=cursor, fields=fields, where=where, sort=sort_keys(sort)
     )

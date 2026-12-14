@@ -5,9 +5,8 @@ from typing import Annotated, Any, cast
 
 import typer
 
-from openlinx.cli.crawl import _rate
 from openlinx.cli.meta import Example, command_meta
-from openlinx.cli.options import CrawlOpt, FormatOpt, OptionMeta, WorkspaceOpt
+from openlinx.cli.options import CrawlOpt, FormatOpt, OptionMeta, WorkspaceOpt, validate_rate
 from openlinx.cli.runner import Invocation
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import SECRETS_REQUIRED
@@ -37,7 +36,9 @@ def resume(
     ] = None,
     rate: Annotated[
         float | None,
-        typer.Option("--rate", callback=_rate, help="Change request starts per second per host."),
+        typer.Option(
+            "--rate", callback=validate_rate, help="Change request starts per second per host."
+        ),
         OptionMeta(diagnostic_key="crawl.rate"),
     ] = None,
     detach: Annotated[

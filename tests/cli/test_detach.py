@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 import time
 from collections import Counter
 from collections.abc import Sequence
@@ -327,3 +328,61 @@ def test_detach_stop_and_resume_across_processes(background_handover: _HandOff) 
     assert background_handover.final_status["state"] == "completed"
     assert background_handover.pages == background_handover.expected_pages
     assert background_handover.events.count("crawl_started") == 2
+
+
+@pytest.mark.parametrize("selection", ["id", "path", "symlink"])
+def test_detached_resume_appends_to_the_selected_crawl_log(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, tmp_path: Path, selection: str
+) -> None:
+    site = fixture_site(
+        Site({"/": Page(body='<a href="/more">More</a>'), "/more": Page(body="<p>More</p>")})
+    )
+    initial = _result(run_cli_process("crawl", site.url("/"), "--max-urls", "1", "--detach"))
+    crawl_id = initial["crawl_id"]
+    file = Path(initial["crawl_file"]).resolve(strict=True)
+    log = file.with_name(f"{crawl_id}.log")
+    assert Path(initial["log_file"]) == log
+    await_end(file, "stopped")
+    _wait_for(log, '"state":"stopped"')
+    original_log = log.read_bytes()
+    assert _events(log).count("crawl_started") == 1
+
+    alias_dir = tmp_path / "elsewhere"
+    alias_dir.mkdir()
+    reference = crawl_id if selection == "id" else str(file)
+    if selection == "symlink":
+        alias = alias_dir / "selected.sqlite"
+        try:
+            alias.symlink_to(file)
+        except OSError as error:
+            if sys.platform == "win32" and getattr(error, "winerror", None) == 1314:
+                pytest.skip("Windows denied file symlink creation (ERROR_PRIVILEGE_NOT_HELD)")
+            raise
+        reference = str(alias)
+
+    stopped = _result(run_cli_process("status", "--crawl", reference))
+    resumed = _result(
+        run_cli_process("resume", "--crawl", reference, "--max-urls", "3", "--detach")
+    )
+    await_end(file, "completed")
+    _wait_for(Path(resumed["log_file"]), '"state":"completed"')
+    completed = _result(run_cli_process("status", "--crawl", reference))
+
+    assert (stopped["crawl_id"], resumed["crawl_id"], completed["crawl_id"]) == (crawl_id,) * 3
+    assert resumed["run"] == 2
+    assert query(file, "SELECT id, detached, end_state FROM crawl_runs ORDER BY id") == [
+        (1, 1, "stopped"),
+        (2, 1, "completed"),
+    ]
+    assert query(file, "SELECT url, status_code FROM urls ORDER BY url") == [
+        (site.url("/"), 200),
+        (site.url("/more"), 200),
+    ]
+    assert log.read_bytes().startswith(original_log)
+    assert (
+        stopped["log_file"],
+        resumed["log_file"],
+        completed["log_file"],
+        _events(log).count("crawl_started"),
+        (alias_dir / log.name).exists(),
+    ) == (str(log), str(log), str(log), 2, False)

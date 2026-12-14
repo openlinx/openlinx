@@ -4,7 +4,7 @@ import difflib
 import re
 import sys
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -74,11 +74,12 @@ class Settings:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _FileProblem:
     key: Key
     source_key: Key
     message: str
+    suggestion: Key | None = None
 
 
 @dataclass(frozen=True)
@@ -123,7 +124,7 @@ def load_settings(
     # Use the same root keys when validating the overrides and attributing an error.
     overrides = InitSettingsSource(root_model, dict(flags))() if flags else {}
     source_roots = InitSettingsSource(root_model, {key: key for key in file_values})()
-    problems, hint = _conflicting_file_tables(file_values, source_roots, fields)
+    problems = _conflicting_file_tables(file_values, source_roots, fields)
     canonical_roots = {original: canonical for canonical, original in source_roots.items()}
     if unrecovered and overrides:
         # A proven valid integer needs no exact conversion if the caller replaces it.
@@ -162,18 +163,14 @@ def load_settings(
             raise refused from error
 
     if validation_error is not None:
-        problems.extend(
-            _FileProblem(detail["loc"], _source_path(detail["loc"], source_roots), detail["msg"])
-            for detail in validation_error.errors()
-        )
-        hint = _suggestion(validation_error, root_model) or hint
+        problems.extend(_validation_problems(validation_error, root_model, source_roots))
     if unrecovered:
         diagnosed = tuple(problem.source_key for problem in problems)
         problems.extend(
             _FileProblem(
-                _source_path(integer.source_key, canonical_roots),
-                integer.source_key,
-                "The decimal integer exceeds this Python process's conversion limit.",
+                key=_source_path(integer.source_key, canonical_roots),
+                source_key=integer.source_key,
+                message="The decimal integer exceeds this Python process's conversion limit.",
             )
             for integer in unrecovered
             if not any(integer.source_key[: len(location)] == location for location in diagnosed)
@@ -186,7 +183,7 @@ def load_settings(
         settings_file,
         "is invalid",
         [{"key": format_toml_key(problem.key), "message": problem.message} for problem in problems],
-        hint=hint,
+        hint=_file_hint(problems),
     ) from validation_error
 
 
@@ -210,12 +207,11 @@ def _conflicting_file_tables(
     file_values: dict[str, Any],
     source_roots: Mapping[str, str],
     fields: Mapping[str, tuple[Table, Any]],
-) -> tuple[list[_FileProblem], str | None]:
+) -> list[_FileProblem]:
     selected = {
         name.lower(): (name, original) for name, original in source_roots.items() if name in fields
     }
     problems: list[_FileProblem] = []
-    hint = None
     for spelling, value in file_values.items():
         match = selected.get(spelling.lower())
         if match is None or spelling == match[1]:
@@ -223,18 +219,33 @@ def _conflicting_file_tables(
         name, first = match
         key = (spelling,)
         message = f"Settings tables [{first}] and [{spelling}] differ only in letter case."
-        problems.append(_FileProblem(key, key, message))
+        problems.append(_FileProblem(key=key, source_key=key, message=message))
         # The settings source would discard this table. Report its own bad keys too.
         table = fields[name][0]
         try:
             TypeAdapter(table).validate_python(value)
         except ValidationError as error:
-            for detail in error.errors():
-                path = (spelling, *detail["loc"])
-                problems.append(_FileProblem(path, path, detail["msg"]))
-            if hint is None:
-                hint = _suggestion(error, table, prefix=key)
-    return problems, hint
+            problems.extend(_validation_problems(error, table, {}, prefix=key))
+    return problems
+
+
+def _validation_problems(
+    error: ValidationError,
+    model: Table,
+    source_roots: Mapping[str, str],
+    *,
+    prefix: Key = (),
+) -> Iterator[_FileProblem]:
+    for detail in error.errors(include_input=False):
+        location = detail["loc"]
+        key = (*prefix, *location)
+        match = _closest_field(location, model) if detail["type"] == "extra_forbidden" else None
+        yield _FileProblem(
+            key=key,
+            source_key=_source_path(key, source_roots),
+            message=detail["msg"],
+            suggestion=(*key[:-1], match) if match is not None else None,
+        )
 
 
 def _parse_toml(source: str, path: Path) -> dict[str, Any]:
@@ -421,22 +432,27 @@ def _line(error: tomllib.TOMLDecodeError) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _suggestion(
-    error: ValidationError, root_model: Table, prefix: tuple[str, ...] = ()
-) -> str | None:
-    for problem in error.errors():
-        if problem["type"] != "extra_forbidden":
+def _file_hint(problems: list[_FileProblem]) -> str | None:
+    hints = []
+    for problem in problems:
+        if problem.suggestion is None:
             continue
-        *parents, unknown = (str(part) for part in problem["loc"])
-        model: Any = root_model
-        for part in parents:
-            # A keyed table's part is an entry's name: the next level is the entry model.
-            entry = keyed_entry(model)
-            model = entry if entry is not None else _toml_fields(model)[part].annotation
-        matches = difflib.get_close_matches(unknown, list(_toml_fields(model)), n=1)
-        if matches:
-            return f"Did you mean {'.'.join([*prefix, *parents, matches[0]])}?"
-    return None
+        replacement = format_toml_key(problem.suggestion)
+        if len(problems) == 1:
+            return f"Did you mean {replacement}?"
+        hints.append(f"For {format_toml_key(problem.key)}, did you mean {replacement}?")
+    return " ".join(hints) or None
+
+
+def _closest_field(path: Key, root_model: Table) -> str | None:
+    *parents, unknown = path
+    model: Any = root_model
+    for part in parents:
+        # A keyed table's part is an entry's name: the next level is the entry model.
+        entry = keyed_entry(model)
+        model = entry if entry is not None else _toml_fields(model)[str(part)].annotation
+    matches = difflib.get_close_matches(str(unknown), list(_toml_fields(model)), n=1)
+    return matches[0] if matches else None
 
 
 def _toml_fields(model: type[BaseModel]) -> dict[str, FieldInfo]:

@@ -202,9 +202,13 @@ def url_host(url: NormalizedUrl) -> str:
 
 
 def host_key(url: NormalizedUrl) -> str:
-    """The host as the Scope and the per-host limits compare it: a trailing dot names the
-    same server."""
-    return url_host(url).removesuffix(".")
+    """The host as the Scope and per-host limits compare it."""
+    return hostname_key(url_host(url))
+
+
+def hostname_key(host: str) -> str:
+    """Compare normalized host names ignoring one trailing DNS root dot."""
+    return host.removesuffix(".")
 
 
 def url_origin(url: NormalizedUrl) -> str:

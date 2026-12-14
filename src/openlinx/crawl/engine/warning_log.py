@@ -4,10 +4,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from openlinx.crawl.urls import NormalizedUrl
-from openlinx.output.codes import warning_policy_for
+from openlinx.crawl.urls import NormalizedUrl, hostname_key
+from openlinx.output.codes import ROBOTS_UNREACHABLE, warning_policy_for
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.output.reporter import Reporter
+
+
+def _warning_key(diagnostic: Diagnostic, detail: str) -> tuple[str, object]:
+    value: object = diagnostic.details.get(detail)
+    if diagnostic.code == ROBOTS_UNREACHABLE.code and isinstance(value, str):
+        # Both new and recorded warnings carry the spelling from the Origin.
+        value = hostname_key(value)
+    return diagnostic.code, value
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +59,7 @@ class WarningLog:
         elif policy.kept == "counted":
             self._counted[diagnostic.code] = (index, details["count"])
         elif policy.once_per is not None:
-            self._written[diagnostic.code, details.get(policy.once_per)] = index
+            self._written[_warning_key(diagnostic, policy.once_per)] = index
 
     @property
     def warnings(self) -> tuple[Diagnostic, ...]:
@@ -103,7 +111,7 @@ class WarningLog:
         policy = warning_policy_for(diagnostic.code)
         if policy is None or policy.once_per is None:
             return self._keep(diagnostic)
-        key = (diagnostic.code, diagnostic.details.get(policy.once_per))
+        key = _warning_key(diagnostic, policy.once_per)
         index = self._written.get(key)
         if index is None:
             index = self._written[key] = self._keep(diagnostic)
