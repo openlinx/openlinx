@@ -41,7 +41,7 @@ linx commands --format jsonl
 stdout stays empty, the exit code is 2, and stderr has:
 
 ```json
-{"level":"error","code":"invalid_value","message":"This Command has no jsonl format.","hint":"Use --format with one of: json, table.","details":{}}
+{"level":"error","code":"invalid_value","message":"This Command has no jsonl format.","hint":"Use --format with one of: json, table.","details":{"accepted":["json","table"]}}
 ```
 
 An unknown format, such as `--format xml`, is `invalid_value` too.
@@ -56,7 +56,7 @@ Every Command has an output kind, and the kind decides the formats the Command c
 | `list` | the paging envelope `{total, items, next_cursor}` | `json`, `jsonl`, `table` |
 | `rows` | a stream of rows, such as an export | `jsonl` |
 
-Use `linx commands` for the formats each Command offers. CSV is planned for v0.2.
+Use `linx commands` or the Command's `--help` to see which formats it offers. CSV is planned for v0.2.
 
 - **`json`:** compact JSON, no whitespace between tokens, then `\n`.
 - **`jsonl` (JSON Lines):** one compact JSON object per line, each followed by `\n`. For a list it is one line per item, without the envelope. For rows it is one line per row, written and flushed as soon as the row is made, so a reader can process a long export while it runs.

@@ -1,16 +1,25 @@
 """Adapt Workspace creation to the init Command."""
 
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import typer
 
 from openlinx.cli.meta import Example, command_meta
-from openlinx.cli.options import FormatOpt, WorkspaceOpt
+from openlinx.cli.options import GLOBAL, FormatOpt
 from openlinx.cli.runner import Invocation
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.writer import Format
 from openlinx.services.workspace import InitRequest, init_workspace
+
+InitWorkspaceOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--workspace",
+        help="Folder to initialise as a Workspace. Defaults to the current folder.",
+    ),
+    GLOBAL,
+]
 
 
 @command_meta(
@@ -25,7 +34,9 @@ from openlinx.services.workspace import InitRequest, init_workspace
     ],
 )
 def init(
-    ctx: typer.Context, workspace_dir: WorkspaceOpt = None, output_format: FormatOpt = Format.JSON
+    ctx: typer.Context,
+    workspace_dir: InitWorkspaceOpt = None,
+    output_format: FormatOpt = Format.JSON,
 ) -> dict[str, Any]:
     """Make the current folder, or the --workspace folder, a Workspace.
 

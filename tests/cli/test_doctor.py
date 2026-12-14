@@ -1,8 +1,10 @@
 """Exercise Doctor's CLI adapter with measured checks as they are added."""
 
 import json
+import os
 import platform
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -11,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.cli import CLI_PROCESS_TIMEOUT, run_cli
+from tests.support.cli import CLI_PROCESS_TIMEOUT, run_cli, run_cli_process
 from tests.support.processes import python_command
 from tests.support.project import project_version
 
@@ -44,6 +46,36 @@ def test_version_of_the_installed_package(doctor_url: str) -> None:
     assert package["status"] == "ok"
     assert package["details"]["version"] == version.stdout.decode().split()[-1]
     assert Path(package["details"]["location"]) == Path(installed.origin).resolve().parent
+
+
+def test_a_missing_psutil_extension_keeps_the_complete_doctor_report(
+    doctor_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installed = find_spec("psutil")
+    assert installed is not None
+    assert installed.origin is not None
+    # Let the child import the real psutil Python files with its native extension missing.
+    shutil.copytree(
+        Path(installed.origin).parent,
+        tmp_path / "psutil",
+        ignore=shutil.ignore_patterns("*.so", "*.pyd", "__pycache__"),
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path), prepend=os.pathsep)
+
+    result = run_cli_process("doctor", "--url", doctor_url)
+
+    assert result.exit_code == 1
+    report = result.json()
+    assert report["status"] == "fail"
+    assert report["counts"] == {"ok": 9, "warn": 1, "fail": 1}
+    assert len(report["checks"]) == 11
+    (failed,) = [check for check in report["checks"] if check["status"] == "fail"]
+    assert failed["id"] == "package"
+    assert "psutil" in failed["message"]
+    assert failed["hint"] == "uv tool install --python 3.14 --reinstall openlinx"
+    (error,) = result.stderr_json_lines()
+    assert error["code"] == "doctor_checks_failed"
+    assert "package" in error["message"]
 
 
 def test_sqlite_version_is_reported(doctor_url: str) -> None:

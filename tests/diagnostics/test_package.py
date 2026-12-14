@@ -14,12 +14,14 @@ def test_missing_compiled_dependency() -> None:
         import_errors={
             "selectolax.lexbor": "DLL load failed",
             "msgspec": "No module named 'msgspec'",
+            "psutil": "DLL load failed",
         },
     )
 
     assert check.status == "fail"
     assert "selectolax.lexbor" in check.message
     assert "msgspec" in check.message
+    assert "psutil" in check.message
     assert check.hint == "uv tool install --python 3.14 --reinstall openlinx"
 
 

@@ -27,7 +27,7 @@ class HookFailure(msgspec.Struct, frozen=True, kw_only=True):
     error_type: str
     text: str
     truncated: bool
-    # `<file>:<line>`; None when no frame of the error is in the hook's own file.
+    # `<file>:<line>` when the hook's file and a matching frame are available.
     at: str | None = None
 
     def details(self, redact: _Redactor) -> dict[str, str]:
@@ -38,19 +38,23 @@ class HookFailure(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def hook_failure(hook: str, function: Callable[..., object], error: BaseException) -> HookFailure:
-    """Called inside the hook's except clause, so reading the error must never raise: a hook's
-    failure costs only its rows or output (020-add-crawl-core D16)."""
+    """Keep the original hook error even when its text or location is unavailable."""
     error_type = type(error).__name__
     try:
         text = str(error)
     except Exception:
         text = f"<{error_type} that cannot be printed>"
+    try:
+        at = _raised_at(function, error)
+    except Exception:
+        # A callable's metadata can run extension code via descriptors.
+        at = None
     return HookFailure(
         hook=hook,
         error_type=error_type,
         text=text[:_CARRIED],
         truncated=len(text) > _CARRIED,
-        at=_raised_at(function, error),
+        at=at,
     )
 
 

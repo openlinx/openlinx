@@ -13,14 +13,19 @@ from typing import Any
 
 from msgspec import DecodeError
 from msgspec.json import Decoder
-from sqlalchemy import Connection, Integer, bindparam, func, insert, select, update
+from sqlalchemy import Connection, Integer, bindparam, func, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from openlinx import __version__
 from openlinx.file_open import create_file_no_follow
 from openlinx.json_numbers import decode_json_object
 from openlinx.naming import COMMAND_NAME
-from openlinx.output.codes import CRAWL_FILE_INVALID, CRAWL_ID_TAKEN, WORKSPACE_NOT_WRITABLE
+from openlinx.output.codes import (
+    CRAWL_FILE_INVALID,
+    CRAWL_ID_TAKEN,
+    MAX_URLS_REACHED,
+    WORKSPACE_NOT_WRITABLE,
+)
 from openlinx.output.diagnostics import Diagnostic, OpenLinxError, decode_recorded_warnings
 from openlinx.store.claim import claim_writer
 from openlinx.store.connections import connect, not_writable_name, opening
@@ -118,6 +123,23 @@ _RUN_END = (
 _RUN_END_WITH_STATUS = _RUN_END.values(
     stop_reason=bindparam("reason"), error=bindparam("error"), paused_since=None
 )
+
+# Keep the recorded order and JSON values of the other diagnostics.
+_DROP_LIMIT_WARNING = text(
+    """
+    UPDATE crawl
+    SET warnings = (
+        SELECT json_group_array(json(value)) FROM (
+            SELECT value FROM json_each(crawl.warnings)
+            WHERE json_extract(value, '$.code') IS NOT :code
+            ORDER BY key
+        )
+    )
+    WHERE EXISTS (
+        SELECT 1 FROM json_each(crawl.warnings) WHERE json_extract(value, '$.code') = :code
+    )
+    """
+).bindparams(code=MAX_URLS_REACHED.code)
 
 _SUMMARY = select(
     crawl.c.state,
@@ -326,7 +348,7 @@ def _check_health_columns(connection: Connection, path: Path) -> None:
 def record_continue(
     config: Mapping[str, Any], at: datetime, *, run_pid: int | None = None
 ) -> Callable[[Connection], int | None]:
-    """Restore the Crawl to running and requeue; with an owning PID, record the run too."""
+    """Restore the Crawl to running, clear its previous limit warning and requeue it."""
     if run_pid is not None:
         admission = admit_continue(config, at, run_pid=run_pid)
         return lambda connection: admission(connection).run_id
@@ -334,6 +356,7 @@ def record_continue(
     def unit(connection: Connection) -> None:
         set_state(connection, "running", at)
         connection.execute(update(crawl).values(config=dict(config)))
+        connection.execute(_DROP_LIMIT_WARNING)
         requeue_for_a_continue(connection)
 
     return unit

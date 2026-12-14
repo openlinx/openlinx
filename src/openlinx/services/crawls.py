@@ -4,11 +4,12 @@ import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from openlinx.clock import Clock
 from openlinx.output.reporter import Reporter
-from openlinx.store.ids import Choice, is_crawl_id
+from openlinx.store.ids import Choice, format_start_second, is_crawl_id, start_second
 from openlinx.store.records import CrawlFile, NewCrawl
 
 if TYPE_CHECKING:
@@ -37,6 +38,7 @@ def create_crawl_with_admission(
     *,
     seed: "Unit[int] | None" = None,
     chosen_id: str | None = None,
+    reserved_at: datetime | None = None,
 ) -> Iterator[tuple[CrawlFile, "RunAdmission"]]:
     """Return the published run and its snapshot while retaining the writer claim."""
     # Imported here: sqlalchemy stays off the CLI startup path.
@@ -44,15 +46,25 @@ def create_crawl_with_admission(
     from openlinx.store.journal import choose_journal_mode
     from openlinx.store.redaction import redact
 
+    if chosen_id is None:
+        if reserved_at is not None:
+            raise TypeError("A reservation time requires a chosen Crawl id.")
+    elif (
+        reserved_at is None
+        or reserved_at.utcoffset() is None
+        or not is_crawl_id(chosen_id)
+        or start_second(chosen_id) != format_start_second(reserved_at)
+    ):
+        raise TypeError("The chosen Crawl id must match its UTC reservation time.")
+
     # Before anything is written: no part of the crawl file may hold a secret.
     redacted = redact(request.command_argv, request.config, request.secret_names)
     request = replace(request, command_argv=redacted.command_argv, config=redacted.config)
     journal = choose_journal_mode(request.journal_setting, request.workspace.data_dir)
-    # Read once: the id and crawl.started_at must name the same instant.
-    if chosen_id is not None and not is_crawl_id(chosen_id):
-        raise TypeError("The chosen Crawl id is invalid.")
+    # Use the same instant for both kinds of ids and the persisted start time.
+    started_at = reserved_at if reserved_at is not None else clock.now()
     with create_crawl_file(
-        request, clock.now(), choice, journal, seed=seed, chosen_id=chosen_id
+        request, started_at, choice, journal, seed=seed, chosen_id=chosen_id
     ) as (
         crawl_file,
         confirmed,

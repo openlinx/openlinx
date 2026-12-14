@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 
 import msgspec
 import pytest
@@ -28,6 +28,7 @@ from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.fetch.fetcher import FetchResult
 from openlinx.crawl.pages.preparation import (
     Extractor,
+    InProcessExecutor,
     PageInput,
     PageSettings,
     extractor,
@@ -1623,3 +1624,82 @@ def test_a_failing_handler_object_names_the_line_of_its_call(
     assert details["at"] == (
         f"tests/crawl/test_hooks.py:{_RequiredHeader.__call__.__code__.co_firstlineno + 2}"
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _HandlerWithUnavailableMetadata:
+    read_code: Callable[[], Never]
+
+    @property
+    def __code__(self) -> Never:
+        self.read_code()
+
+    def __call__(self, result: UrlResult) -> tuple[Seen, ...]:
+        if result.url.endswith("/boom"):
+            raise ValueError("could not handle response")
+        return _seen(result)
+
+
+def test_unavailable_handler_metadata_preserves_the_original_failure(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(BOOM_SITE)
+
+    def unavailable() -> Never:
+        raise RuntimeError("could not read handler metadata")
+
+    handle = _HandlerWithUnavailableMetadata(unavailable)
+    hooks = Hooks(handlers=(handler("example", handle, _write_seen),))
+
+    result = crawl_result(server.url("/"), hooks, pages=InProcessExecutor)
+
+    row = crawl_row(result.crawl_file)
+    assert result.summary.state == row["state"] == "completed"
+    (warning,) = result.warnings
+    assert warning.code == "handler_failed"
+    assert "example (ValueError)" in warning.message
+    assert warning.details == {
+        "count": 1,
+        "first_url": server.url("/boom"),
+        "error": "could not handle response",
+    }
+    assert json.loads(row["warnings"]) == [warning.to_json()]
+    assert query(
+        result.crawl_file,
+        "SELECT urls.url, urls.fetch_state, test_seen.state FROM urls "
+        "LEFT JOIN test_seen ON urls.id = test_seen.url_id "
+        "WHERE urls.url IN (?, ?) ORDER BY urls.url",
+        [server.url("/boom"), server.url("/ok")],
+    ) == [
+        (server.url("/boom"), "fetched", None),
+        (server.url("/ok"), "fetched", "fetched"),
+    ]
+
+
+def test_cancellation_during_handler_diagnostics_leaves_the_url_queued(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(BOOM_SITE)
+    stop = StopSignal()
+
+    def cancelled() -> Never:
+        stop.set("requested")
+        raise asyncio.CancelledError
+
+    handle = _HandlerWithUnavailableMetadata(cancelled)
+    hooks = Hooks(handlers=(handler("example", handle, _write_seen),))
+
+    result = crawl_result(server.url("/"), hooks, pages=InProcessExecutor, stop=stop)
+
+    row = crawl_row(result.crawl_file)
+    assert (row["state"], row["stop_reason"], json.loads(row["warnings"])) == (
+        "stopped",
+        "requested",
+        [],
+    )
+    assert not result.warnings
+    assert query(
+        result.crawl_file,
+        "SELECT fetch_state FROM urls WHERE url = ?",
+        [server.url("/boom")],
+    ) == [("queued",)]

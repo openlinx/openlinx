@@ -312,6 +312,53 @@ def test_an_empty_table_given_with_the_settings_that_is_not_registered_names_it(
 @pytest.mark.parametrize(
     ("flags", "key"),
     [
+        pytest.param({"_case_sensitive": {"level": "high"}}, "_case_sensitive", id="option"),
+        pytest.param({"_case_sensitive": {}}, "_case_sensitive", id="empty-option"),
+        pytest.param({"_build_sources": {}}, "_build_sources", id="source-option"),
+        pytest.param({"CRAWL": {"concurrency": 0}}, "crawl.concurrency", id="uppercase-root"),
+        pytest.param(
+            {"_case_sensitive": {}, "CRAWL": {"concurrency": 0}},
+            "crawl.concurrency",
+            id="field-order",
+        ),
+    ],
+)
+@pytest.mark.parametrize("file_invalid", [False, True], ids=["no-file", "invalid-file"])
+def test_a_service_input_is_validated_as_settings(
+    temp_workspace: TempWorkspace,
+    flags: dict[str, dict[str, object]],
+    key: str,
+    file_invalid: bool,
+) -> None:
+    if file_invalid:
+        (temp_workspace.root / "openlinx.toml").write_bytes(b"crawl.max_depth = -1\n")
+
+    with pytest.raises(OpenLinxError) as refused:
+        plan_crawl(_given(temp_workspace, flags))
+
+    assert (refused.value.code, refused.value.exit_code, refused.value.diagnostic.details) == (
+        "invalid_value",
+        2,
+        {"key": key},
+    )
+
+
+@pytest.mark.parametrize("table", ["crawl", "CRAWL"])
+def test_a_service_override_keeps_the_other_file_settings(
+    temp_workspace: TempWorkspace, table: str
+) -> None:
+    (temp_workspace.root / "openlinx.toml").write_bytes(
+        b"[crawl]\nconcurrency = 2\nmax_depth = 3\n"
+    )
+
+    plan = plan_crawl(_given(temp_workspace, {table: {"concurrency": 5}}))
+
+    assert (plan.settings.concurrency, plan.settings.max_depth) == (5, 3)
+
+
+@pytest.mark.parametrize(
+    ("flags", "key"),
+    [
         ({"crawl_rules": {}}, "crawl_rules"),
         ({"crawl_rules": {}, "crawl": {"concurrency": 0}}, "crawl.concurrency"),
     ],

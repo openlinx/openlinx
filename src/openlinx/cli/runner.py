@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 import typer
 from typer.core import TyperCommand, TyperGroup, TyperOption
 
-from openlinx.cli.click_compat import Command, MissingParameter, NoSuchOption
+from openlinx.cli.click_compat import Command, MissingParameter, NoSuchOption, Parameter
 from openlinx.cli.click_compat import Context as ClickContext
 from openlinx.cli.click_compat import UsageError as ClickUsageError
 from openlinx.cli.meta import formats_hint, meta_of
@@ -51,7 +51,34 @@ class Invocation:
     background: "DetachedChild | None" = None
 
 
+def utf8_help_option(option: TyperOption | None) -> TyperOption | None:
+    """Keep Typer's generated help option and use the CLI's binary writer."""
+    if option is not None:
+        option.callback = _write_help
+    return option
+
+
+def _write_help(ctx: ClickContext, _param: Parameter, value: bool) -> None:
+    if value and not ctx.resilient_parsing:
+        invocation: Invocation = ctx.obj
+        # Flush while Click can still handle a closed output pipe.
+        invocation.output.text(ctx.get_help() + "\n", flush=True)
+        ctx.exit()
+
+
 class OpenLinxCommand(TyperCommand):
+    def __init__(self, name: str | None, **kwargs: Any) -> None:
+        super().__init__(name, **kwargs)
+        meta = meta_of(self.callback) if self.callback is not None else None
+        if meta is not None:
+            for param in self.params:
+                if isinstance(param, TyperOption) and param.name == FORMAT_PARAMETER:
+                    # The parser knows every format. Help lists the choices of this Command.
+                    param.metavar = f"<{'|'.join(meta.formats)}>"
+
+    def get_help_option(self, ctx: ClickContext) -> TyperOption | None:
+        return utf8_help_option(super().get_help_option(ctx))
+
     def invoke(self, ctx: ClickContext) -> Any:
         # This runs only after Click selects and parses a leaf Command.
         meta = meta_of(self.callback) if self.callback is not None else None
@@ -76,6 +103,9 @@ class OpenLinxCommand(TyperCommand):
 class OpenLinxGroup(TyperGroup):
     # Set by build_app on a subclass per app, so tests never share a registry.
     settings_tables: SettingsTables
+
+    def get_help_option(self, ctx: ClickContext) -> TyperOption | None:
+        return utf8_help_option(super().get_help_option(ctx))
 
     def main(
         self,
@@ -139,14 +169,14 @@ class OpenLinxGroup(TyperGroup):
             elif (
                 command == "resume"
                 and isinstance(error, NoSuchOption)
-                and any(
-                    error.option_name in (*param.opts, *param.secondary_opts)
-                    for param in self.commands["crawl"].params
-                    if isinstance(param, TyperOption)
-                )
+                and (option := _option_by_flag(self.commands["crawl"], error.option_name))
+                is not None
             ):
+                key = option.diagnostic_key or option.setting
                 failure = OpenLinxError(
-                    OVERRIDE_NOT_ALLOWED, f"{error.option_name} cannot be changed on resume."
+                    OVERRIDE_NOT_ALLOWED,
+                    f"{error.option_name} cannot be changed on resume.",
+                    details={"key": key} if key is not None else None,
                 )
             else:
                 failure = OpenLinxError(
@@ -252,22 +282,32 @@ def _internal_error() -> OpenLinxError:
 
 def _invalid_value(error: typer.BadParameter, command: str | None) -> OpenLinxError:
     extra = _option_of_error(error)
+    if extra is not None and extra.diagnostic_key is not None:
+        # Click's conversion error can contain the supplied token verbatim.
+        return OpenLinxError(
+            INVALID_VALUE,
+            f"Invalid value for {extra.diagnostic_key}.",
+            hint=_command_help_hint(command) if command is not None else None,
+            details={"key": extra.diagnostic_key},
+        )
     # The shape of a value refused when given to a service: its setting's key.
     details: dict[str, Any] = (
         {} if extra is None or extra.setting is None else {"key": extra.setting}
     )
-    hint = None
     if error.param is not None and error.param.name == FORMAT_PARAMETER and error.ctx is not None:
         callback = error.ctx.command.callback
         meta = meta_of(callback) if callback is not None else None
         if meta is not None:
-            hint = formats_hint(meta)
+            # The parser's message would list all formats, including ones this Command refuses.
             details["accepted"] = list(meta.formats)
+            return OpenLinxError(
+                INVALID_VALUE, "Unknown --format value.", hint=formats_hint(meta), details=details
+            )
     option_hint = extra.invalid_hint if extra is not None else None
     return OpenLinxError(
         INVALID_VALUE,
         error.format_message(),
-        hint=hint or option_hint or _usage_hint(error, command),
+        hint=option_hint or _usage_hint(error, command),
         details=details,
     )
 
@@ -299,6 +339,17 @@ def _option_of_error(error: typer.BadParameter) -> OptionMeta | None:
             extra
             for param, extra in options_with_meta(error.ctx.command)
             if param.name == error.param.name
+        ),
+        None,
+    )
+
+
+def _option_by_flag(command: Command, flag: str) -> OptionMeta | None:
+    return next(
+        (
+            extra
+            for param, extra in options_with_meta(command)
+            if flag in (*param.opts, *param.secondary_opts)
         ),
         None,
     )

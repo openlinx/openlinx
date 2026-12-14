@@ -15,6 +15,25 @@ Terms follow [CONTEXT.md](../CONTEXT.md). Test names use them too ("section craw
 
 Work in **vertical slices**, one scenario at a time from test to code. Never write all the tests first and all the code afterwards.
 
+### Release scenario evidence
+
+Run the scenario coverage command on the [085 release specification](../openspec/changes/085-add-release/specs/release/spec.md)
+with `--release 0.1`. Every row must identify its [085 task](../openspec/changes/085-add-release/tasks.md).
+The checker reports the following three external scenarios as `missing` and exits 1.
+Reconcile those rows with the evidence below. Investigate any other `missing` row,
+any `twice` row or any absent task number.
+
+| Task | External scenario | Evidence to review |
+|---|---|---|
+| 3.2 | Windows runs the installed console script | Keep the Windows smoke log with the source commit, run and attempt, wheel SHA-256, installation path containing a space, successful exit and version output. |
+| 3.3 | Doctor passes from the installed wheel | Keep all three native smoke logs for the same source and wheel SHA-256. Check the installed version, Doctor's exit and zero failed checks on the loopback fixture. |
+| 1.1 | The scale record covers the full-pipeline Crawl | Review the measured tree and fixture results in [the full-pipeline HTTP qualification](benchmarks.md#v01-full-pipeline-http-qualification) against task 1.1. |
+
+Store the native logs with the [candidate evidence](releasing.md#pin-and-rehearse-the-candidate).
+A `covered` row confirms that a matching test was collected. The workflow tests for
+tasks 3.1, 5.1 and 5.2 exercise local checks. Task 5.4 still requires evidence for the
+approved revision, including the native runs and the authorized release checks.
+
 ## Seams
 
 A seam is a public interface where behaviour is observed without reaching inside. Tests are written only at these seams, which were agreed with the maintainer on 2026-09-27:

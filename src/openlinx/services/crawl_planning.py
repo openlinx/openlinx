@@ -111,8 +111,8 @@ class CrawlOverrides:
     KEEP preserves recorded values. Enabled auth and masked proxy credentials need fresh
     input. None or empty auth disables it, and None or empty proxy selects current
     environment handling. Header entries restore only recorded sensitive name/occurrence slots;
-    they cannot override harmless headers. The planned resume Command also requires that the
-    URL limit can only be raised (060 D8).
+    they cannot override harmless headers. The resume Command rejects a lower URL limit
+    before admitting another run. The limit covers the whole Crawl.
     """
 
     max_urls: int | Literal[_Override.KEEP] | None = KEEP

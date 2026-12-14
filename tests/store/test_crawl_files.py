@@ -324,12 +324,16 @@ def test_a_chosen_id_is_created_once(temp_workspace: TempWorkspace) -> None:
     clock = FakeClock(start=STARTED_AT)
     chosen = "20260927-140312-bbbb"
 
-    with create_crawl_with_admission(request, clock, Collected(), chosen_id=chosen) as (file, _):
+    with create_crawl_with_admission(
+        request, clock, Collected(), chosen_id=chosen, reserved_at=STARTED_AT
+    ) as (file, _):
         assert file.id == chosen
 
     with (
         pytest.raises(OpenLinxError) as raised,
-        create_crawl_with_admission(request, clock, Collected(), chosen_id=chosen),
+        create_crawl_with_admission(
+            request, clock, Collected(), chosen_id=chosen, reserved_at=STARTED_AT
+        ),
     ):
         pytest.fail("the chosen id was created twice")
     assert (raised.value.code, raised.value.exit_code) == ("crawl_id_taken", 5)

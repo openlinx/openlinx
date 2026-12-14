@@ -1,13 +1,19 @@
 """Check the stop Command's public output and wait option."""
 
+import json
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from openlinx.cli.app import build_app
+from openlinx.store.claim import claim_writer
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.support.cli import run_cli
+from tests.support.clock import FakeClock
 from tests.support.crawls import create_any_crawl, query, sha256_of
 from tests.support.workspace import TempWorkspace
 
@@ -23,6 +29,22 @@ def test_stop_describes_its_wait_option() -> None:
         False,
         None,
     )
+
+
+def test_stop_records_the_invocation_time(temp_workspace: TempWorkspace) -> None:
+    crawl = create_any_crawl(temp_workspace)
+    clock = FakeClock(start=datetime(2026, 9, 27, 14, 4, tzinfo=UTC))
+    with claim_writer(crawl):
+        reply = CliRunner().invoke(
+            build_app(), ["stop", "--crawl", crawl.id, "--wait", "0"], clock=clock
+        )
+
+    assert reply.exit_code == 0, reply.stderr_bytes
+    response = json.loads(reply.stdout_bytes)
+    assert (response["state"], response["stop_requested"]) == ("running", True)
+    assert query(crawl.path, "SELECT kind, requested_at FROM control_requests") == [
+        ("stop", "2026-09-27T14:04:00.000Z")
+    ]
 
 
 @pytest.mark.parametrize("wait", ["-1", "never"])

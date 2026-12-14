@@ -37,11 +37,16 @@ Doctor and the directory it loads from in `details.version` and
 The SQLite version reported in `details.sqlite_version` comes from the
 SQLite library used by the running interpreter.
 
-It imports the Crawl's `aiohttp`, `brotlicffi`, `msgspec` and
-`selectolax.lexbor` modules and the Fetcher's Zstd provider. The
-`selectolax.lexbor` import must provide the HTML parser used by a Crawl. Python 3.12 and
-3.13 use `backports.zstd`. Python 3.14 uses `compression.zstd`. If any of
-these imports fail, Doctor names the modules and suggests reinstalling.
+It imports the Crawl's `aiohttp`, `brotlicffi`, `msgspec`, `psutil` and
+`selectolax.lexbor` modules and the Fetcher's Zstd provider. The default Page
+executor uses `psutil` to size the pool and track its processes. The
+`selectolax.lexbor` import must provide the HTML parser used by a Crawl.
+Python 3.12 and 3.13 use `backports.zstd`. Python 3.14 uses `compression.zstd`.
+If any of these imports fail, Doctor names the modules and suggests reinstalling.
+
+The check runs after the CLI loads. An import failure in a startup dependency
+such as `orjson` can stop Doctor before it produces a report. See the
+[installation instructions](../README.md#install).
 
 SQLite 3.37 or later is required to open Crawl files that use `STRICT`
 tables. Doctor reports an older SQLite version as a failure and suggests
@@ -134,12 +139,16 @@ installer's **Install Certificates** step.
 `skill.claude` and `skill.codex` inspect the home installations.
 `skill.claude.project` and `skill.codex.project` inspect the installations
 relative to the current folder. Each row gives the directory, installed
-version if stamped, and CLI version. An absent Skill passes and lists the
-corresponding installation command. An older Skill warns and suggests
-reinstalling it. A newer Skill warns and suggests `uv tool upgrade openlinx`.
-A file without a recognised stamp warns and offers the matching
-`linx skill install` command with `--force`. Review the existing Skill before
-forcing replacement.
+version if stamped, and CLI version. An absent installation directory passes
+and lists the corresponding installation command. If the directory exists
+without `SKILL.md`, Doctor warns and names the directory. Review it and move
+it outside the agent's `skills` directory before installing. The ordinary
+installer skips this destination even if it is empty.
+
+An older Skill warns and suggests reinstalling it. A newer Skill warns and
+suggests `uv tool upgrade openlinx`. A file without a recognised stamp warns
+and offers the matching `linx skill install` command with `--force`. Review
+the existing Skill before forcing replacement.
 
 A Skill that Doctor cannot inspect warns with the path and the reason. Check
 permissions and use a regular directory for the installed Skill.

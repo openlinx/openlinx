@@ -32,7 +32,7 @@ EXCEPTION_VERSION = re.compile(r"\*\*v" + VERSION + r"\.?\*\*")
 GROUP_VERSION = re.compile(r"^## .*\(v" + VERSION + r"\)")
 TASK_GROUP = re.compile(r"^## ")
 TASK = re.compile(r"^- \[[ x]\] (\d+\.\d+[a-z]?) ")
-QUOTED = re.compile(r'"([^"]+)"')
+QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
 # The title already says where a platform's scenario runs, as in "... on Windows (Windows)".
 PLATFORM_TAG = re.compile(r"\s*\((?:Windows|POSIX|macOS|macOS and Linux)\)$")
 CLOSE = 0.8
@@ -57,6 +57,10 @@ def release_version(value: str) -> tuple[int, int, int]:
     return major, minor, patch[0] if patch else 0
 
 
+def _quoted_titles(text: str) -> list[str]:
+    return [match[1] or match[2] for match in QUOTED.finditer(text)]
+
+
 def scenarios(spec: Path) -> list[Scenario]:
     found: list[Scenario] = []
     release = None
@@ -73,7 +77,7 @@ def scenarios(spec: Path) -> list[Scenario]:
                 release = release_version(match.group(1))
                 rest = line[match.end() :]
                 if rest.startswith(", except ") and (exception := EXCEPTION_VERSION.search(rest)):
-                    titles = QUOTED.findall(rest[: exception.start()])
+                    titles = _quoted_titles(rest[: exception.start()])
                     exceptions = dict.fromkeys(titles, release_version(exception.group(1)))
         if match := SCENARIO.match(line):
             title = match.group(1)
@@ -105,22 +109,23 @@ def tasks_of(spec: Path) -> Tasks:
     if not tasks.is_file():
         return found
     release, task = FIRST_RELEASE, None
-    for line in tasks.read_text(encoding="utf-8").splitlines():
+    body: list[str] = []
+    for line in [*tasks.read_text(encoding="utf-8").splitlines(), ""]:
+        if task is not None:
+            if line.startswith(" "):
+                body.append(line.strip())
+                continue
+            # A quoted title can span the task's indented continuation lines.
+            for title in _quoted_titles(" ".join(body)):
+                found.task_of.setdefault(title, task)
+                found.releases[title] = min(release, found.releases.get(title, release))
+            task = None
         if TASK_GROUP.match(line):
             match_version = GROUP_VERSION.match(line)
             release = release_version(match_version.group(1)) if match_version else FIRST_RELEASE
-            task = None
-            continue
-        if match := TASK.match(line):
+        elif match := TASK.match(line):
             task = match.group(1)
-        # An indented line belongs to the task above it.
-        elif not line.startswith(" "):
-            task = None
-        if task is None:
-            continue
-        for title in QUOTED.findall(line):
-            found.task_of.setdefault(title, task)
-            found.releases[title] = min(release, found.releases.get(title, release))
+            body = [line[match.end() :]]
     return found
 
 

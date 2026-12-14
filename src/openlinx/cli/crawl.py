@@ -261,6 +261,7 @@ def crawl(
     subdomains: Annotated[
         bool,
         typer.Option("--subdomains", help="The same as --scope subdomains."),
+        OptionMeta(diagnostic_key="crawl.scope"),
     ] = False,
     strip_params: Annotated[
         list[str] | None,
@@ -341,6 +342,7 @@ def crawl(
         invocation.reporter,
         default_hooks(plan.loaded),
         chosen_id=background.crawl_id if background is not None else None,
+        reserved_at=background.reserved_at if background is not None else None,
         pages=in_process_page_executor if in_process else None,
     )
     if result.failure is not None:

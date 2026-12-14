@@ -24,12 +24,14 @@ from openlinx.workspace.tables import SecretPolicy, SettingsTables
 
 @dataclass(frozen=True, kw_only=True)
 class OptionMeta:
-    """What `linx commands` says about an option beyond what Click knows."""
+    """Describe the option's settings, diagnostics and public metadata."""
 
     is_global: bool = False
     setting: str | None = None
     secret: SecretPolicy = False
     invalid_hint: str | None = None
+    # An alias or recorded override can name a setting without binding to the settings file.
+    diagnostic_key: str | None = None
 
 
 GLOBAL = OptionMeta(is_global=True)

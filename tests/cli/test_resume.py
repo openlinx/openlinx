@@ -24,7 +24,7 @@ from tests.support.cli import (
     start_cli_process,
 )
 from tests.support.crawl_barriers import await_end, await_pages, pass_barrier
-from tests.support.crawls import query
+from tests.support.crawls import query, sha256_of
 from tests.support.network import closed_port
 from tests.support.proxy import StartProxy
 from tests.support.workspace import TempWorkspace
@@ -247,7 +247,7 @@ def limited_crawl(temp_workspace: TempWorkspace, fixture_site: StartSite) -> tup
             }
         )
     )
-    started = run_cli("crawl", site.url("/"), "--max-urls", "1")
+    started = run_cli("crawl", site.url("/"), "--max-urls", "1", "--concurrency", "2")
     assert started.exit_code == 0, started.stderr
     result = started.json()
     assert (result["state"], result["stop_reason"]) == ("stopped", "max_urls")
@@ -263,12 +263,61 @@ def test_a_crawl_stopped_by_the_url_limit_hints_at_a_higher_limit(
     assert status.json()["hint"] == f"linx resume --crawl {crawl_id} --max-urls <higher>"
 
 
-def test_other_settings_cannot_change_on_resume(limited_crawl: tuple[str, Path]) -> None:
+@pytest.mark.parametrize(
+    ("flag", "value", "key"),
+    [
+        ("--rate", "0", "crawl.rate"),
+        ("--max-urls", "0", "crawl.max_urls"),
+        ("--concurrency", "51", "crawl.concurrency"),
+        ("--concurrency", "fixture-override-value", "crawl.concurrency"),
+    ],
+)
+def test_invalid_resume_overrides_name_the_same_key_as_crawl_flags(
+    limited_crawl: tuple[str, Path], flag: str, value: str, key: str
+) -> None:
     crawl_id, file = limited_crawl
-    forbidden = run_cli("resume", "--crawl", crawl_id, "--include", "/a")
-    assert forbidden.exit_code == 2
-    assert json.loads(forbidden.stderr)["code"] == "override_not_allowed"
-    assert query(file, "SELECT count(*) FROM crawl_runs") == [(1,)]
+    before = sha256_of(file)
+    crawl = run_cli("crawl", "http://127.0.0.1:1", flag, value)
+    [crawl_error] = crawl.errors()
+    assert (crawl.exit_code, crawl_error["code"], crawl_error["details"]) == (
+        2,
+        "invalid_value",
+        {"key": key},
+    )
+
+    refused = run_cli("resume", "--crawl", crawl_id, flag, value)
+
+    assert (refused.exit_code, refused.stdout) == (2, b"")
+    [error] = refused.stderr_json_lines()
+    assert (error["code"], error["details"]) == ("invalid_value", {"key": key})
+    assert b"fixture-override-value" not in refused.stderr
+    assert sha256_of(file) == before
+
+
+@pytest.mark.parametrize(
+    ("options", "key"),
+    [
+        (("--include", "/fixture-override-value"), "crawl.include"),
+        (("--subdomains",), "crawl.scope"),
+        (("--no-check-external",), "crawl.check_external"),
+        (("--auth=fixture-user:fixture-override-value",), "crawl.auth"),
+        (("--header", "Authorization: Bearer fixture-override-value"), "crawl.header"),
+        (("--proxy=http://fixture-user:fixture-override-value@127.0.0.1:1",), "crawl.proxy"),
+    ],
+)
+def test_other_settings_cannot_change_on_resume(
+    limited_crawl: tuple[str, Path], options: tuple[str, ...], key: str
+) -> None:
+    crawl_id, file = limited_crawl
+    before = sha256_of(file)
+
+    forbidden = run_cli("resume", "--crawl", crawl_id, *options)
+
+    assert (forbidden.exit_code, forbidden.stdout) == (2, b"")
+    [error] = forbidden.stderr_json_lines()
+    assert (error["code"], error["details"]) == ("override_not_allowed", {"key": key})
+    assert b"fixture-override-value" not in forbidden.stderr
+    assert sha256_of(file) == before
 
 
 def test_a_crawl_stopped_by_the_url_limit_needs_a_higher_limit(
@@ -400,11 +449,19 @@ def test_resume_at_a_limit_with_a_failed_request_obeys_the_recorded_outcome(
     assert query(file, "SELECT sum(ever_processed) FROM urls") == [(3,)]
 
 
-def test_a_politeness_override_is_recorded(limited_crawl: tuple[str, Path]) -> None:
+@pytest.mark.parametrize(("options", "concurrency"), [((), 2), (("--concurrency", "5"), 5)])
+def test_resume_keeps_or_overrides_recorded_politeness(
+    limited_crawl: tuple[str, Path], options: tuple[str, ...], concurrency: int
+) -> None:
     crawl_id, file = limited_crawl
-    resumed = run_cli("resume", "--crawl", crawl_id, "--max-urls", "2", "--concurrency", "2")
+
+    resumed = run_cli("resume", "--crawl", crawl_id, "--max-urls", "2", *options)
+
     assert resumed.exit_code == 0, resumed.stderr
-    assert query(file, "SELECT json_extract(config, '$.crawl.concurrency') FROM crawl") == [(2,)]
+    assert resumed.json()["run"] == 2
+    assert query(file, "SELECT json_extract(config, '$.crawl.concurrency') FROM crawl") == [
+        (concurrency,)
+    ]
 
 
 def test_proxy_variables_are_read_again_on_resume(

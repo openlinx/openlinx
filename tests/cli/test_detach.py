@@ -1,20 +1,28 @@
 """Follow detached Crawls through separate start, status, stop and resume processes."""
 
 import json
+import subprocess
 import time
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 
+from openlinx.clock import SystemClock
+from openlinx.services.detach import detach_new_crawl
+from openlinx.services.detach_process import spawn_detached
+from openlinx.store.records import CrawlFile
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.support.cli import PROCESS_TIMEOUT, CliResult, run_cli_process
 from tests.support.crawl_barriers import await_end, await_pages, pass_barrier
-from tests.support.crawls import query
+from tests.support.crawls import create_crawl_at, current_workspace, query
 from tests.support.isolation import PROXY_VARIABLES
+from tests.support.workspace import TempWorkspace
 
 
 def _wait_for(path: Path, fragment: str) -> None:
@@ -36,6 +44,71 @@ def _result(reply: CliResult) -> dict[str, Any]:
     assert reply.exit_code == 0, reply.stderr
     result: dict[str, Any] = reply.json()
     return result
+
+
+def test_detach_keeps_the_reserved_start_across_a_second_boundary(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/": Page(body="<title>Seed</title>")}))
+    # Stage a boundary without waiting for one in real time. Only the parent's
+    # reservation reads the earlier wall time. The real child uses SystemClock.
+    reserved_at = datetime.now(UTC).replace(microsecond=345678) - timedelta(seconds=2)
+    same_second = reserved_at.replace(microsecond=900000)
+    next_second = (reserved_at + timedelta(seconds=1)).replace(microsecond=1000)
+    foreground: list[CrawlFile] = []
+    children: list[subprocess.Popen[bytes]] = []
+
+    class ReservationClock(SystemClock):
+        def now(self) -> datetime:
+            return reserved_at
+
+    def spawn(
+        args: Sequence[str], environment: dict[str, str], cwd: Path, log: BinaryIO
+    ) -> tuple[subprocess.Popen[bytes], bool]:
+        suffix = "aaaa" if args[-1].endswith("-bbbb") else "bbbb"
+        foreground.append(create_crawl_at(temp_workspace, same_second.isoformat(), suffix))
+        child, job_may_end = spawn_detached(args, environment, cwd, log)
+        children.append(child)
+        return child, job_may_end
+
+    try:
+        result = detach_new_crawl(
+            current_workspace(temp_workspace),
+            ("linx", "crawl", site.url("/"), "--detach"),
+            temp_workspace.root,
+            ReservationClock(),
+            spawn=spawn,
+        )
+        [child] = children
+        assert child.wait(timeout=PROCESS_TIMEOUT) == 0
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=PROCESS_TIMEOUT)
+
+    assert (result.state, result.run) == ("running", 1)
+    file = Path(result.crawl_file)
+    assert query(file, "SELECT state FROM crawl") == [("completed",)]
+    assert query(file, "SELECT count(*) FROM pages") == [(1,)]
+    expected_start = reserved_at.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    assert result.crawl_id.startswith(reserved_at.strftime("%Y%m%d-%H%M%S-"))
+    [same_second_crawl] = foreground
+    latest = _result(run_cli_process("status"))
+    assert (
+        query(file, "SELECT started_at FROM crawl"),
+        query(file, "SELECT started_at, detached FROM crawl_runs WHERE id = 1"),
+        latest["crawl_id"],
+    ) == ([(expected_start,)], [(expected_start, 1)], same_second_crawl.id)
+
+    ordinary = create_crawl_at(temp_workspace, next_second.isoformat(), "aaaa")
+    expected_ordinary = next_second.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    assert ordinary.id == next_second.strftime("%Y%m%d-%H%M%S-aaaa")
+    assert query(ordinary.path, "SELECT started_at FROM crawl") == [(expected_ordinary,)]
+    assert query(ordinary.path, "SELECT started_at, detached FROM crawl_runs WHERE id = 1") == [
+        (expected_ordinary, 0)
+    ]
+    assert _result(run_cli_process("status"))["crawl_id"] == ordinary.id
 
 
 @pytest.fixture(scope="module")

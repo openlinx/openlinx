@@ -125,10 +125,20 @@ rechecks the Crawl State. If it is still `running` and the file supports run his
 Command records the interruption and Crawl State in the same commit. The run's
 `ended_at` stays null. Files from before run timing keep their earlier layout.
 
-Read-only selection protects the files during that step. Once a Command proceeds to a
-write, SQLite may apply a journal while opening the database. Keep the crawl file and
-its sidecars under trusted control throughout the Command. The writer claim coordinates
-OpenLinx writers.
+Selection reads the crawl file in read-only mode. After selection, Stop can
+write a request and may record an interruption while it waits. Status and
+Resume can also record an interruption. When a Command opens the file for
+writing, SQLite can apply a rollback journal before the Command rechecks the
+Crawl ID.
+
+The writer claim coordinates OpenLinx writers, and SQLite locks coordinate
+database connections. Keep the crawl file and its sidecars where only trusted
+users and processes can modify or replace them throughout the Command and any
+detached run. If you cannot confirm where the files came from and that the
+journal belongs to this crawl file, leave the original pair closed and use a
+known-good backup or start a new Crawl. For a trusted pair that needs recovery,
+[recover a separate copy and verify it](#recover-a-crawl-whose-process-ended)
+before using the copy's path with Status or Resume.
 
 When selecting the latest Crawl, a file with an unpublished schema and a held claim is
 still being created, so the Command selects the latest published Crawl.
@@ -206,7 +216,9 @@ counters together.
 
 - `crawl_completed` (exit 1) gives a command for starting a new Crawl.
 - `limit_reached` (exit 2) gives the URL limit needed to proceed.
-- `override_not_allowed` (exit 2) identifies a Crawl option that cannot change on Resume.
+- `invalid_value` (exit 2) names a refused setting override in `details.key`.
+- `override_not_allowed` (exit 2) reports a Crawl change that Resume refuses.
+  For a setting override, `details.key` gives its dotted key.
 - `crawl_locked` (exit 5) means a process still holds the writer claim after a two-second wait.
 - `crawl_file_invalid` (exit 6) reports invalid saved Crawl data, including missing Seeds
   and invalid Content Area settings. Detached Resume checks these settings before spawning.
@@ -230,7 +242,9 @@ accompanies null values for `state` and `pid`. Check Status and the log before
 trying again. The crawl file may still be getting created.
 
 A new detached Crawl reserves its ID by creating the log exclusively.
-The child owns the writer claim. It records the original invocation on the
+The reservation time supplies the Crawl ID and the start time of its first run,
+so `elapsed_s` for that run includes the child process launch. The child owns
+the writer claim. It records the original invocation on the
 Crawl and uses the canonical `linx` launcher name in the run history.
 
 On Linux and macOS the child starts in a new session. On Windows it starts

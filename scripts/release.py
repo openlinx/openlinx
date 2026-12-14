@@ -21,6 +21,8 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as installed_version
 from pathlib import Path
 
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
 
 def _verify_version(tag: str) -> None:
     with Path("pyproject.toml").open("rb") as metadata:
@@ -114,9 +116,11 @@ def _verify_source(tag: str, event_sha: str) -> str:
     return expected
 
 
-def _verify_record(record_path: Path, source_sha: str) -> dict[str, object]:
-    with record_path.open(encoding="utf-8") as file:
-        record = json.load(file)
+def _verify_record(
+    record_path: Path, source_sha: str, *, original_record: bytes | None = None
+) -> dict[str, object]:
+    raw = record_path.read_bytes()
+    record = json.loads(raw.decode("utf-8"))
     if not isinstance(record, dict):
         raise ValueError(f"build record {record_path.name!r} must be a JSON object")
     recorded = record.get("source_sha")
@@ -125,6 +129,8 @@ def _verify_record(record_path: Path, source_sha: str) -> dict[str, object]:
             f"build record {record_path.name!r} expected source SHA {source_sha}, "
             f"found {recorded!r}"
         )
+    if original_record is not None and raw != original_record:
+        raise ValueError(f"{record_path.name}: differs from the original build record")
     return record
 
 
@@ -374,13 +380,18 @@ def _build_release(tag: str, event_sha: str, backend_version: str, output: Path)
 
 
 def _digest_argument(value: str) -> str:
-    if re.fullmatch(r"[0-9a-f]{64}", value) is None:
+    if _SHA256.fullmatch(value) is None:
         raise argparse.ArgumentTypeError("expected a SHA-256 digest")
     return value
 
 
 def _verify_bundle(
-    record_path: Path, *, source_sha: str, build_source_sha: str, digests: dict[str, str]
+    record_path: Path,
+    *,
+    source_sha: str,
+    build_source_sha: str,
+    digests: dict[str, str],
+    original_record: bytes | None = None,
 ) -> None:
     if build_source_sha != source_sha or not source_sha.strip("0"):
         raise ValueError(f"build output expected source SHA {source_sha}, found {build_source_sha}")
@@ -391,7 +402,7 @@ def _verify_bundle(
     for path in (record_path, *(record_path.parent / name for name in digests)):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"{path.name}: release bundle must contain a regular file")
-    record = _verify_record(record_path, source_sha)
+    record = _verify_record(record_path, source_sha, original_record=original_record)
     recorded = record.get("sha256")
     if not isinstance(recorded, dict) or recorded.keys() != digests.keys():
         raise ValueError(f"build record must name exactly {', '.join(digests)}")
@@ -406,6 +417,39 @@ def _verify_bundle(
             raise ValueError(
                 f"{name}: expected build output SHA-256 {expected}, found file {actual}"
             )
+
+
+def _verify_handoff(
+    tag: str, event_sha: str, record_path: Path, original_record: bytes, outputs: Path
+) -> None:
+    """Write Actions outputs only for the verified checkout and the first build's bytes."""
+    source = _verify_source(tag, event_sha)
+    wheel, sdist = _artifact_names(tag[1:])
+    if record_path.parent.is_symlink():
+        raise ValueError("release bundle must be a regular directory")
+
+    manifest = json.loads(original_record.decode("utf-8"))
+    recorded = manifest.get("sha256") if isinstance(manifest, dict) else None
+    if not isinstance(recorded, dict) or recorded.keys() != {wheel, sdist}:
+        raise ValueError(f"build record must name exactly {wheel}, {sdist}")
+    digests = {}
+    for name in (wheel, sdist):
+        digest = recorded[name]
+        if not isinstance(digest, str) or _SHA256.fullmatch(digest) is None:
+            raise ValueError(f"{name}: build record must have a SHA-256 digest")
+        digests[name] = digest
+
+    _verify_bundle(
+        record_path,
+        source_sha=source,
+        build_source_sha=source,
+        digests=digests,
+        original_record=original_record,
+    )
+    with outputs.open("a", encoding="utf-8", newline="\n") as file:
+        file.write(
+            f"source_sha={source}\nwheel_sha256={digests[wheel]}\nsdist_sha256={digests[sdist]}\n"
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -676,6 +720,15 @@ def main() -> None:
     build.add_argument("--event-sha", required=True, type=_object_sha, help="push event object SHA")
     build.add_argument("--backend-version", required=True, help="exact uv_build version")
     build.add_argument("--out-dir", required=True, type=Path, help="new bundle directory")
+    handoff = commands.add_parser(
+        "verify-handoff", help="verify the built files against the original record on stdin"
+    )
+    handoff.add_argument("--tag", required=True, help="release tag, including its v prefix")
+    handoff.add_argument(
+        "--event-sha", required=True, type=_object_sha, help="push event object SHA"
+    )
+    handoff.add_argument("--record", required=True, type=Path, help="build record in the bundle")
+    handoff.add_argument("--github-output", required=True, type=Path, help="Actions output file")
     bundle = commands.add_parser(
         "verify-bundle", help="verify downloaded files against build outputs"
     )
@@ -708,6 +761,10 @@ def main() -> None:
             _verify_skill()
         elif args.command == "build":
             print(_build_release(args.tag, args.event_sha, args.backend_version, args.out_dir))
+        elif args.command == "verify-handoff":
+            _verify_handoff(
+                args.tag, args.event_sha, args.record, sys.stdin.buffer.read(), args.github_output
+            )
         elif args.command in {"verify-bundle", "verify-publication", "publish-github"}:
             if not args.tag.startswith("v"):
                 raise ValueError("release tag must have a v prefix")

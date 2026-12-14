@@ -54,6 +54,71 @@ def test_not_installed(
         }
     assert list(isolated_home.iterdir()) == list(project.iterdir()) == []
 
+    codex = checks["skill.codex.project"]
+    _, *args = codex["hint"].split()
+    install = run_cli(*args)
+    assert (install.exit_code, install.stderr) == (0, b"")
+    assert install.json()["targets"] == [
+        {
+            "target": "codex",
+            "scope": "project",
+            "path": str(project / ".agents/skills/openlinx"),
+            "status": "installed",
+            "previous_version": None,
+        }
+    ]
+    installed = _skills(run_cli("doctor", "--url", site.url("/")))["skill.codex.project"]
+    assert installed["details"]["installed_version"] == project_version()
+    assert installed["status"] == "ok"
+    assert installed["hint"] is None
+    assert list(isolated_home.iterdir()) == []
+
+
+@pytest.mark.parametrize("with_notes", [False, True], ids=["empty", "with-notes"])
+def test_skill_directory_without_skill_md_warns_and_preserves_files(
+    doctor_cwd: Path, doctor_url: str, isolated_home: Path, *, with_notes: bool
+) -> None:
+    folder = doctor_cwd / ".agents/skills/openlinx"
+    folder.mkdir(parents=True)
+    before = {"notes.txt": b"Personal notes\r\n"} if with_notes else {}
+    for name, content in before.items():
+        (folder / name).write_bytes(content)
+
+    check = _skills(run_cli("doctor", "--url", doctor_url))["skill.codex.project"]
+    assert {file.name: file.read_bytes() for file in folder.iterdir()} == before
+
+    install = run_cli("skill", "install", "--target", "codex", "--project")
+    assert install.exit_code == 1
+    assert install.json()["targets"] == [
+        {
+            "target": "codex",
+            "scope": "project",
+            "path": str(folder),
+            "status": "skipped",
+            "reason": "not_generated",
+            "previous_version": None,
+        }
+    ]
+    assert [error["code"] for error in install.errors()] == ["skill_install_incomplete"]
+    assert {file.name: file.read_bytes() for file in folder.iterdir()} == before
+    assert list(isolated_home.iterdir()) == []
+
+    assert check["details"] == {
+        "path": str(folder),
+        "installed_version": None,
+        "cli_version": project_version(),
+    }
+    assert check["status"] == "warn"
+    message = check["message"]
+    assert str(folder) in message
+    message = message.lower()
+    assert "skill.md" in message
+    assert any(word in message for word in ("without", "missing"))
+    hint = check["hint"].lower()
+    assert any(word in hint for word in ("inspect", "review"))
+    assert any(word in hint for word in ("move", "relocate"))
+    assert not any(word in hint for word in ("--force", "linx skill install", "delete", "remove"))
+
 
 def test_outdated_codex_skill(doctor_url: str, isolated_home: Path) -> None:
     older = isolated_home / ".agents/skills/openlinx/SKILL.md"

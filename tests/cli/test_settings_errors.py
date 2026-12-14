@@ -394,6 +394,33 @@ def test_a_flag_cannot_hide_invalid_settings_before_crawl(
     assert server.requests == ()
 
 
+def test_a_literal_toml_key_with_a_matching_flag_stays_a_file_error(
+    shop: Path, fixture_site: StartSite
+) -> None:
+    settings = shop / "openlinx.toml"
+    settings.write_bytes(
+        b'crawl.max_urls = 0\n"crawl.concurrency" = 1\ncrawl.concurrency = 2\ncrawl.header = [42]\n'
+    )
+    server = fixture_site(Site({"/": Page(body="<title>Home</title>")}))
+
+    result = run_cli("crawl", server.url("/"), "--concurrency", "5")
+
+    assert result.exit_code == 3, result.stderr_json_lines()
+    assert result.stdout == b""
+    (error,) = result.errors()
+    assert error["code"] == "settings_invalid"
+    assert error["details"]["file"] == str(settings)
+    problems = error["details"]["errors"]
+    assert [problem["key"] for problem in problems] == [
+        "crawl.max_urls",
+        '"crawl.concurrency"',
+        "crawl.header.0",
+    ]
+    assert_setting_problem(problems[1], '"crawl.concurrency"', UNKNOWN_SETTING_REASON)
+    assert list(shop.iterdir()) == [settings]
+    assert server.requests == ()
+
+
 def test_threshold_overflow_is_listed_with_other_settings_errors(shop: Path) -> None:
     too_large = "1" + "0" * 4300
     (shop / "openlinx.toml").write_text(

@@ -44,8 +44,10 @@ class Output:
         self._stderr = stderr
         self._stderr_lock = threading.Lock()
 
-    def text(self, text: str) -> None:
+    def text(self, text: str, *, flush: bool = False) -> None:
         self._stdout.write(text.encode("utf-8", errors="backslashreplace"))
+        if flush:
+            self._stdout.flush()
 
     def document(self, document: Document) -> None:
         if document.format is Format.JSONL:

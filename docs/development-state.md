@@ -2,39 +2,53 @@
 
 ## Release checkpoint
 
-**12 December 2026 · v0.1.0rc1 is unpublished.** Start with the
-[first contribution guide](../CONTRIBUTING.md#first-contribution) and
-[release notes](releases/v0.1.0rc1.md). Run `git status -sb` and
-`git log -1 --oneline` before choosing work. A task can be implemented
-on a candidate branch while its acceptance checkbox remains open.
+**14 December 2026 · v0.1.0rc1 is unpublished.** The verified source is
+`bd084559` (tree `2cc47c08934e3e130f7b71ba7aa43dbb901679a2`). The CI-only
+commit `e21526d` supplied the workflow that checked out and tested that
+source. [Source commit](https://github.com/openlinx/openlinx/commit/bd084559a5f3ce02dd54fcdd5a71dbfa5794d6e6) ·
+[CI commit](https://github.com/openlinx/openlinx/commit/e21526d57bc40f3fadcaebdc296c5eed6e6bcf99)
 
-| Revision | What the evidence covers |
-|---|---|
-| Public `main` at `c0162dc3` | [CI](https://github.com/openlinx/openlinx/actions/runs/47593299970) passed all nine combinations of Linux, macOS and Windows with Python 3.12–3.14. |
-| Candidate source `af9c3a71` | [Run 48820963170, attempt 1](https://github.com/openlinx/openlinx/actions/runs/48820963170/attempts/1) built twice and tested the same installed wheel on three systems. The full tests failed in five jobs. The macOS 3.13 job never started. |
-| Platform fixes at `6a391898` | The local Linux check passed with 3,970 tests passed and 42 skipped. The new revision still needs the native matrix. |
-| Subsequent Store work | The Writer benchmark checks WAL and page size. Focused tests passed. The full check for the integrated source is pending. |
+All 15 jobs passed, including the nine Linux, macOS and Windows combinations
+with Python 3.12–3.14 and the installed-wheel checks on all three systems.
+The full project check reported 4,238 passed, 42 skipped and 93.49% coverage.
+The hosted wheel and sdist matched two independent builds byte for byte.
+[Run 49034419794, attempt 1](https://github.com/openlinx/openlinx/actions/runs/49034419794/attempts/1) ·
+[Full project check](https://github.com/openlinx/openlinx/actions/runs/49034419794/job/150825768193)
+
+The run verified when to reject or keep an Issue cursor (050.1.16) and
+programmatic Ctrl+Break during Windows bootstrap and shutdown
+(026.4.2a and 026.4.2c). Their task entries remain open in this snapshot.
+Later changes require evidence for their own revision.
+[Query tasks](../openspec/changes/050-add-query-and-segments/tasks.md) ·
+[Page preparation tasks](../openspec/changes/026-add-parse-pool/tasks.md)
 
 ### Work remaining for v0.1
 
-| Area | Check the task and evidence |
-|---|---|
-| [026 Page preparation](../openspec/changes/026-add-parse-pool/tasks.md) and [030 Page data](../openspec/changes/030-add-page-data/tasks.md) | The [10k HTTP and Writer measurements](benchmarks.md) are separate from the incomplete D6 comparison. Verify the integrated Store changes, repeat the comparison on a stable host and finish the physical Windows console checks. The ~500k-URL runs and tuning follow publication. |
-| [050 Query](../openspec/changes/050-add-query-and-segments/tasks.md) and [060 Crawl control](../openspec/changes/060-add-crawl-control/tasks.md) | Confirm native coverage for the final revision. Cover concurrent Stop and Resume and verify cursor and filter boundaries. |
-| [080 Skill and Doctor](../openspec/changes/080-add-agent-skill/tasks.md) | Check preservation of existing Skills and proxy routing with invalid settings. The Codex walkthrough is recorded. Claude Code still needs its own walkthrough. |
-| [085 Release](../openspec/changes/085-add-release/tasks.md) | Check recovery of a prerelease draft, repeat qualification for the final source, verify tag protection and trusted publishing and follow the [release checklist](releasing.md). |
+- Exercise Ctrl+C and Ctrl+Break on a physical Windows keyboard during
+  worker bootstrap and Page preparation (026.4.2b).
+  [Page preparation tasks](../openspec/changes/026-add-parse-pool/tasks.md)
+- Run the installed Skill's Quick check in an authorized Claude Code client
+  and repeat the Codex walkthrough with the final Skill (080.12.1a).
+  [Skill tasks](../openspec/changes/080-add-agent-skill/tasks.md)
+- Resolve whether the release can rely on trusted control of the crawl file
+  and its sidecars after read-only selection. SQLite may apply a journal when
+  it opens for writing. The recovery procedure copies a known database and
+  journal pair to a private directory outside the Workspace.
+  [Crawl recovery](crawl-control.md#recover-a-crawl-whose-process-ended)
+- Qualify the final revision and verify tag protection, trusted publishing
+  and prerelease settings with the release owner.
+  [Release tasks](../openspec/changes/085-add-release/tasks.md) ·
+  [Release checklist](releasing.md)
 
-## Where to verify progress
+The D6 comparison (026.5.1) is deferred. The 500,000-URL runs are scoped
+to after v0.1. [Benchmark results by revision](benchmarks.md)
 
-Use [README](../README.md) and `linx commands` for available behaviour, the
-[Roadmap](../ROADMAP.md) for release scope, and the OpenSpec task files for
-outstanding work. Check [public main](https://github.com/openlinx/openlinx/tree/main)
-and [pull requests](https://github.com/openlinx/openlinx/pulls) for merged work,
-[Actions](https://github.com/openlinx/openlinx/actions) for the checks on the
-specific revision, and [Releases](https://github.com/openlinx/openlinx/releases)
-for published releases. Before continuing a stream, read
-[AGENTS.md](../AGENTS.md), [CONTRIBUTING.md](../CONTRIBUTING.md) and
-[CONTEXT.md](../CONTEXT.md), then confirm its actual HEAD, diff and tasks.
+## Where to start
+
+Confirm your checkout's revision and task status, and make changes in a
+separate checkout. Start with the [repository instructions](../AGENTS.md),
+[first contribution guide](../CONTRIBUTING.md#first-contribution),
+[release notes](releases/v0.1.0rc1.md) and [Roadmap](../ROADMAP.md).
 
 ## Historical checkpoints
 
