@@ -13,15 +13,10 @@ from openlinx.cli.options import (
     option_arities,
     secret_flags,
     setting_flags,
+    validate_rate,
 )
 from openlinx.cli.runner import Invocation
-from openlinx.crawl.setting_rules import (
-    as_header,
-    as_rate,
-    as_robots_token,
-    as_timeout,
-    as_user_agent,
-)
+from openlinx.crawl.setting_rules import as_header, as_robots_token, as_timeout, as_user_agent
 from openlinx.naming import COMMAND_NAME, DEFAULT_ROBOTS_TOKEN
 from openlinx.output.diagnostics import Outcome
 from openlinx.output.writer import Format
@@ -58,13 +53,6 @@ def _timeout(timeout: float) -> float:
         return as_timeout(timeout)
     except ValueError as refusal:
         raise typer.BadParameter(f"{timeout}: {refusal}.") from None
-
-
-def _rate(rate: float | None) -> float | None:
-    try:
-        return None if rate is None else as_rate(rate)
-    except ValueError as refusal:
-        raise typer.BadParameter(f"{rate}: {refusal}.") from None
 
 
 @command_meta(
@@ -133,7 +121,7 @@ def crawl(
         float | None,
         typer.Option(
             "--rate",
-            callback=_rate,
+            callback=validate_rate,
             help="The most requests per second that start to one host, robots.txt's "
             "included: a finite number above 0. No limit by default.",
             show_default=False,

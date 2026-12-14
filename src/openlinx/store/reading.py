@@ -40,7 +40,8 @@ def reading(
             # snapshot can delay Writer commits, so compound readers opt in.
             if snapshot or connection.exec_driver_sql("PRAGMA journal_mode").scalar_one() == "wal":
                 connection.exec_driver_sql("BEGIN")
-            _check_schema_version(connection, path)
+            version: int = connection.exec_driver_sql("PRAGMA user_version").scalar_one()
+            check_schema_version(path, version)
             yield connection
     except DBAPIError as error:
         if not is_busy(error):
@@ -60,9 +61,8 @@ def reading_selected(
         yield connection
 
 
-def _check_schema_version(connection: Connection, path: Path) -> None:
-    # Read before any declared table: a newer file may have changed them.
-    version: int = connection.exec_driver_sql("PRAGMA user_version").scalar_one()
+def check_schema_version(path: Path, version: int, *, for_writing: bool = False) -> None:
+    """Check SQLite's user_version before using the Crawl's tables."""
     if version > SCHEMA_VERSION:
         raise OpenLinxError(
             CRAWL_SCHEMA_TOO_NEW,
@@ -70,6 +70,14 @@ def _check_schema_version(connection: Connection, path: Path) -> None:
             f"{SCHEMA_VERSION}.",
             hint=f"Upgrade {PRODUCT_NAME} to read it.",
             details={"file_schema_version": version, "tool_schema_version": SCHEMA_VERSION},
+        )
+    if for_writing and version < SCHEMA_VERSION:
+        raise OpenLinxError(
+            CRAWL_FILE_INVALID,
+            f"The crawl file {path} has schema version {version}. Writing requires version "
+            f"{SCHEMA_VERSION}.",
+            hint=f"Create a new Crawl with {COMMAND_NAME} crawl <url>.",
+            details={"file": str(path)},
         )
 
 

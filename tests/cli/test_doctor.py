@@ -48,16 +48,30 @@ def test_version_of_the_installed_package(doctor_url: str) -> None:
     assert Path(package["details"]["location"]) == Path(installed.origin).resolve().parent
 
 
-def test_a_missing_psutil_extension_keeps_the_complete_doctor_report(
-    doctor_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("dependency", "counts", "failed_ids"),
+    [
+        ("psutil", {"ok": 9, "warn": 1, "fail": 1}, ["package"]),
+        # The Content Area settings need msgspec. Without settings, network checks skip probing.
+        ("msgspec", {"ok": 6, "warn": 3, "fail": 2}, ["package", "workspace"]),
+    ],
+    ids=["psutil", "msgspec"],
+)
+def test_a_missing_extension_keeps_the_complete_doctor_report(
+    dependency: str,
+    counts: dict[str, int],
+    failed_ids: list[str],
+    doctor_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    installed = find_spec("psutil")
+    installed = find_spec(dependency)
     assert installed is not None
     assert installed.origin is not None
-    # Let the child import the real psutil Python files with its native extension missing.
+    # Give the child the real dependency files with its native extension missing.
     shutil.copytree(
         Path(installed.origin).parent,
-        tmp_path / "psutil",
+        tmp_path / dependency,
         ignore=shutil.ignore_patterns("*.so", "*.pyd", "__pycache__"),
     )
     monkeypatch.setenv("PYTHONPATH", str(tmp_path), prepend=os.pathsep)
@@ -66,16 +80,21 @@ def test_a_missing_psutil_extension_keeps_the_complete_doctor_report(
 
     assert result.exit_code == 1
     report = result.json()
+    assert set(report) == {"status", "version", "counts", "checks"}
+    assert report["version"] == project_version()
     assert report["status"] == "fail"
-    assert report["counts"] == {"ok": 9, "warn": 1, "fail": 1}
+    assert report["counts"] == counts
     assert len(report["checks"]) == 11
-    (failed,) = [check for check in report["checks"] if check["status"] == "fail"]
-    assert failed["id"] == "package"
-    assert "psutil" in failed["message"]
-    assert failed["hint"] == "uv tool install --python 3.14 --reinstall openlinx"
+    for row in report["checks"]:
+        assert set(row) == {"id", "status", "message", "hint", "details"}
+    failed = [check for check in report["checks"] if check["status"] == "fail"]
+    assert [check["id"] for check in failed] == failed_ids
+    package = failed[0]
+    assert dependency in package["message"]
+    assert package["hint"] == "uv tool install --python 3.14 --reinstall openlinx"
     (error,) = result.stderr_json_lines()
-    assert error["code"] == "doctor_checks_failed"
-    assert "package" in error["message"]
+    assert (error["level"], error["code"]) == ("error", "doctor_checks_failed")
+    assert all(check_id in error["message"] for check_id in failed_ids)
 
 
 def test_sqlite_version_is_reported(doctor_url: str) -> None:

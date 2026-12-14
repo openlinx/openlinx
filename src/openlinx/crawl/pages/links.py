@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from string import ascii_lowercase, ascii_uppercase
 from typing import TypeGuard
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
@@ -28,6 +29,7 @@ from openlinx.store.records import (
 
 type _Reference = tuple[LinkType, str, str]
 
+_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 _ASCII_TOKEN = re.compile(r"[^\t\n\x0c\r ]+")
 # Elements with one URL attribute; link, img, video, source and track have rules of their own.
 _SINGLE_REFERENCES: Mapping[str, tuple[LinkType, str]] = {
@@ -103,8 +105,8 @@ def parse_html(text: str) -> LexborHTMLParser:
 
 
 def rel_tokens(rel: str) -> tuple[str, ...]:
-    """HTML and RFC 8288 compare them without ASCII case."""
-    return tuple(_ASCII_TOKEN.findall(rel.lower()))
+    """Split at ASCII whitespace and fold only ASCII letters."""
+    return tuple(_ASCII_TOKEN.findall(rel.translate(_ASCII_LOWER)))
 
 
 def base_url(tree: LexborHTMLParser, url: NormalizedUrl, encoding: str) -> str:

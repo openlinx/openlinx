@@ -243,7 +243,7 @@ async def _start_depth(
     after = 0
     while limits.limit_reached() is None:
         task_ended = limits.watch_host_room()
-        started = await _start_again(run, running, checked_in_flight)
+        started, _ = await _start_again(run, running, checked_in_flight)
         if started in {"stopped", "limit"}:
             return dispatched
         batch = await context.writer.run_async(
@@ -278,9 +278,12 @@ async def _start_batch(
                 continue
             if not run.redispatch.claim(queued.id):
                 continue
-            started = await _start_again(run, running, checked_in_flight)
+            started, recovery_hosts = await _start_again(run, running, checked_in_flight)
             if started in {"stopped", "limit"}:
                 return started, dispatched
+            # Host room can open while recovery is dispatching another host. Keep it
+            # for the older URL on the next pass, as with URLs deferred within this batch.
+            deferred_hosts.update(recovery_hosts)
             started = await _start(run, queued, running, checked_in_flight, deferred_hosts)
             if started == "host_full":
                 # Keep only this batch in memory. A saturated host leaves room for
@@ -359,9 +362,9 @@ async def _wait_out(run: Run, tasks: set[asyncio.Task[None]]) -> None:
 
 async def _start_again(
     run: Run, running: set[asyncio.Task[None]], checked_in_flight: set[int]
-) -> _Started:
+) -> tuple[_Started, set[str | None]]:
     """Dispatches what a network pause re-queued or left queued at its original depth.
-    Saturated hosts stay on the redispatch list while other hosts can start."""
+    Returns the hosts whose URLs stay on the redispatch list so they keep their place."""
     urls = run.redispatch.take()
     result: _Started = "go_on"
     deferred_hosts: set[str | None] = set()
@@ -372,8 +375,8 @@ async def _start_again(
             result = started
         elif started != "go_on":
             run.redispatch.put_back(urls[index:])
-            return started
-    return result
+            return started, deferred_hosts
+    return result, deferred_hosts
 
 
 async def _start(

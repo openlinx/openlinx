@@ -27,6 +27,7 @@ from openlinx.store.connections import (
     opening,
 )
 from openlinx.store.identity import check_crawl_id
+from openlinx.store.reading import check_schema_version
 from openlinx.store.records import CrawlFile
 from openlinx.store.schema import crawl
 
@@ -332,9 +333,12 @@ class CrawlWriter:
                 ) as engine,
                 engine.connect() as connection,
             ):
+                # Use the driver for version and identity checks before any write transaction.
+                driver = _driver(connection)
+                (version,) = driver.execute("PRAGMA user_version").fetchone()
+                check_schema_version(self._path, version, for_writing=True)
                 if selected is not None:
-                    # Using the driver keeps SQLAlchemy from starting a write transaction.
-                    (row,) = _driver(connection).execute("SELECT id FROM crawl").fetchall()
+                    (row,) = driver.execute("SELECT id FROM crawl").fetchall()
                     check_crawl_id(selected.path, selected.id, row[0])
                 _check_writable(connection)
                 event.listen(connection, "before_cursor_execute", self._before_unit_sql)

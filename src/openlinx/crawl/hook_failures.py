@@ -3,7 +3,7 @@
 import sys
 import traceback
 from collections.abc import Callable
-from functools import lru_cache, partial
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 
@@ -82,8 +82,6 @@ def _raised_at(function: Callable[..., object], error: BaseException) -> str | N
     return f"{_shown_file(module, code.co_filename)}:{lines[-1]}"
 
 
-# A handler that fails on every URL asks for one file again and again, on the loop's thread.
-@lru_cache(maxsize=256)
 def _shown_file(module: str, filename: str) -> str:
     """Relative to the folder that holds the module's top-level package, with `/` on every OS,
     so the warning reads the same on every machine; the module's name outside it."""

@@ -1,7 +1,8 @@
-"""Exercise worker preparation through the Crawl Service and the read-only crawl file."""
+"""Exercise parse pool setup and worker preparation."""
 
 import asyncio
 import os
+import sys
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -18,7 +19,7 @@ from sqlalchemy import Connection, text
 
 from openlinx.crawl.engine.hooks import UrlResult, handler
 from openlinx.crawl.fetch.fetcher import FetchResult
-from openlinx.crawl.pages.parse_pool import PoolExecutor
+from openlinx.crawl.pages.parse_pool import PoolExecutor, worker_count
 from openlinx.crawl.pages.preparation import PageInput, PageSettings, PreparedPage, extractor
 from openlinx.crawl.urls import NormalizedUrl
 from openlinx.extract.content_area import ContentArea
@@ -34,6 +35,49 @@ from tests.support.crawls import crawl_row, query
 from tests.support.isolation import PROXY_VARIABLES
 from tests.support.network import block_remote_connections
 from tests.support.workspace import TempWorkspace
+
+
+@pytest.mark.parametrize(
+    ("physical", "logical", "available", "platform", "version", "expected"),
+    [
+        pytest.param(5, 12, 8, "linux", (3, 14), 3, id="physical-count"),
+        pytest.param(None, 12, 8, "linux", (3, 14), 4, id="logical-fallback"),
+        pytest.param(12, None, 6, "linux", (3, 13), 4, id="available-cores"),
+        pytest.param(2, None, None, "linux", (3, 12), 1, id="minimum"),
+        pytest.param(None, None, None, "darwin", (3, 12), 1, id="unknown-cpu-counts"),
+        pytest.param(96, None, None, "win32", (3, 12), 62, id="windows-wait-handle-cap"),
+        pytest.param(96, None, None, "win32", (3, 13), 94, id="windows-without-cap"),
+        pytest.param(96, None, None, "linux", (3, 12), 94, id="posix-without-cap"),
+    ],
+)
+def test_worker_count_reserves_two_cores_with_platform_limits(
+    physical: int | None,
+    logical: int | None,
+    available: int | None,
+    platform: str,
+    version: tuple[int, int],
+    expected: int,
+) -> None:
+    workers = worker_count(
+        physical=physical, logical=logical, available=available, platform=platform, version=version
+    )
+    assert workers == expected
+
+
+def test_a_parse_pool_requires_at_least_one_worker() -> None:
+    with pytest.raises(RuntimeError, match=r"^0 parse workers: the pool runs at least 1\b"):
+        PoolExecutor(0)
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or sys.version_info >= (3, 13),
+    reason="the 62-worker limit applies to Windows before Python 3.13",
+)
+def test_a_parse_pool_rejects_more_than_62_workers_on_windows_before_python_313() -> None:
+    with pytest.raises(
+        RuntimeError, match=r"^63 parse workers: the pool runs at least 1 and at most 62 here$"
+    ):
+        PoolExecutor(63)
 
 
 class _Config(msgspec.Struct, frozen=True):

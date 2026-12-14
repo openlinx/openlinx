@@ -12,6 +12,14 @@ from tests.support.cli import PROCESS_TIMEOUT, REPO_ROOT
 from tests.support.processes import python_command
 
 SRC = Path(__file__).resolve().parents[1] / "src"
+PACKAGE_INTERFACES = {
+    "openlinx",
+    "openlinx.cli",
+    "openlinx.output",
+    "openlinx.query",
+    "openlinx.services",
+    "openlinx.workspace",
+}
 
 
 def missing_interface_names(sources: Mapping[str, str]) -> list[str]:
@@ -25,7 +33,7 @@ def missing_interface_names(sources: Mapping[str, str]) -> list[str]:
             for name in re.findall(r"\b\w+\b", names)
         }
         for path, tree in trees.items()
-        if path.startswith("openlinx/crawl/") and path.endswith("/__init__.py")
+        if path.endswith("/__init__.py")
     }
     missing = []
     for path, tree in trees.items():
@@ -34,12 +42,21 @@ def missing_interface_names(sources: Mapping[str, str]) -> list[str]:
             if not isinstance(node, ast.ImportFrom) or node.module is None:
                 continue
             parts = node.module.split(".")
-            if parts[:2] != ["openlinx", "crawl"] or len(parts) < 4:
+            if parts[:2] == ["openlinx", "crawl"] and len(parts) >= 4:
+                package, module = ".".join(parts[:3]), ".".join(parts[3:])
+            elif node.module in PACKAGE_INTERFACES:
+                package, module = node.module, "__init__"
+            else:
+                package, _, module = node.module.rpartition(".")
+                if package not in PACKAGE_INTERFACES:
+                    continue
+                if package == "openlinx" and f"openlinx/{module}/__init__.py" in sources:
+                    continue
+            # The root's own modules also provide an interface to its subpackages.
+            if importer == package or (
+                package != "openlinx" and importer.startswith(f"{package}.")
+            ):
                 continue
-            package = ".".join(parts[:3])
-            if importer == package or importer.startswith(f"{package}."):
-                continue
-            module = ".".join(parts[3:])
             doc_path = package.replace(".", "/") + "/__init__.py"
             for alias in node.names:
                 if (module, alias.name) not in interfaces.get(package, set()):
@@ -48,6 +65,34 @@ def missing_interface_names(sources: Mapping[str, str]) -> list[str]:
                         f"list {alias.name} under {module} in {doc_path}'s docstring"
                     )
     return missing
+
+
+def whole_query_service_imports(source: str) -> list[int]:
+    lines = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            module_name = "openlinx.services.query"
+        elif isinstance(node, ast.ImportFrom) and node.module == "openlinx.services":
+            module_name = "query"
+        else:
+            continue
+        if any(alias.name == module_name for alias in node.names):
+            lines.append(node.lineno)
+    return lines
+
+
+def test_query_service_consumers_import_names() -> None:
+    paths = [
+        SRC / "openlinx/cli/pages.py",
+        *sorted((REPO_ROOT / "tests/query").glob("test_*.py")),
+        REPO_ROOT / "tests/rules/test_preview_continue.py",
+    ]
+    violations = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for path in paths
+        for line in whole_query_service_imports(path.read_text(encoding="utf-8"))
+    ]
+    assert violations == [], f"Import names from openlinx.services.query in {', '.join(violations)}"
 
 
 def test_every_name_used_across_a_package_is_listed() -> None:
@@ -78,6 +123,11 @@ def test_an_unlisted_import_names_its_module_and_the_docstring_to_edit() -> None
 
 def test_listed_imports_and_imports_within_the_package_need_no_new_entry() -> None:
     sources = {
+        "openlinx/__init__.py": '"""Package.\n\n__init__: __version__. clock: Clock.\n"""',
+        "openlinx/services/__init__.py": '"""Services.\n\n__init__: query.\n"""',
+        "openlinx/cli/pages.py": "from openlinx import __version__\n"
+        "from openlinx.clock import Clock\n"
+        "from openlinx.services import query\n",
         "openlinx/crawl/pages/__init__.py": '"""Page preparation.\n\n'
         'preparation: PageInput,\nPageSettings. links: locate_links.\n"""',
         "openlinx/crawl/pages/headers.py": "from openlinx.crawl.pages.links import rel_tokens\n",

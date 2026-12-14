@@ -10,9 +10,9 @@ from openlinx.clock import SystemClock
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.reporter import Collected
 from openlinx.query.sort import SortKey
-from openlinx.services import query as query_service
 from openlinx.services.crawling import CrawlOverrides, continue_crawl
 from openlinx.services.hooks import default_hooks
+from openlinx.services.query import QueryRequest, pages
 from openlinx.store.reading import read_metadata
 from openlinx.store.records import CrawlFile
 from openlinx.store.transitions import CrawlStateError
@@ -190,16 +190,12 @@ def test_continuing_a_historical_preview_leaves_stored_health_unavailable(
     assert not any(name.startswith("health_") for name in read_metadata(file))
 
     before_read = sha256_of(file)
-    request = query_service.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=str(file)
-    )
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=str(file))
     sort = (SortKey("inlinks"),)
-    first = query_service.pages(request, fields="title_1,inlinks", sort=sort, limit=1)
+    first = pages(request, fields="title_1,inlinks", sort=sort, limit=1)
     assert (first.total, first.items) == (2, [{"title_1": "Index", "inlinks": 0}])
     assert first.next_cursor is not None
-    second = query_service.pages(
-        request, fields="title_1,inlinks", sort=sort, cursor=first.next_cursor
-    )
+    second = pages(request, fields="title_1,inlinks", sort=sort, cursor=first.next_cursor)
     assert (second.total, second.items, second.next_cursor) == (
         2,
         [{"title_1": "X" * 71, "inlinks": 1}],

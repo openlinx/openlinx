@@ -7,6 +7,7 @@ from pathlib import Path
 
 import msgspec
 
+from openlinx.aio import loop_factory
 from openlinx.clock import Clock
 from openlinx.output.codes import CRAWL_BUSY
 from openlinx.output.diagnostics import OpenLinxError
@@ -47,7 +48,8 @@ def request_stop(request: StopRequest, clock: Clock) -> StopResult:
         state, reason = committed.state, committed.reason
         if state == "running" and request.wait_seconds > 0:
             state, reason = asyncio.run(
-                _wait_for_stop(selected, committed.run_id, request.wait_seconds, clock)
+                _wait_for_stop(selected, committed.run_id, request.wait_seconds, clock),
+                loop_factory=loop_factory,
             )
     return StopResult(
         crawl_id=selected.id,

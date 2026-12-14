@@ -1,1 +1,4 @@
-"""CLI adapters, with one module per Command group."""
+"""Adapt Commands to the CLI and compose the entry points.
+
+app: AppExtra, build_app, main.
+"""

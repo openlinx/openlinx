@@ -54,7 +54,7 @@ def install(
         base=Path.cwd() if project else Path.home(),
         project=project,
         force=force,
-        warn=invocation.output.diagnostic,
+        warn=invocation.reporter.warn,
     )
 
 

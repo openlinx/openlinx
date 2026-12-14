@@ -1,6 +1,7 @@
-"""Verify the schema service preserves declared table order."""
+"""Verify the schema service describes public tables without exposing shared metadata."""
 
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from sqlalchemy import Column, Integer, Table
@@ -55,3 +56,34 @@ def test_tables_whose_names_start_with_an_underscore_are_internal() -> None:
     names = [table["name"] for table in describe_schema().tables]
 
     assert "_writer_state" not in names
+
+
+def _values(table: dict[str, Any], column: str) -> list[str]:
+    values = next(item["values"] for item in table["columns"] if item["name"] == column)
+    assert isinstance(values, list)
+    return values
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "expected", "peer"),
+    [
+        ("crawl", "crawl_mode", ["links", "list", "sitemap"], None),
+        ("rules", "priority", ["high", "medium", "low"], "issues"),
+        ("issues", "priority", ["high", "medium", "low"], "rules"),
+    ],
+)
+def test_editing_a_column_description_does_not_change_other_descriptions(
+    table: str, column: str, expected: list[str], peer: str | None
+) -> None:
+    tables = {item["name"]: item for item in describe_schema().tables}
+    edited = _values(tables[table], column)
+    original = edited.copy()
+    try:
+        edited.append("client_edit")
+        (fresh,) = describe_schema(table).tables
+
+        assert _values(fresh, column) == expected
+        if peer is not None:
+            assert _values(tables[peer], column) == expected
+    finally:
+        edited[:] = original

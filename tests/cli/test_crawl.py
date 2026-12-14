@@ -10,6 +10,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from openlinx.crawl.pages.parse_pool import worker_count
 from openlinx.crawl.settings import CrawlSettings
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
@@ -402,24 +403,26 @@ def test_in_process_crawl_reports_no_parse_workers(
     assert query(file, "SELECT url_path FROM pages ORDER BY url_path") == [("/",), ("/a",), ("/b",)]
 
 
-@pytest.mark.parametrize(
-    ("physical", "expected"), [(5, 3), (None, 2), (2, 1)], ids=["physical", "fallback", "minimum"]
-)
 def test_the_number_of_parse_workers_is_reported(
     temp_workspace: TempWorkspace,
     fixture_site: StartSite,
     monkeypatch: pytest.MonkeyPatch,
-    physical: int | None,
-    expected: int,
 ) -> None:
     site = fixture_site(SMALL_SITE)
-    requests: list[bool] = []
+    physical = psutil.cpu_count(logical=False)
+    logical = os.cpu_count()
+    available: int | None = None
+    if sys.version_info >= (3, 13):
+        available = os.process_cpu_count()
+    expected = worker_count(
+        physical=physical,
+        logical=logical,
+        available=available,
+        platform=sys.platform,
+        version=(sys.version_info.major, sys.version_info.minor),
+    )
     worker_pids: set[int] = set()
     start = BaseProcess.start
-
-    def cpu_count(logical: bool = True) -> int | None:
-        requests.append(logical)
-        return 12 if logical else physical
 
     def observe_start(process: BaseProcess) -> None:
         start(process)
@@ -427,10 +430,6 @@ def test_the_number_of_parse_workers_is_reported(
             assert process.pid is not None
             worker_pids.add(process.pid)
 
-    monkeypatch.setattr(psutil, "cpu_count", cpu_count)
-    monkeypatch.setattr(os, "cpu_count", lambda: 8)
-    if sys.version_info >= (3, 13):
-        monkeypatch.setattr(os, "process_cpu_count", lambda: 8)
     monkeypatch.setattr(BaseProcess, "start", observe_start)
 
     result = run_cli("crawl", site.url("/"))
@@ -441,9 +440,9 @@ def test_the_number_of_parse_workers_is_reported(
         for line in result.stderr_json_lines()
         if line.get("event") == "crawl_started"
     ]
-    assert requests == [False]
     assert counts == [expected]
     assert len(worker_pids) == expected
+    assert os.getpid() not in worker_pids
     file = Path(result.json()["crawl_file"])
     assert query(file, "SELECT url_path FROM pages ORDER BY url_path") == [("/",), ("/a",), ("/b",)]
 

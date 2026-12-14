@@ -312,6 +312,30 @@ def test_rel_tokens_are_lower_cased_and_nofollow_is_read_from_them() -> None:
     ]
 
 
+def test_rel_uses_ascii_case_and_whitespace_in_header_and_html_links() -> None:
+    links = _links_with_headers(
+        '<a href="/blocked" rel=" UGC\tÄBC\u00a0D\nNoFoLLoW  SPONSORED UGC ">Blocked</a>'
+        '<a href="/plain" rel="NoFoLLoW\u00a0X">Plain</a>',
+        (("Link", '</de>; REL="A\u212a\tAlTeRnAtE  NoFoLLoW \u0130"; hreflang="de"'),),
+    )
+
+    assert [
+        (link.ordinal, link.declared_in, link.type, link.rel, link.nofollow, link.requests_target)
+        for link in links
+    ] == [
+        (1, "http_header", "hreflang", ("a\u212a", "alternate", "nofollow", "\u0130"), True, True),
+        (
+            2,
+            "body",
+            "hyperlink",
+            ("ugc", "Äbc\u00a0d", "nofollow", "sponsored", "ugc"),
+            True,
+            False,
+        ),
+        (3, "body", "hyperlink", ("nofollow\u00a0x",), False, True),
+    ]
+
+
 def test_references_that_are_not_http_or_https_are_ignored() -> None:
     links = _links('<a href="mailto:hi@site.test">Mail</a><a href="javascript:void(0)">Menu</a>')
 

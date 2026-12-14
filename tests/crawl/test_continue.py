@@ -318,10 +318,9 @@ def test_the_url_limit_counts_over_the_crawl_s_whole_life(
 def test_warnings_cover_the_crawl_s_whole_life(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
-    # a.site.test and b.site.test share an instance whose robots.txt answers 503. / links to
-    # a.site.test first, so the first run meets it; /p5, which only the continue fetches, links
-    # to a.site.test again and to b.site.test.
-    links = '<a href="http://a.site.test/a">A</a>' + "".join(
+    # The first run meets the dotted Origin. /p5, which only Continue fetches, links to
+    # the undotted form of that host and to a different host.
+    links = '<a href="http://a.site.test./a">A</a>' + "".join(
         f'<a href="/p{n}">P{n}</a>' for n in range(1, 6)
     )
     opened: list[tuple[str, int, str]] = []
@@ -345,33 +344,49 @@ def test_warnings_cover_the_crawl_s_whole_life(
     )
     seed, down = fixture_site(seed_site), fixture_site(Site(routes={"/robots.txt": Status(503)}))
     resolver = FixtureResolver(
-        on_http_port({"site.test": seed, "a.site.test": down, "b.site.test": down})
+        on_http_port(
+            {"site.test": seed, "a.site.test.": down, "a.site.test": down, "b.site.test": down}
+        )
     )
-    stopped = crawl_result("http://site.test/", resolver=resolver, scope="subdomains", max_urls=3)
+    stopped = crawl_result(
+        "http://site.test/", resolver=resolver, scope="subdomains", max_urls=3, retries=0
+    )
 
     [(warnings,)] = query(stopped.crawl_file, "SELECT warnings FROM crawl")
     previous = json.loads(warnings)
     assert sorted(w["code"] for w in previous) == ["max_urls_reached", "robots_unreachable"]
+    [original] = [warning for warning in previous if warning["code"] == "robots_unreachable"]
+    assert original["details"] == {
+        "origin": "http://a.site.test.",
+        "host": "a.site.test.",
+        "status_code": 503,
+    }
 
-    result = continued(stopped, CrawlOverrides(max_urls=None), resolver=resolver)
+    reporter = Collected()
+    result = continued(stopped, CrawlOverrides(max_urls=None), resolver=resolver, reporter=reporter)
 
     [(state, runs, warnings)] = opened
     assert (state, runs, json.loads(warnings)) == (
         "running",
         2,
-        [warning for warning in previous if warning["code"] == "robots_unreachable"],
+        [original],
     )
 
     # Once per host over the Crawl's life, and the first run's max_urls_reached is gone.
-    (stored,) = query(result.crawl_file, "SELECT warnings FROM crawl")
+    stored = json.loads(crawl_row(result.crawl_file)["warnings"])
+    assert stored == [warning.to_json() for warning in result.warnings]
+    assert stored[0] == original
     assert (
         stopped.summary.stop_reason,
-        [(w["code"], w["details"]["host"]) for w in json.loads(stored[0])],
-        [(w.code, w.details["host"]) for w in result.warnings],
+        [(w.code, w.details["origin"]) for w in result.warnings],
+        [(w.code, w.details["origin"]) for w in reporter.warnings],
     ) == (
         "max_urls",
-        [("robots_unreachable", "a.site.test"), ("robots_unreachable", "b.site.test")],
-        [("robots_unreachable", "a.site.test"), ("robots_unreachable", "b.site.test")],
+        [
+            ("robots_unreachable", "http://a.site.test."),
+            ("robots_unreachable", "http://b.site.test"),
+        ],
+        [("robots_unreachable", "http://b.site.test")],
     )
 
 

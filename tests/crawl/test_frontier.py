@@ -132,8 +132,13 @@ def test_a_deferred_url_keeps_its_place_on_its_host(
     assert result.summary.stop_reason == (None if max_urls is None else "max_urls")
 
 
+@pytest.mark.parametrize(
+    "fresh",
+    [(), ("/next0", "/next1", "/next2", "/next3", "/next4")],
+    ids=["recovery", "frontier-competition"],
+)
 def test_a_deferred_url_keeps_its_place_when_an_outage_puts_it_back(
-    temp_workspace: TempWorkspace,
+    temp_workspace: TempWorkspace, fresh: tuple[str, ...]
 ) -> None:
     clock, reporter = FakeClock(), Collected()
     # These requests fail in flight after the pause starts. On recovery they take room
@@ -143,17 +148,24 @@ def test_a_deferred_url_keeps_its_place_when_an_outage_puts_it_back(
         clock,
         {
             "/": [
-                FakePage(_links((*_SEED_CHILDREN, *others))),
+                FakePage(
+                    _links((*_SEED_CHILDREN, *others))
+                    + "".join(f'<a href="{path}">Page</a>' for path in fresh)
+                ),
                 FakePage("", fails="dns_error", until=24),
             ],
             **{
-                path: [FakePage("", fails="dns_error", delay=delay), FakePage("<p>Page</p>")]
+                path: [
+                    FakePage("", fails="dns_error", delay=delay),
+                    FakePage("<p>Page</p>", delay=4 if fresh else 0),
+                ]
                 for path, delay in zip(_SEED_CHILDREN, (1, 1, 1, 1, 4, 8, 9, 10), strict=True)
             },
             **dict.fromkeys(
                 others,
                 (FakePage("", fails="dns_error", delay=18), FakePage("<p>Page</p>", delay=5)),
             ),
+            **dict.fromkeys(fresh, FakePage("<p>Page</p>", delay=1)),
         },
     )
 
@@ -178,13 +190,17 @@ def test_a_deferred_url_keeps_its_place_when_an_outage_puts_it_back(
     ]
     last_probe = [at for path, at in fetcher.path_starts if path == "/"][-1]
     requested = tuple(
-        path for path, at in fetcher.path_starts if path in _SEED_HOST_ORDER and at >= last_probe
+        path
+        for path, at in fetcher.path_starts
+        if path in (*_SEED_HOST_ORDER, *fresh) and at >= last_probe
     )
-    assert requested == _SEED_HOST_ORDER
+    # The first three requests may already be waiting at the gate. The others never had
+    # room on the host and must wait for the URLs returned by the outage.
+    assert requested == (*fresh[:3], *_SEED_HOST_ORDER, *fresh[3:])
     assert query(
         result.crawl_file,
         "SELECT fetch_state, count(*) FROM urls WHERE crawl_depth = 1 GROUP BY fetch_state",
-    ) == [("fetched", 25)]
+    ) == [("fetched", 25 + len(fresh))]
     assert result.summary.state == "completed"
 
 

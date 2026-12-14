@@ -4,11 +4,13 @@ import asyncio
 import json
 import pickle
 import sqlite3
+import sys
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
+from importlib import import_module, reload
 from pathlib import Path
 from typing import Any, Never
 
@@ -26,6 +28,7 @@ from openlinx.crawl.engine.hooks import (
 )
 from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.fetch.fetcher import FetchResult
+from openlinx.crawl.hook_failures import hook_failure
 from openlinx.crawl.pages.preparation import (
     Extractor,
     InProcessExecutor,
@@ -1624,6 +1627,39 @@ def test_a_failing_handler_object_names_the_line_of_its_call(
     assert details["at"] == (
         f"tests/crawl/test_hooks.py:{_RequiredHeader.__call__.__code__.co_firstlineno + 2}"
     )
+
+
+def test_a_reloaded_hook_package_uses_its_current_root_for_diagnostics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = "reloaded_hook"
+    first_root = tmp_path / "first"
+    second_root = tmp_path / "second"
+    for root in (first_root, second_root):
+        source = root / name / "__init__.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("def run():\n    raise ValueError('hook failed')\n", encoding="utf-8")
+
+    monkeypatch.syspath_prepend(str(first_root))
+    module = import_module(name)
+    try:
+        run = module.run
+        with pytest.raises(ValueError, match=r"^hook failed$") as raised:
+            run()
+        redact = SecretValues(()).redact
+        assert hook_failure(name, run, raised.value).details(redact) == {
+            "error": "hook failed",
+            "at": "reloaded_hook/__init__.py:2",
+        }
+
+        monkeypatch.syspath_prepend(str(second_root))
+        assert reload(module).__file__ == str(second_root / name / "__init__.py")
+        assert hook_failure(name, run, raised.value).details(redact) == {
+            "error": "hook failed",
+            "at": "reloaded_hook:2",
+        }
+    finally:
+        del sys.modules[name]
 
 
 @dataclass(frozen=True, slots=True)

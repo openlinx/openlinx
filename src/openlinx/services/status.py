@@ -14,7 +14,6 @@ from openlinx.output.codes import HEARTBEAT_STALE
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.output.events import timestamp_text
 from openlinx.store.control import check_writer
-from openlinx.store.ids import crawl_log_path
 from openlinx.store.records import (
     LATEST,
     CrawlMode,
@@ -192,7 +191,7 @@ def show_status(
             summary.stop_reason,
             workspace_root=workspace.root if workspace_dir is not None else None,
         )
-    log = crawl_log_path(selected.path, selected.id)
+    log = selected.log_path
     return StatusResult(
         crawl_id=selected.id,
         state=summary.state,

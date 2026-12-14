@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from openlinx.aio import loop_factory
 from openlinx.clock import Clock
 from openlinx.crawl.engine.hooks import Hooks
 from openlinx.crawl.settings import CrawlSettings
@@ -47,7 +48,7 @@ def resume_claim(selected: CrawlFile, clock: Clock) -> Iterator[Path]:
                 remaining = deadline - clock.monotonic()
                 if error.code != CRAWL_LOCKED.code or remaining <= 0:
                     raise
-                asyncio.run(clock.sleep(min(remaining, _CLAIM_POLL)))
+                asyncio.run(clock.sleep(min(remaining, _CLAIM_POLL)), loop_factory=loop_factory)
         yield path
 
 

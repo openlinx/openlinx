@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from openlinx.crawl.urls import NormalizedUrl
-from openlinx.services import query
+from openlinx.services.query import QueryRequest, pages
 from openlinx.store.pages import write_pages
 from openlinx.store.records import FetchedUrl, Provenance
 from openlinx.store.rows import HandlerRows
@@ -73,10 +73,8 @@ def test_contains_ignores_case_in_any_script(
                     )
                 )
             )
-    request = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.path.stem
-    )
-    all_pages = query.pages(request, fields="address,title_1,status_code")
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.path.stem)
+    all_pages = pages(request, fields="address,title_1,status_code")
     assert all_pages.items == [
         {"address": root + "/a", "title_1": "Каталог товаров", "status_code": 404},
         {"address": root + "/b", "title_1": "\u041e компании", "status_code": 200},
@@ -84,7 +82,7 @@ def test_contains_ignores_case_in_any_script(
         {"address": root + "/d", "title_1": None, "status_code": 201},
     ]
 
-    result = query.pages(request, fields="address", where=where)
+    result = pages(request, fields="address", where=where)
 
     assert (result.total, result.next_cursor) == (len(expected), None)
     assert result.items == [{"address": root + path} for path in expected]
@@ -116,12 +114,10 @@ def test_a_specific_crawl_is_selected(
     first_before = sha256_of(first.crawl_file)
     second_before = sha256_of(second.crawl_file)
 
-    request = query.QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home)
-    chosen = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=first.crawl_id
-    )
-    assert query.pages(request).total == 5
-    assert query.pages(chosen).total == 3
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home)
+    chosen = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=first.crawl_id)
+    assert pages(request).total == 5
+    assert pages(chosen).total == 3
     assert sha256_of(first.crawl_file) == first_before
     assert sha256_of(second.crawl_file) == second_before
 
@@ -130,11 +126,9 @@ def test_default_page_fields(temp_workspace: TempWorkspace, fixture_site: StartS
     site = fixture_site(Site({"/": Page(body="<title>Home</title><h1>Welcome</h1>")}))
     crawl = crawl_result(site.url("/"))
     assert crawl.summary.state == "completed"
-    request = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.crawl_id
-    )
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.crawl_id)
 
-    result = query.pages(request)
+    result = pages(request)
 
     assert (result.total, result.next_cursor) == (1, None)
     assert result.items == [
@@ -160,11 +154,9 @@ def test_default_page_fields(temp_workspace: TempWorkspace, fixture_site: StartS
 def test_selected_fields(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
     site = fixture_site(Site({"/": Page(body="<title>Home</title><p>" + "word " * 812 + "</p>")}))
     crawl = crawl_result(site.url("/"))
-    request = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.crawl_id
-    )
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.crawl_id)
 
-    result = query.pages(request, fields="address,word_count")
+    result = pages(request, fields="address,word_count")
 
     assert (result.total, result.next_cursor) == (1, None)
     assert result.items == [{"address": site.url("/"), "word_count": 812}]
@@ -174,14 +166,12 @@ def test_selected_fields(temp_workspace: TempWorkspace, fixture_site: StartSite)
 def test_all_page_fields(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
     site = fixture_site(Site({"/": Page(body="<title>Home</title><p>one two three</p>")}))
     crawl = crawl_result(site.url("/"))
-    request = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.crawl_id
-    )
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.crawl_id)
     schema = run_cli("schema", "pages")
     assert schema.exit_code == 0, schema.stderr
     (table,) = schema.json()["items"]
 
-    result = query.pages(request, fields="all")
+    result = pages(request, fields="all")
 
     assert (result.total, result.next_cursor) == (1, None)
     (item,) = result.items
@@ -200,24 +190,22 @@ def test_total_counts_every_match(temp_workspace: TempWorkspace) -> None:
         temp_workspace,
         pages={f"https://example.com/{number:03}": "<p>Page</p>" for number in range(1, 120)},
     )
-    request = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem
-    )
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem)
 
-    first = query.pages(request, fields="address", limit=50)
+    first = pages(request, fields="address", limit=50)
 
     assert (first.total, len(first.items)) == (120, 50)
     assert first.items[-1] == {"address": "https://example.com/049"}
     assert first.next_cursor is not None
 
-    last = query.pages(request, fields="address", limit=100, cursor=first.next_cursor)
+    last = pages(request, fields="address", limit=100, cursor=first.next_cursor)
     assert (last.total, len(last.items), last.next_cursor) == (120, 70, None)
     assert (last.items[0], last.items[-1]) == (
         {"address": "https://example.com/050"},
         {"address": "https://example.com/119"},
     )
 
-    filtered = query.pages(request, where="crawl_depth = 1", limit=0)
+    filtered = pages(request, where="crawl_depth = 1", limit=0)
     assert (filtered.total, filtered.items, filtered.next_cursor) == (119, [], None)
 
 
@@ -232,11 +220,9 @@ def test_default_order(temp_workspace: TempWorkspace, fixture_site: StartSite) -
         )
     )
     crawl = crawl_result(site.url("/c"))
-    request = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.crawl_id
-    )
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.crawl_id)
 
-    result = query.pages(request)
+    result = pages(request)
     assert result.total == 3
     assert [item["address"] for item in result.items] == [
         site.url("/a"),
@@ -244,10 +230,10 @@ def test_default_order(temp_workspace: TempWorkspace, fixture_site: StartSite) -
         site.url("/c"),
     ]
 
-    first = query.pages(request, limit=1)
+    first = pages(request, limit=1)
     assert first.next_cursor is not None
-    second = query.pages(request, limit=2, cursor=first.next_cursor)
-    count_only = query.pages(request, limit=0)
+    second = pages(request, limit=2, cursor=first.next_cursor)
+    count_only = pages(request, limit=0)
 
     assert [item["address"] for item in first.items] == [site.url("/a")]
     assert [item["address"] for item in second.items] == [site.url("/b"), site.url("/c")]

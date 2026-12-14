@@ -59,6 +59,7 @@ These formula and blocking-response tests belong at the pure-logic seam:
 | Interface | Source | Existing test |
 |---|---|---|
 | `global_cap` | [fetch/politeness.py](../src/openlinx/crawl/fetch/politeness.py) | [test_politeness.py](../tests/crawl/test_politeness.py): `test_the_global_cap_is_four_times_the_concurrency_within_20_to_100` |
+| `worker_count` | [pages/parse_pool.py](../src/openlinx/crawl/pages/parse_pool.py) | [test_parse_pool.py](../tests/crawl/test_parse_pool.py): `test_worker_count_reserves_two_cores_with_platform_limits` |
 | `watchdog_seconds` | [fetch/requester.py](../src/openlinx/crawl/fetch/requester.py) | [test_watchdog.py](../tests/crawl/test_watchdog.py): `test_the_watchdog_is_120_seconds_or_30_more_than_the_request_deadline` |
 | `pause_after` | [engine/pause.py](../src/openlinx/crawl/engine/pause.py) | [test_network_pause.py](../tests/crawl/test_network_pause.py): `test_the_requests_in_a_row_that_pause_the_crawl` |
 | `probe_times` | [engine/pause.py](../src/openlinx/crawl/engine/pause.py) | [test_network_pause.py](../tests/crawl/test_network_pause.py): `test_probes_back_off_to_once_a_minute` |

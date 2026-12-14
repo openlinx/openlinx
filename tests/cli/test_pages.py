@@ -272,6 +272,71 @@ def test_filtered_listing(temp_workspace: TempWorkspace, fixture_site: StartSite
     ]
 
 
+def test_documented_filter_examples_match_their_pages(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(
+                    body="<title>CAFÉ " + "x" * 60 + "</title>"
+                    '<link rel="canonical" href="/">'
+                    '<a href="/article">Article</a><a href="/missing">Missing</a>'
+                ),
+                "/article": Page(
+                    body="<title>It's here</title>"
+                    '<a href="/level-two">Next</a><p>' + "word " * 310 + "</p>"
+                ),
+                "/level-two": Page(body='<title>Second</title><a href="/level-three">Next</a>'),
+                "/level-three": Page(body="<title>Deep</title>"),
+                "/missing": Status(404, body="<html><p>Gone</p></html>"),
+            }
+        )
+    )
+    crawl = crawl_result(site.url("/"))
+    assert crawl.summary.state == "completed"
+
+    docs = Path(__file__).resolve().parents[2] / "docs" / "querying.md"
+    section = docs.read_text(encoding="utf-8").split("### Filter with `--where`", 1)[1]
+    table = section.split("| Operator | Example expression |\n", 1)[1].split("\n\n", 1)[0]
+    examples: list[str] = []
+    for row in table.splitlines()[1:]:
+        _, _, expression_cell, _ = row.split("|", maxsplit=3)
+        examples.extend(re.findall(r"`([^`]+)`", expression_cell))
+
+    expected = {
+        "canonical_relative = true": ("/",),
+        "canonical_relative = false": ("/article", "/level-three", "/level-two"),
+        "status_code != 200": ("/missing",),
+        "status_code <> 200": ("/missing",),
+        "word_count < 300": ("/", "/level-three", "/level-two"),
+        "crawl_depth <= 2": ("/", "/article", "/level-two", "/missing"),
+        "title_1_length > 60": ("/",),
+        "status_code >= 400": ("/missing",),
+        "title_1 contains 'café'": ("/",),
+        "title_1 is null": ("/missing",),
+        "title_1 is not null": ("/", "/article", "/level-three", "/level-two"),
+        "status_code = 200 and title_1 is not null": (
+            "/",
+            "/article",
+            "/level-three",
+            "/level-two",
+        ),
+    }
+    selected = ("pages", "--crawl", str(crawl.crawl_file), "--fields", "address")
+    for expression in examples:
+        result = run_cli(*selected, "--where", expression)
+        assert result.exit_code == 0, (expression, result.stderr)
+        paths = expected[expression]
+        assert result.json() == {
+            "total": len(paths),
+            "items": [{"address": site.url(path)} for path in paths],
+            "next_cursor": None,
+        }, expression
+
+    assert sorted(examples) == sorted(expected)
+
+
 def test_error_shape(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
     site = fixture_site(Site({"/": Page(body="<title>Home</title>")}))
     crawl = crawl_result(site.url("/"))

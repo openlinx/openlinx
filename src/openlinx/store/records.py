@@ -9,6 +9,7 @@ from typing import Any, Literal, TypedDict
 
 from openlinx.crawl.urls import NormalizedUrl
 from openlinx.output.diagnostics import Diagnostic
+from openlinx.store.ids import crawl_log_path
 from openlinx.store.rows import HandlerRows
 from openlinx.workspace.discovery import Workspace
 from openlinx.workspace.tables import SecretPolicy, SecretSettings
@@ -276,6 +277,12 @@ class CrawlFile:
     id: str
     path: Path
     identity: CrawlFileIdentity | None = field(default=None, compare=False, kw_only=True)
+
+    @property
+    def log_path(self) -> Path:
+        """Locate the log next to the file verified at selection."""
+        file = self.identity.path if self.identity is not None else self.path
+        return crawl_log_path(file, self.id)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
