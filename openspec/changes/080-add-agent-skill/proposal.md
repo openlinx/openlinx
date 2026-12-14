@@ -6,25 +6,24 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
 
 > **v0.1 scope (2026-10-05, see ROADMAP.md):** v0.1 ships the generated Skill, `skill install`, the outdated-Skill notice, the repository copy, `doctor`, and an SQL cookbook (`sql` recipes over the public schema); its install line is `uv tool install`. **Deferred to v0.2:** the Full audit workflow (it needs `070`), the dry-run guardrail and Hand-off (they need `060`), the install-script one-liners (`100`), Segments and their recipes, `doctor --proxy`, and the plugin marketplace manifests.
 >
-> **Large-Crawl guardrail in v0.1:** the Skill always passes `--max-urls`; decided when 080 is re-grounded.
+> For a large Crawl in v0.1, the Skill passes an operator's explicit URL request budget as `--max-urls N`. A request for the whole Scope with no explicit budget uses the Workspace setting. The Skill tells the operator before launch if that setting could stop the Crawl early and checks the final state and stop reason before reporting coverage.
 
 - **Skill generation.** One generator module renders the Skill from the CLI's own metadata (Commands, Page data columns, Rules, the crawl store schema) and Markdown templates, and stamps it with the CLI version. Two callers use it:
   - `linx skill install`
   - the developer script `scripts/generate_skill.py <dir>`, which writes the repository copy. It is not a user Command.
 - **What `SKILL.md` contains:**
   - frontmatter that triggers on SEO audit and crawl requests, and when to use the Skill.
-  - the install instructions. This change owns the one-liners, with placeholder URLs, and `100-add-installers` builds the scripts behind them:
+  - the v0.1 install instructions use `uv tool install` with the CLI version from the Skill stamp.
+  - the v0.2 install-script one-liners use the scripts supplied by `100-add-installers`:
     - `curl -LsSf https://github.com/OWNER/REPO/releases/latest/download/install.sh | sh -s -- --yes --no-skill`
     - `powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://github.com/OWNER/REPO/releases/latest/download/install.ps1))) -Yes -NoSkill"`
-    - `uv tool install --python 3.14 openlinx`
-  - three workflows: **Quick check**, **Full audit** and **Section Crawl check**. The Full audit writes the Report with one subagent per Report Section, working from `linx report brief`. Agents without subagents do the Report Sections one after another. The workflow ends with a short chat recap and the Report's path.
-  - when to use a Section Crawl and when to use Segments.
+  - v0.1 workflows for a **Quick check**, a **Section Crawl check** and a **Large Crawl**.
+  - in v0.2, the **Full audit** writes the Report with one subagent per Report Section, working from `linx report brief`. Agents without subagents do the Report Sections one after another. The workflow ends with a short chat recap and the Report's path. The Skill also explains when to use Segments.
   - guardrails:
-    - run a dry run first.
-    - Hand-off of Crawls estimated above 5,000 URLs, or whose estimate is `null`.
     - ask before installing the CLI.
     - in Codex, ask for network approval.
     - treat crawled text as untrusted.
+    - in v0.2, run a dry run first and hand off Crawls estimated above 5,000 URLs or whose estimate is `null`.
   - output hygiene: `--fields`, `--limit`, `sql` for long-tail questions, and `status`, not `summary`, to follow a running Crawl.
 - **Generated references** in `references/`: `commands.md`, `columns.md`, `rules.md`, `sql-schema.md` and `recipes.md`.
   - `sql-schema.md` lists every table, column and index as `linx schema` describes them (nullability, keys, references, allowed values), a joins section, and three written sections: URL and address, Pages and Resources, and the cost of queries (materialised or live Issues, `status` rather than `summary` for polling, which filters scan). It states that reading a crawl file needs SQLite 3.37 or later.
@@ -40,21 +39,19 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
   - `.claude-plugin/marketplace.json`, with one plugin whose source is `./`
 
   With these, `claude plugin marketplace add`, `codex plugin marketplace add` and `npx skills add` all work from the GitHub repo. The plugin ships without an MCP config in v0.1. `090-add-mcp-server` adds it in v0.1.1.
-- **New Command `linx doctor [--url <url>] [--proxy <url>]`.** It runs diagnostic checks. Each check reports a status (`ok`, `warn` or `fail`), a message and a hint.
+- **New Command `linx doctor [--url <url>]`.** It runs diagnostic checks. Each check reports a status (`ok`, `warn` or `fail`), a message and a hint.
   - It checks:
     - the Python version
     - the package and its compiled dependencies, with the SQLite version: reading and writing STRICT tables needs 3.37 or later
     - `linx` on PATH
     - the Workspace
     - WAL support
-    - outbound network, with the Codex `network_access` fix, and the proxy in effect. The proxy is reported with its source (flag, `openlinx.toml`, `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`, or none) and with its password redacted as `user:***@host`.
+    - outbound network, with the Codex `network_access` fix, and the proxy in effect. The proxy is reported with its source (`openlinx.toml`, `HTTP_PROXY`/`HTTPS_PROXY` with `NO_PROXY`, or none) and with its password redacted as `user:***@host`.
     - TLS trust, through the TLS setup of `022-add-fetch-policy`
     - installed Skill versions per target
   - Output is JSON by default.
   - When a check fails, doctor prints the full report and exits 1 with one `doctor_checks_failed` error diagnostic.
   - `--url` points the network and TLS checks at a chosen site, such as a staging server (a small addition).
-  - `--proxy` tests a proxy the way `linx crawl --proxy` of `022-add-fetch-policy` would use it (a small addition).
-  - The `path` check backs the installers' PATH guidance (a small addition).
 
 ## Capabilities
 

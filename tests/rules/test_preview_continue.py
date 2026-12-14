@@ -1,10 +1,8 @@
 """Exercise Continue over Crawl files made by the shipped Rules preview."""
 
-import gzip
 import json
 import sqlite3
 from contextlib import closing
-from pathlib import Path
 
 import pytest
 
@@ -21,12 +19,16 @@ from openlinx.store.transitions import CrawlStateError
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.fixture_site.server import ServerHandle
-from tests.support.cli import run_cli
+from tests.support.cli import run_cli, run_cli_process
 from tests.support.crawls import crawl_row, query, sha256_of
-from tests.support.rules import PREVIEW_LIVE_RULE_IDS, PREVIEW_NO_ROWS, PREVIEW_RULE_IDS
+from tests.support.rules import (
+    PREVIEW_LIVE_RULE_IDS,
+    PREVIEW_NO_ROWS,
+    PREVIEW_RULE_IDS,
+    copy_rules_preview,
+)
 from tests.support.workspace import TempWorkspace
 
-_FIXTURES = Path(__file__).with_name("fixtures")
 _NEXT = "/guide?p=1"
 _SCHEMA = "SELECT type, name, sql FROM sqlite_schema ORDER BY type, name"
 _RULES = "SELECT * FROM rules ORDER BY id"
@@ -44,7 +46,7 @@ def _preview_copy(
         )
     )
     file = workspace.root / "preview.sqlite"
-    file.write_bytes(gzip.decompress((_FIXTURES / f"preview-{journal}.sqlite.gz").read_bytes()))
+    copy_rules_preview(file, journal)
     # Rebind only the loopback port to the fixture server on this run.
     with closing(sqlite3.connect(file)) as db, db:
         [(seed,)] = db.execute("SELECT url FROM seeds").fetchall()
@@ -129,6 +131,31 @@ def test_a_completed_legacy_crawl_stays_final(
         continue_crawl(selected, CrawlOverrides(), clock, reporter, hooks)
 
     assert (reporter.events, server.requests, sha256_of(selected.path)) == ([], requests, before)
+
+
+@pytest.mark.parametrize("detached", [False, True], ids=["foreground", "background"])
+def test_public_resume_of_a_legacy_crawl(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, *, detached: bool
+) -> None:
+    selected, server = _preview_copy(temp_workspace, fixture_site, "delete")
+    file = selected.path
+    before = sha256_of(file)
+    flags = ["--detach"] if detached else []
+
+    resumed = run_cli_process("resume", "--crawl", str(file), "--max-urls", "2", *flags)
+
+    if detached:
+        assert resumed.exit_code == 6, resumed.stderr
+        [error] = resumed.errors()
+        assert (error["code"], error["details"]["file"]) == ("crawl_file_invalid", str(file))
+        assert resumed.stdout == b""
+        assert not file.with_suffix(".log").exists()
+        assert server.requests == ()
+        assert sha256_of(file) == before
+    else:
+        assert resumed.exit_code == 0, resumed.stderr
+        assert (resumed.json()["state"], resumed.json()["run"]) == ("completed", None)
+        assert [request.path for request in server.requests] == ["/robots.txt", _NEXT]
 
 
 @pytest.mark.parametrize("journal", ["wal", "delete"])

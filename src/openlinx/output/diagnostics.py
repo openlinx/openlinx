@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from openlinx.output.codes import DiagnosticCode, Level
+from openlinx.output.codes import DiagnosticCode, Level, warning_policy_for
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -31,17 +31,6 @@ class Diagnostic:
             details=dict(details or {}),
         )
 
-    @classmethod
-    def from_json(cls, stored: Mapping[str, Any]) -> "Diagnostic":
-        """A diagnostic as to_json gave it, such as a warning that crawl.warnings stored."""
-        return cls(
-            level=stored["level"],
-            code=stored["code"],
-            message=stored["message"],
-            hint=stored["hint"],
-            details=stored["details"],
-        )
-
     def to_json(self) -> dict[str, Any]:
         return {
             "level": self.level,
@@ -50,6 +39,25 @@ class Diagnostic:
             "hint": self.hint,
             "details": dict(self.details),
         }
+
+
+def decode_recorded_warnings(data: str) -> tuple[Diagnostic, ...]:
+    """Read warning envelopes and the details a later run uses to retain them."""
+    from msgspec.json import decode
+
+    warnings = decode(data, type=tuple[Diagnostic, ...])
+    for warning in warnings:
+        policy = warning_policy_for(warning.code)
+        if policy is None:
+            continue
+        details = warning.details
+        if policy.kept in ("counted", "pauses") and type(details.get("count")) is not int:
+            raise ValueError("a retained warning needs an integer count")
+        if policy.kept == "pauses" and type(details.get("total_seconds")) not in (int, float):
+            raise ValueError("a retained pause warning needs numeric total_seconds")
+        if policy.once_per is not None and isinstance(details.get(policy.once_per), (dict, list)):
+            raise ValueError("a retained warning needs a scalar deduplication detail")
+    return warnings
 
 
 class OpenLinxError(Exception):

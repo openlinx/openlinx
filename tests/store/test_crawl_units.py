@@ -4,16 +4,27 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
-from openlinx.store.crawls import crawl_summary, record_continue, record_state, record_warnings
-from openlinx.store.records import CrawlSummary
+from openlinx.crawl.scope import scope_rules
+from openlinx.crawl.urls import NormalizedUrl
+from openlinx.store.crawls import (
+    crawl_summary,
+    record_continue,
+    record_state,
+    record_warnings,
+    settle_seed_chain,
+)
+from openlinx.store.records import CrawlSummary, Reclassified
 from openlinx.store.transitions import CrawlStateError
+from openlinx.store.urls import record_seed
 from openlinx.store.writer import CrawlWriter
 from tests.support.clock import FakeClock
 from tests.support.crawling import stopped_with_an_error
 from tests.support.crawls import crawl_row, create_any_crawl, query
 from tests.support.workspace import TempWorkspace
-from tests.support.writer import replay_now
+from tests.support.writer import executing, replay_now
 
 
 def test_the_units_of_crawls_run_again_the_same(temp_workspace: TempWorkspace) -> None:
@@ -81,3 +92,44 @@ def test_the_units_of_a_continue_run_again_the_same(temp_workspace: TempWorkspac
             "http://site.test/b": "queued",
         },
     )
+
+
+def test_a_failed_scope_write_rolls_back_seed_chain_classification(
+    temp_workspace: TempWorkspace,
+) -> None:
+    seed = NormalizedUrl("https://www.example.com/")
+    target = NormalizedUrl("https://example.com/")
+    scope = scope_rules(seed)
+    widened = scope.widened_to(target)
+    assert widened is not None
+    crawl_file = create_any_crawl(temp_workspace, seeds=[seed], scope=scope.to_json()).path
+    classification = (
+        "SELECT urls.is_internal, urls.in_scope, origins.is_internal, "
+        "json_extract(crawl.scope, '$.hosts') "
+        "FROM urls JOIN origins ON origins.id = urls.origin_id CROSS JOIN crawl WHERE url = ?"
+    )
+    reject_scope = text(
+        "CREATE TRIGGER reject_scope BEFORE UPDATE OF scope ON crawl "
+        "BEGIN SELECT RAISE(ABORT, 'scope write refused'); END"
+    )
+
+    with CrawlWriter(crawl_file, FakeClock()) as writer:
+        target_id = writer.run(record_seed(target, is_internal=False, in_scope=False))
+        writer.run(executing(reject_scope))
+        writer.flush()
+        settle = settle_seed_chain(
+            [Reclassified(url_id=target_id, is_internal=True, in_scope=True)],
+            widened.to_json(),
+            can_resume=False,
+        )
+
+        with pytest.raises(IntegrityError, match="scope write refused"):
+            writer.run(settle)
+        assert query(crawl_file, classification, [target]) == [(0, 0, 0, '["www.example.com"]')]
+
+        writer.run(executing(text("DROP TRIGGER reject_scope")))
+        writer.run(settle)
+
+    assert query(crawl_file, classification, [target]) == [
+        (1, 1, 1, '["www.example.com","example.com"]')
+    ]

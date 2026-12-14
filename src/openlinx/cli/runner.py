@@ -3,25 +3,37 @@
 import sys
 import traceback
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, replace
-from typing import Any, NoReturn
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import typer
-from typer.core import TyperGroup
+from typer.core import TyperCommand, TyperGroup, TyperOption
 
-from openlinx.cli.click_compat import Command, MissingParameter
+from openlinx.cli.click_compat import Command, MissingParameter, NoSuchOption
 from openlinx.cli.click_compat import Context as ClickContext
 from openlinx.cli.click_compat import UsageError as ClickUsageError
 from openlinx.cli.meta import formats_hint, meta_of
 from openlinx.cli.options import FORMAT_PARAMETER, OptionMeta, options_with_meta
-from openlinx.clock import SystemClock
+from openlinx.clock import Clock, SystemClock
 from openlinx.naming import COMMAND_NAME, PRODUCT_NAME, invoked_command
-from openlinx.output.codes import INTERNAL_ERROR, INTERRUPTED, INVALID_VALUE, USAGE_ERROR, ExitCode
+from openlinx.output.codes import (
+    INTERNAL_ERROR,
+    INTERRUPTED,
+    INVALID_VALUE,
+    OVERRIDE_NOT_ALLOWED,
+    USAGE_ERROR,
+    ExitCode,
+)
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.reporter import CliReporter, Reporter
 from openlinx.output.writer import Document, Output, Rows
 from openlinx.query.sql import SQL_LIMIT_HINT, SQL_TIMEOUT_HINT
 from openlinx.workspace.tables import SettingsTables
+
+if TYPE_CHECKING:
+    from openlinx.services.detach import DetachedChild
+
 
 _PAGE_QUERY_COMMANDS = frozenset({"page", "summary"})
 
@@ -31,10 +43,34 @@ class Invocation:
     output: Output
     reporter: Reporter
     settings_tables: SettingsTables
+    clock: Clock = field(default_factory=SystemClock)
     # The command line after the program name, which a Crawl records.
     argv: tuple[str, ...] = ()
     # The console script that ran, which the usage line names and a Crawl records first.
     command: str = COMMAND_NAME
+    background: "DetachedChild | None" = None
+
+
+class OpenLinxCommand(TyperCommand):
+    def invoke(self, ctx: ClickContext) -> Any:
+        # This runs only after Click selects and parses a leaf Command.
+        meta = meta_of(self.callback) if self.callback is not None else None
+        invocation: Invocation = ctx.obj
+        if (
+            invocation.background is None
+            and meta is not None
+            and meta.name not in {"skill install", "doctor"}
+        ):
+            from openlinx.skill.notice import outdated_skill_notice
+
+            try:
+                notice = outdated_skill_notice(Path.cwd(), Path.home())
+            except (OSError, RuntimeError):
+                # A missing current directory or home must not block a Command.
+                notice = None
+            if notice is not None:
+                invocation.output.diagnostic(notice)
+        return super().invoke(ctx)
 
 
 class OpenLinxGroup(TyperGroup):
@@ -48,6 +84,8 @@ class OpenLinxGroup(TyperGroup):
         complete_var: str | None = None,
         standalone_mode: bool = True,
         windows_expand_args: bool = True,
+        background: "DetachedChild | None" = None,
+        clock: Clock | None = None,
         **extra: Any,
     ) -> NoReturn:
         # Not no_args_is_help: from Click 8.2 on it raises a usage error, which exits 2.
@@ -57,6 +95,7 @@ class OpenLinxGroup(TyperGroup):
         prog_name = invoked_command(sys.argv[0]) if prog_name is None else prog_name
         # The one place the process streams are read; openlinx.output only takes them.
         output = Output(sys.stdout.buffer, sys.stderr.buffer)  # noqa: TID251
+        command_clock = clock if clock is not None else SystemClock()
         try:
             _check_global_flags_follow_the_command(args, _global_flags(self))
             returned = super().main(
@@ -67,10 +106,12 @@ class OpenLinxGroup(TyperGroup):
                 windows_expand_args=windows_expand_args,
                 obj=Invocation(
                     output=output,
-                    reporter=CliReporter(output, SystemClock()),
+                    reporter=CliReporter(output, command_clock),
                     settings_tables=self.settings_tables,
+                    clock=command_clock,
                     argv=tuple(args),
                     command=prog_name,
+                    background=background,
                 ),
                 **extra,
             )
@@ -95,6 +136,18 @@ class OpenLinxGroup(TyperGroup):
             # MissingParameter is a BadParameter subclass that reports a usage error.
             if isinstance(error, typer.BadParameter) and not isinstance(error, MissingParameter):
                 failure = _invalid_value(error, command)
+            elif (
+                command == "resume"
+                and isinstance(error, NoSuchOption)
+                and any(
+                    error.option_name in (*param.opts, *param.secondary_opts)
+                    for param in self.commands["crawl"].params
+                    if isinstance(param, TyperOption)
+                )
+            ):
+                failure = OpenLinxError(
+                    OVERRIDE_NOT_ALLOWED, f"{error.option_name} cannot be changed on resume."
+                )
             else:
                 failure = OpenLinxError(
                     USAGE_ERROR, error.format_message(), hint=_usage_hint(error, command)
@@ -117,6 +170,19 @@ class OpenLinxGroup(TyperGroup):
             output.diagnostic(internal.diagnostic)
             sys.exit(internal.exit_code)
         sys.exit(returned)
+
+    def resolve_command(
+        self, ctx: ClickContext, args: list[str]
+    ) -> tuple[str | None, Command | None, list[str]]:
+        resolved = super().resolve_command(ctx, args)
+        invocation = ctx.obj
+        if (
+            isinstance(invocation, Invocation)
+            and invocation.background is not None
+            and resolved[0] != invocation.background.leaf
+        ):
+            raise RuntimeError("The background Crawl handover does not match the Command.")
+        return resolved
 
     def invoke(self, ctx: ClickContext) -> Any:
         # Typer turns KeyboardInterrupt into Exit(130), which comes back as a bare exit code.

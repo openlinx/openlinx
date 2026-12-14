@@ -2,8 +2,7 @@
 
 from openlinx.rules.model import Rule, Threshold
 
-# Use the existing (type, target_url_id) index. EXISTS returns one result per target
-# even when several Pages or several Links on one Page reference the same image.
+# EXISTS keeps one result per target even when several Pages reference the same image.
 _IMAGE_LINK = """\
 EXISTS (
     SELECT 1 FROM links

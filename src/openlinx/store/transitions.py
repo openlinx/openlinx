@@ -4,13 +4,14 @@ from collections.abc import Mapping
 
 from openlinx.store.records import CrawlState, StopReason
 
-# Allowed state changes and stop reasons; 060-add-crawl-control owns interrupted support.
 TRANSITIONS: Mapping[tuple[CrawlState, CrawlState], frozenset[StopReason | None]] = {
     ("running", "completed"): frozenset({None}),
     ("running", "stopped"): frozenset({"max_urls", "interrupt", "requested"}),
     ("running", "failed"): frozenset({"seed_unreachable", "site_unreachable", "write_failed"}),
+    ("running", "interrupted"): frozenset({None}),
     ("stopped", "running"): frozenset({None}),
     ("failed", "running"): frozenset({None}),
+    ("interrupted", "running"): frozenset({None}),
 }
 
 

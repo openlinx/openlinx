@@ -1,5 +1,6 @@
 """Verify robots directive parsing through pure logic."""
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -24,12 +25,25 @@ def test_meta_robots_directives_are_read_case_insensitively() -> None:
     ) == ("NOINDEX, follow", True, False)
 
 
-def test_a_robots_meta_inside_noscript_does_not_apply() -> None:
-    tree = parse_html('<head><noscript><meta name="robots" content="noindex"></noscript></head>')
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<head><noscript><meta name="robots" content="none"></noscript></head>',
+        '<svg><noscript><foreignObject><meta name="robots" content="none">'
+        "</foreignObject></noscript></svg>",
+    ],
+    ids=["html", "svg"],
+)
+def test_a_robots_meta_inside_noscript_does_not_apply(html: str) -> None:
+    tree = parse_html(html)
 
     directives = robots_directives(meta_robots_contents(tree), (), DEFAULT_ROBOTS_TOKEN)
 
-    assert (directives.meta_robots, directives.meta_robots_noindex) == (None, False)
+    assert (
+        directives.meta_robots,
+        directives.meta_robots_noindex,
+        directives.meta_robots_nofollow,
+    ) == (None, False, False)
 
 
 def test_no_directives_give_nulls_and_no_verdicts() -> None:

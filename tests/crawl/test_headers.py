@@ -66,6 +66,10 @@ def test_a_refresh_names_its_target_as_html_reads_it(content: str, url: str | No
     [
         ([("Link", '</doc>; rel="canonical"')], [("canonical", "http://site.test/doc", ())]),
         (
+            [("Link", '<docs//guide>; rel="canonical"')],
+            [("canonical", "http://site.test/docs//guide", ())],
+        ),
+        (
             [("link", "<http://site.test/p2>; rel=next, </p0>;rel=prev")],
             [("pagination", "http://site.test/p2", ()), ("pagination", "http://site.test/p0", ())],
         ),

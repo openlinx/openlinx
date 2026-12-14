@@ -1,6 +1,8 @@
 """Read Issues through the public Command after crawling a synthetic site."""
 
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from tests.fixture_site.plugin import StartSite
@@ -86,6 +88,67 @@ def test_issues_of_a_fixture_crawl_on_every_os(
         ("GET", "/e2e/notitle"),
         ("GET", "/robots.txt"),
     ]
+
+
+def test_issues_cursor_distinguishes_membership_from_inlink_key_changes(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    workspace = ("--workspace", str(temp_workspace.root))
+    initialized = run_cli("init", *workspace)
+    assert initialized.exit_code == 0, initialized.stderr
+    site = fixture_site(
+        Site(
+            routes={
+                "/": Page(
+                    body='<h1>Home</h1><a href="/a">A</a><a href="/b">B</a><a href="/c">C</a>'
+                ),
+                "/a": Page(body='<p>A</p><a href="/b">B</a>'),
+                "/b": Page(body="<p>B</p>"),
+                "/c": Page(body="<p>C</p>"),
+            }
+        )
+    )
+    crawled = run_cli_process("crawl", site.url("/"), *workspace, timeout=CRAWL_PROCESS_TIMEOUT)
+    assert crawled.exit_code == 0, crawled.stderr
+    crawl = crawled.json()
+    assert (crawl["state"], crawl["pages"]) == ("completed", 4)
+    path = Path(crawl["crawl_file"])
+
+    args = ("issues", "h1-missing", "--crawl", str(path), "--limit", "1")
+    first = run_cli_process(*args, "--fields", "url,unique_inlinks")
+    assert first.exit_code == 0, first.stderr
+    page = first.json()
+    assert (page["total"], page["items"]) == (3, [{"url": site.url("/b"), "unique_inlinks": 2}])
+    cursor = page["next_cursor"]
+    assert isinstance(cursor, str)
+    assert cursor
+
+    with closing(sqlite3.connect(path)) as connection, connection:
+        deleted = connection.execute(
+            "DELETE FROM affected_urls WHERE rule_id = 'h1-missing' AND url_id = "
+            "(SELECT id FROM urls WHERE url = ?)",
+            (site.url("/b"),),
+        )
+        assert deleted.rowcount == 1
+
+    continued = run_cli_process(*args, "--cursor", cursor, "--fields", "url,unique_inlinks")
+    assert continued.exit_code == 0, continued.stderr
+    following = continued.json()
+    assert (following["total"], following["items"]) == (
+        2,
+        [{"url": site.url("/a"), "unique_inlinks": 1}],
+    )
+
+    with closing(sqlite3.connect(path)) as connection, connection:
+        updated = connection.execute(
+            "UPDATE pages SET unique_inlinks = 3 WHERE address = ?", (site.url("/a"),)
+        )
+        assert updated.rowcount == 1
+
+    invalidated = run_cli_process(*args, "--cursor", cursor)
+    assert (invalidated.exit_code, invalidated.stdout) == (2, b"")
+    (error,) = invalidated.errors()
+    assert error["code"] == "invalid_cursor"
 
 
 def test_description_pixel_limit_in_a_new_crawl(

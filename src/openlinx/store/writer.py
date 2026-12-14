@@ -4,7 +4,7 @@ import asyncio
 import sqlite3
 import threading
 from collections.abc import AsyncIterator, Callable
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from enum import Enum
@@ -47,6 +47,16 @@ SYNC_IN_A_CRAWL = "inside a Crawl use submit_async / run_async"
 type Unit[T] = Callable[[Connection], T]
 
 
+@dataclass(frozen=True, slots=True)
+class TempUnit[T]:
+    """Run a unit that reads the Crawl and writes only to this connection's TEMP database."""
+
+    work: Unit[T]
+
+    def __call__(self, connection: Connection) -> T:
+        return self.work(connection)
+
+
 class CrawlWriterClosedError(RuntimeError):
     """A unit or a flush reached a writer that was closed, or whose thread ended."""
 
@@ -60,12 +70,13 @@ class _Control(Enum):
     CLOSE = "close"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _Job:
     work: Unit[Any] | _Control
     done: Future[Any]
     # Resolved at its commit rather than when it has run.
     submitted: bool = False
+    commit: bool = False
 
 
 @dataclass(frozen=True)
@@ -110,13 +121,14 @@ class CrawlWriter:
         self._first_uncommitted_at = 0.0
         self._loop_deadline = False
         self._unflushed: asyncio.Event | None = None
-        # Armed only while a unit runs, so the writer's own commits and rollbacks, a replay's
-        # included, are not counted.
+        # Armed for each invocation, including during replay. The writer's own transaction
+        # boundaries are outside the unit.
         self._in_unit = False
         # What the unit did to the transaction, in order: "commit" and "rollback".
         self._unit_ended: list[str] = []
         self._unit_transaction: RootTransaction | None = None
         self._unit_commit_failed = False
+        self._unit_transaction_lost = False
         started: Future[None] = Future()
         self._thread = threading.Thread(
             target=self._serve, args=(started,), name=f"crawl writer {path.name}", daemon=True
@@ -127,12 +139,13 @@ class CrawlWriter:
     def run[T](self, unit: Unit[T]) -> T:
         self._refuse_under_the_loop_deadline()
         done: Future[T] = Future()
-        self._submit(_Job(unit, done))
+        self._submit(_Job(work=unit, done=done))
         return self._wait(done)
 
-    async def run_async[T](self, unit: Unit[T]) -> T:
+    async def run_async[T](self, unit: Unit[T], *, commit: bool = False) -> T:
+        """With commit=True, commit in the same job before running another unit or returning."""
         done: Future[T] = Future()
-        await self._submit_without_blocking(_Job(unit, done))
+        await self._submit_without_blocking(_Job(work=unit, done=done, commit=commit))
         with self._clock.off_loop():
             waiting = asyncio.wrap_future(done)
             try:
@@ -171,12 +184,12 @@ class CrawlWriter:
     def submit[T](self, unit: Unit[T]) -> Future[T]:
         self._refuse_under_the_loop_deadline()
         done: Future[T] = _uncancellable()
-        self._submit(_Job(unit, done, submitted=True))
+        self._submit(_Job(work=unit, done=done, submitted=True))
         return done
 
     async def submit_async[T](self, unit: Unit[T]) -> asyncio.Future[T]:
         done: Future[T] = _uncancellable()
-        await self._submit_without_blocking(_Job(unit, done, submitted=True))
+        await self._submit_without_blocking(_Job(work=unit, done=done, submitted=True))
         # Bind callbacks to this loop. An off_loop hold here could freeze the virtual clock
         # while a submitted unit waits for the loop's commit deadline.
         return asyncio.wrap_future(done)
@@ -220,7 +233,7 @@ class CrawlWriter:
 
     def flush(self) -> None:
         done: Future[None] = Future()
-        self._submit(_Job(_Control.FLUSH, done))
+        self._submit(_Job(work=_Control.FLUSH, done=done))
         self._wait(done)
 
     def close(self) -> None:
@@ -229,7 +242,7 @@ class CrawlWriter:
             already, self._closed = self._closed, True
         if not already and self._thread.is_alive():
             done: Future[None] = Future()
-            self._queue.put(_Job(_Control.CLOSE, done))
+            self._queue.put(_Job(work=_Control.CLOSE, done=done))
             # A writer that ends meanwhile fails this job; why it ended is raised below.
             with suppress(CrawlWriterClosedError):
                 self._wait(done)
@@ -296,11 +309,10 @@ class CrawlWriter:
             raise RuntimeError("A unit cannot submit work to the writer that runs it.")
 
     def _wait[T](self, done: Future[T]) -> T:
-        while True:
-            try:
-                return done.result(timeout=ALIVE_CHECK_SECONDS)
-            except TimeoutError:
-                self._check_alive(done)
+        while not wait((done,), timeout=ALIVE_CHECK_SECONDS).done:
+            self._check_alive(done)
+        # The unit itself may have raised TimeoutError.
+        return done.result()
 
     def _check_alive(self, done: Future[Any]) -> None:
         # This also covers close, which queues its control job directly and can miss the drain.
@@ -325,6 +337,7 @@ class CrawlWriter:
                     (row,) = _driver(connection).execute("SELECT id FROM crawl").fetchall()
                     check_crawl_id(selected.path, selected.id, row[0])
                 _check_writable(connection)
+                event.listen(connection, "before_cursor_execute", self._before_unit_sql)
                 event.listen(connection, "commit", self._seen_commit)
                 event.listen(connection, "rollback", self._seen_rollback)
                 event.listen(engine, "handle_error", self._seen_error)
@@ -382,22 +395,26 @@ class CrawlWriter:
                 _driver(connection).execute("PRAGMA wal_checkpoint(TRUNCATE)")
             job.done.set_result(None)
             return job.work is _Control.FLUSH
-        if not connection.in_transaction():
+        temp_only = isinstance(job.work, TempUnit)
+        if temp_only:
+            # Keep ordinary Writer units out of the deferred transaction on either side.
+            self._commit(connection)
+            connection.execution_options(temp_unit=True)
+            try:
+                self._begin(connection)
+            finally:
+                connection.execution_options(temp_unit=False)
+        elif not connection.in_transaction():
             self._begin(connection)
         # No savepoint: one per unit costs more than replaying the batch when a unit fails.
-        begun = connection.get_transaction()
-        self._unit_transaction, self._unit_commit_failed = begun, False
-        self._in_unit, self._unit_ended = True, []
         try:
-            result, changes = _run_counted(job.work, connection)
+            result, changes = self._run_unit(job.work, connection)
         # KeyboardInterrupt too: it rolls back like any failure and reaches the unit's caller.
         except BaseException as error:
-            self._in_unit = False
-            if self._kept_its_transaction(job, job.work, connection, begun, error):
+            if self._kept_its_transaction(job, job.work, connection, error):
                 self._replay(job, self._busy_error(error), connection)
             return True
-        self._in_unit = False
-        if not self._kept_its_transaction(job, job.work, connection, begun, None):
+        if not self._kept_its_transaction(job, job.work, connection, None):
             return True
         identity = _compared_by_identity(result)
         if identity is not None:
@@ -406,19 +423,50 @@ class CrawlWriter:
             return True
         # Only units that succeeded run again, so a failing unit never does.
         self._batch.append(_Ran(job.work, result, changes, job.done if job.submitted else None))
-        self._commit_if_due(connection)
+        if job.commit or temp_only:
+            self._commit(connection)
+        else:
+            self._commit_if_due(connection)
         if not job.submitted:
             # A run can return while its batch is still open.
             job.done.set_result(result)
         return True
 
+    def _run_unit[T](self, unit: Unit[T], connection: Connection) -> tuple[T, int]:
+        self._unit_transaction = connection.get_transaction()
+        self._unit_commit_failed = self._unit_transaction_lost = False
+        self._in_unit, self._unit_ended = True, []
+        try:
+            return _run_counted(unit, connection)
+        finally:
+            self._in_unit = False
+
+    def _before_unit_sql(self, connection: Connection, *_: Any) -> None:
+        if self._in_unit and self._lost_transaction(connection):
+            # A fresh BEGIN could hide the loss, and a write could go straight to disk.
+            self._unit_transaction_lost = True
+            raise RuntimeError("The Writer's transaction ended in SQLite before this statement.")
+
+    def _lost_transaction(self, connection: Connection) -> bool:
+        return self._unit_transaction_lost or (
+            not self._unit_ended
+            and (
+                not _driver(connection).in_transaction
+                or connection.get_transaction() is not self._unit_transaction
+            )
+        )
+
     def _seen_commit(self, connection: Connection) -> None:
-        if self._in_unit:
-            self._unit_ended.append("commit")
+        self._record_unit_end(connection, "commit")
 
     def _seen_rollback(self, connection: Connection) -> None:
+        self._record_unit_end(connection, "rollback")
+
+    def _record_unit_end(self, connection: Connection, action: str) -> None:
         if self._in_unit:
-            self._unit_ended.append("rollback")
+            # An event from SQLAlchemy can follow the loss of the original SQLite transaction.
+            self._unit_transaction_lost = self._lost_transaction(connection)
+            self._unit_ended.append(action)
 
     def _seen_error(self, context: ExceptionContext) -> None:
         transaction = self._unit_transaction
@@ -438,17 +486,23 @@ class CrawlWriter:
         job: _Job,
         unit: Unit[Any],
         connection: Connection,
-        begun: object,
         error: BaseException | None,
     ) -> bool:
-        """False, or the writer ends, when the unit committed or rolled back the batch's
-        transaction itself."""
+        """Recover from an observed rollback and stop if the original outcome is unknown."""
+        if self._lost_transaction(connection):
+            # SQLite may have rolled back or committed. Repeating the batch could write it twice.
+            if error is not None:
+                raise error
+            raise RuntimeError(
+                f"the unit {_unit_name(unit)} ended the Writer's transaction in SQLite "
+                "without a confirmed outcome"
+            )
         ended = self._unit_ended
         if "commit" in ended:
             durable = (
                 ended[0] == "commit"
                 and not self._unit_commit_failed
-                and _batch_committed(connection, begun)
+                and connection.get_transaction() is not self._unit_transaction
             )
             raise self._committed(unit, connection, durable=durable) from error
         if ended:
@@ -486,7 +540,7 @@ class CrawlWriter:
             if self._batch:
                 self._begin(connection)
                 for ran in self._batch:
-                    _run_again(ran, connection)
+                    self._run_again(ran, connection)
                 self._commit(connection)
         except BaseException as replay_error:
             failure = self._busy_error(replay_error)
@@ -502,6 +556,24 @@ class CrawlWriter:
             if failed.submitted:
                 self._free(1)
 
+    def _run_again(self, ran: _Ran, connection: Connection) -> None:
+        # A unit that does not do the same again ends the writer, never just its own changes: its
+        # caller holds the first run's result, and may have built later units on it
+        # (017-speed-up-crawl-writer D6).
+        try:
+            result, changes = self._run_unit(ran.unit, connection)
+        except BaseException as error:
+            # Kept as it is, so a busy file still ends the writer with crawl_busy.
+            if is_busy(error):
+                raise
+            raise _replay_error(ran, "raised") from error
+        if self._unit_ended or self._lost_transaction(connection):
+            raise _replay_error(ran, "ended the Writer's transaction")
+        if result != ran.result:
+            raise _replay_error(ran, "returned a different result")
+        if changes != ran.changes:
+            raise _replay_error(ran, f"changed {changes} rows instead of {ran.changes}")
+
     def _commit_if_due(self, connection: Connection) -> None:
         if not connection.in_transaction():
             return
@@ -512,9 +584,13 @@ class CrawlWriter:
             self._commit(connection)
 
     def _commit(self, connection: Connection) -> None:
-        if not connection.in_transaction():
+        if not self._batch and not connection.in_transaction():
             return
+        if not connection.in_transaction() or not _driver(connection).in_transaction:
+            raise RuntimeError("The Writer's transaction ended in SQLite before its commit.")
         connection.commit()
+        if _driver(connection).in_transaction:
+            raise RuntimeError("The Writer's commit left its SQLite transaction open.")
         batch, self._batch = self._batch, []
         self._settle(batch)
 
@@ -583,23 +659,6 @@ def _run_counted[T](unit: Unit[T], connection: Connection) -> tuple[T, int]:
     return result, (driver.total_changes - before) & 0xFFFFFFFF
 
 
-def _run_again(ran: _Ran, connection: Connection) -> None:
-    # A unit that does not do the same again ends the writer, never just its own changes: its
-    # caller holds the first run's result, and may have built later units on it
-    # (017-speed-up-crawl-writer D6).
-    try:
-        result, changes = _run_counted(ran.unit, connection)
-    except BaseException as error:
-        # Kept as it is, so a busy file still ends the writer with crawl_busy.
-        if is_busy(error):
-            raise
-        raise _replay_error(ran, "raised") from error
-    if result != ran.result:
-        raise _replay_error(ran, "returned a different result")
-    if changes != ran.changes:
-        raise _replay_error(ran, f"changed {changes} rows instead of {ran.changes}")
-
-
 def _compared_by_identity(result: object) -> str | None:
     """Name a type using object.__eq__, which gives replay no value comparison.
     Inspect the result and one level of contents. A tuple of 500 records of one type
@@ -615,12 +674,6 @@ def _compared_by_identity(result: object) -> str | None:
         if kind.__eq__ is object.__eq__ and not issubclass(kind, Enum):
             return kind.__name__
     return None
-
-
-def _batch_committed(connection: Connection, begun: object) -> bool:
-    # The caller excludes a latched failure of the first commit. Any current transaction is
-    # then a later one, whose failure cannot undo the original batch.
-    return connection.get_transaction() is not begun
 
 
 def _unit_name(unit: Unit[Any]) -> str:

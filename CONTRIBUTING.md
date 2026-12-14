@@ -1,5 +1,84 @@
 # Contributing
 
+## First contribution
+
+1. **Find the contract.** Read [AGENTS.md](AGENTS.md) and look up unfamiliar
+   terms in [CONTEXT.md](CONTEXT.md). Check [current work](docs/development-state.md#release-checkpoint)
+   and the [Roadmap](ROADMAP.md#what-each-change-owns). The checkout can
+   contain work that has yet to reach `main`.
+2. **Choose a route.** Search [open issues](https://github.com/openlinx/openlinx/issues)
+   and [pull requests](https://github.com/openlinx/openlinx/pulls). For an area
+   already in progress, [file an issue](https://github.com/openlinx/openlinx/issues/new/choose).
+   Include a minimal local example, expected and actual output, the version and
+   the contract. Remove credentials, private URLs and user data. For new
+   behaviour, identify the OpenSpec change first. See [Two lanes](#two-lanes).
+3. **Start a small fix.** Fork the repository if needed, clone your fork and
+   open its root. Start from an up-to-date `main`. Check `git status -sb`
+   before switching branches. Use `git switch -c fix-<short-name>` with a
+   descriptive name. Follow [Set up](#set-up), then run the checks below.
+4. **Show the difference.** Reproduce the problem in a test at an
+   [agreed seam](docs/testing.md#seams). Confirm it fails for the expected
+   reason, fix the cause and rerun that test. Update the relevant docs.
+   Run [the full check](#checks) before each commit.
+5. **Open a pull request.** Push your branch to your fork and select
+   `openlinx/openlinx` and `main` as the base. Link the issue or scenario,
+   describe what failed before the fix and include the commands and results.
+   Fill out the [PR template](.github/pull_request_template.md). A push to a
+   feature branch alone does not run this repository's PR checks.
+
+### Check the checkout
+
+After setup, these commands exercise the CLI and the documentation links
+without crawling a website.
+
+```sh
+uv run --locked linx --version
+uv run --locked pytest tests/cli/test_version.py tests/test_docs_links.py --no-cov
+```
+
+### Find the code and its tests
+
+Paths in the middle column are relative to [src/openlinx/](src/openlinx/).
+Follow the [architecture](docs/architecture.md) and [ADRs](docs/adr/) for design decisions.
+For exact update steps, see [Common changes](#common-changes).
+
+| Where you see the problem | Start here | Contract and tests |
+|---|---|---|
+| A flag, JSON field or exit code | `cli/` → `services/` → `output/` | [CLI](docs/cli.md) · [CLI tests](tests/cli/) · [output tests](tests/output/) |
+| Wrong Workspace or setting | `workspace/`, `services/settings.py` | [Workspace](docs/workspace.md) · [tests](tests/workspace/) |
+| A request, redirect, robots.txt or URL in Scope | `crawl/engine/`, `crawl/fetch/`, `crawl/robots/`, `crawl/scope.py` | [Crawling](docs/crawling.md) · [tests](tests/crawl/) |
+| Missing Page data or Link | `crawl/pages/` → `extract/` → `store/` | [Page data](docs/page-data.md) · [tests](tests/extract/) |
+| A Rule or its Affected URLs | `rules/`, `store/rule_queries.py`, `store/issues.py` | [Rules](docs/rules.md) · [tests](tests/rules/) |
+| A filter, cursor or SQL result | `services/query.py`, `query/`, `store/query*.py`, `store/sql.py` | [Querying](docs/querying.md) · [tests](tests/query/) |
+| Saved data, Resume or interrupted work | `services/crawling.py`, `services/control.py`, `store/` | [Crawl control](docs/crawl-control.md) · [Store](docs/crawl-store.md) · [tests](tests/store/) |
+| Doctor or Skill installation | `diagnostics/`, `services/doctor.py`, `skill/` | [Doctor](docs/doctor.md) · [Skill](docs/skill.md) · [CLI tests](tests/cli/) |
+| Packaging or release | [scripts/release.py](scripts/release.py), [workflows](.github/workflows/) | [Releasing](docs/releasing.md) · [tests](tests/test_release.py) |
+
+For example, trace `linx pages --where` from [the adapter](src/openlinx/cli/pages.py)
+to [the service](src/openlinx/services/query.py), [the parser](src/openlinx/query/where.py)
+and [the SQL translation](src/openlinx/store/query_where.py). For a wrong
+result, start with the [public example](docs/querying.md#filter-with---where)
+and run one existing case.
+
+```sh
+uv run --locked pytest tests/cli/test_pages.py::test_filtered_listing --no-cov
+```
+
+The example selects the two Pages with `status_code = 404` out of five.
+While 050 is active, report unexpected filter results in an issue.
+
+### Hand off a change
+
+Give the next person or agent the branch, base commit, uncommitted paths,
+contract, failing example, completed checks and remaining decision. Distinguish
+local results from CI for the same revision. A fresh checkout should suffice.
+Agents should confirm the current assignment before publishing an issue or PR.
+
+The development workflows in [`.agents/skills/`](.agents/skills/) help
+contributors change the repository. The [OpenLinx Skill](docs/skill.md)
+teaches end users' agents to operate the CLI. Contributing only needs the
+development setup below.
+
 ## Set up
 
 You need [uv](https://docs.astral.sh/uv/). It installs the Python version from `.python-version` and the locked dependencies:
@@ -42,7 +121,7 @@ under `.git/` to resume development.
 
 ### OpenSpec
 
-Features and fixes are built as OpenSpec changes under `openspec/changes/<id>/`. Each change has a proposal, a design, specs with scenarios and a task list. [ROADMAP.md](ROADMAP.md) lists the changes and what each one owns.
+New or changed behaviour follows the OpenSpec workflow under `openspec/changes/<id>/`. Each change has a proposal, a design, specs with scenarios and a task list. [ROADMAP.md](ROADMAP.md) lists the changes and what each one owns.
 
 1. `/opsx:propose`: create a change and its planning documents.
 2. `/opsx:apply`: implement it, one task group at a time, on a branch named after the change, such as `000-scaffold-project`. Open a draft pull request into `main` early: CI runs on pull requests, not on pushes to other branches.
@@ -92,7 +171,9 @@ A person or an agent can run it. The repository ships no review skill; an agent 
 
 ## Checks
 
-Run CI's gates in CI's order. The script stops at the first failure. Only the wheel smoke test is left to CI:
+Run the local checks before committing. The script stops at the first failure.
+CI also builds and smoke-tests the wheel and checks repeat-interrupt results
+on Windows.
 
 ```
 uv run scripts/check.py
@@ -131,13 +212,21 @@ Every cell runs these steps in order, all in bash, including on Windows. It stop
 3. Check that the cell really runs its matrix Python, since `.python-version` pins 3.14.
 4. `ruff check .`, then `ruff format --check .`.
 5. `mypy` (strict).
-6. `pytest`, with the 90% coverage gate and the hypothesis `ci` profile.
-7. The wheel smoke test: `uv build`, then `linx --version` and `openlinx --version` from the built wheel in an isolated environment, which must print the same `OpenLinx <version>` line.
+6. `pytest` with the 90% coverage gate and the Hypothesis `ci` profile. On Windows,
+   [the native check](scripts/check_windows_owner_death.py) reads the JUnit report
+   and requires all six repeat-interrupt cases to pass.
+7. Build the wheel with `uv build`. Run `linx --version` and `openlinx --version`
+   from the wheel in isolation. Both must print the same `OpenLinx <version>` line.
 8. Install Node (current LTS) and OpenSpec 1.13.0.
 9. `openspec validate --all --strict`, with telemetry off.
 10. `node --test "tests/js/**/*.test.mjs"`.
 
 `uv run scripts/check.py` runs the gate commands of steps 4–6, 9 and 10 locally. It runs mypy for Windows, Linux and macOS (`--platform win32`, `linux` and `darwin`, each with its own cache) on every host, because some standard-library types differ per platform and CI's other cells would catch what a single OS misses. Pytest runs with the `dev` hypothesis profile. Steps 9 and 10 are skipped when `openspec` or `node` is not on `PATH`.
+
+## Qualifying a release
+
+Use [the release checklist](docs/releasing.md) for the tag, Skill, distribution and
+installed-wheel checks. Keep release acceptance evidence with the candidate revision.
 
 ## Adding a dependency
 

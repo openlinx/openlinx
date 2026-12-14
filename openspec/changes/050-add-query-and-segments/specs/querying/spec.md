@@ -620,6 +620,19 @@ The Issues SHALL be read through the Issues reader of `040-add-rules`, so a Craw
 - **AND** `linx issues` runs
 - **THEN** an item has the `rule_id` `title-missing` and `"affected_count": 1`
 
+Between requests, a Crawl can change the order or membership of the filtered Issue list. If the ordered sequence of `rule_id` values has changed, `linx issues` SHALL reject the cursor with `invalid_cursor` and tell the caller to restart the list without `--cursor`. A change to `affected_count` alone SHALL leave the cursor valid when that sequence is unchanged.
+
+#### Scenario: The Issue list changes between pages
+- **GIVEN** a running Crawl whose first two Issues are `internal-4xx` and `title-missing`, with one Affected URL each
+- **WHEN** the caller requests one item and the Writer then records another Page without a title, moving `title-missing` ahead of `internal-4xx`
+- **THEN** continuing with the returned cursor fails with `invalid_cursor` even though the total is unchanged
+- **AND** requesting the list without the cursor returns `title-missing` first
+
+#### Scenario: An Issue count changes without moving the Issue
+- **GIVEN** a cursor for a filtered Issue list
+- **WHEN** an Affected URL is added without changing the order or membership of the filtered list
+- **THEN** continuing with the cursor returns the next items with their current counts
+
 #### Scenario: Issues of a fixture Crawl on every OS
 - **WHEN** on Windows, macOS and Linux, `linx crawl {site}/e2e/` runs as a real subprocess, where `/e2e/` has a title and an `<h1>` and links to `/e2e/notitle`, which has an `<h1>` and no `<title>`, and to `/e2e/gone`, which responds 404
 - **AND** `linx issues` then runs as a real subprocess

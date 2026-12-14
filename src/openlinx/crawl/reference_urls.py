@@ -1,7 +1,7 @@
 """Resolve reference URLs independently of Link policy."""
 
 import re
-from urllib.parse import urljoin
+from urllib.parse import urlsplit
 
 from openlinx.crawl.urls import NormalizedUrl, normalize_url
 
@@ -30,10 +30,15 @@ def resolve_reference(
 def resolve_base(url: NormalizedUrl, href: str, codec: str | None) -> str:
     href = _cleaned(href)
     scheme = _SCHEME.match(href)
-    # Unnormalised, as browsers resolve against it: a javascript: base resolves nothing.
+    # Keep a non-HTTP base so it cannot resolve a relative reference.
     if scheme is not None and scheme[1].lower() not in _HTTP_SCHEMES:
         return href
-    return _joined(url, href, codec) or url
+    joined = _joined(url, href, codec)
+    if joined is None:
+        return url
+    # A final dot segment in a base names a directory for subsequent references.
+    normalized = normalize_url(joined)
+    return normalized if isinstance(normalized, str) else joined
 
 
 def _cleaned(raw: str) -> str:
@@ -56,11 +61,30 @@ def _joined(base: str, reference: str, codec: str | None) -> str | None:
         return None
     if reference[0:1] in ("/", "\\") and reference[1:2] in ("/", "\\"):
         return _with_host(base_scheme, reference, codec)
+    joined = _join_path_reference(base, _forward_slashes(reference))
+    return _query_encoded(joined, codec) if joined is not None else None
+
+
+def _join_path_reference(base: str, reference: str) -> str | None:
     try:
-        joined = urljoin(base, _forward_slashes(reference))
+        parts = urlsplit(base)
     except ValueError:
         return None
-    return _query_encoded(joined, codec)
+    if not parts.netloc:
+        return None
+    delimiter = _QUERY_OR_FRAGMENT.search(reference)
+    end = delimiter.start() if delimiter is not None else len(reference)
+    path, suffix = reference[:end], reference[end:]
+    if not path:
+        path = parts.path
+        # An explicit question mark clears the inherited query even when it is empty.
+        if not suffix.startswith("?") and parts.query:
+            suffix = f"?{parts.query}{suffix}"
+    elif not path.startswith("/"):
+        directory, _, _ = parts.path.rpartition("/")
+        path = f"{directory}/{path}"
+    # Keep every segment so normalization can resolve literal and encoded dots in order.
+    return f"{parts.scheme}://{parts.netloc}{path}{suffix}"
 
 
 def _with_host(scheme: str, rest: str, codec: str | None) -> str | None:

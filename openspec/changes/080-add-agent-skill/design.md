@@ -45,6 +45,11 @@ The generator module reads the same in-process metadata that `linx commands|sche
 - `linx skill install`, which writes into the agents' skills folders
 - `scripts/generate_skill.py <dir>`, a developer script that writes the repository copy and is used by the release check of `085-add-release`
 
+The generator uses Command registration for `status`, `stop` and `resume`. For `status`,
+the registry describes the Command inputs. The network-pause
+scenario in `060-add-crawl-control` introduces `crawl_runs.paused_since` and the matching Status
+field in the same slice. The generator uses the public schema entry as that capability's marker.
+
 Alternatives considered:
 - *A `linx skill generate` Command.* The maintainer decided against it on 2026-09-27. Generating into an arbitrary folder is a developer need, not a user one, and it would widen the Command surface that the Skill itself must document.
 - *Static Markdown shipped in the wheel.* It would drift from the Commands.
@@ -79,16 +84,18 @@ Alternatives considered:
 - *Alternative:* a field in the stdout JSON. That would change the output contract, and CSV and table output have no place for it.
 
 ### D5. Staged replacement for install
-1. The new Skill is rendered into a staging folder next to the skills folder (`~/.claude/.openlinx-staging-<random>/openlinx`), never inside it. Agents load any folder under `skills/` that holds a `SKILL.md`, so a stray copy there would be loaded as a second skill.
-2. The old folder is renamed to a backup next to the skills folder.
-3. The staging folder is renamed into place.
-4. The backup is deleted.
+1. The new Skill is rendered into `incoming` in a private staging folder next to the skills folder (`~/.claude/.openlinx-staging-<random>/incoming`). Agents load any folder under `skills/` that holds a `SKILL.md`, so a stray copy there would be loaded as a second Skill.
+2. The old folder is moved to `previous` inside that staging folder.
+3. Renaming `incoming` to the destination commits the installation.
+4. The install removes its own staging folder, including any backup.
 
-If any rename fails (for example, Windows refuses to rename a folder while a file inside it is open), the steps are rolled back and the target is reported as `failed`, with a `skill_write_failed` error in the full diagnostic shape. Stale files disappear because the whole folder is replaced. Renames are retried for up to 1 s, because indexers and antivirus scanners briefly lock new files.
+If a rename fails before the commit, the steps are rolled back and the target reports `failed` with `skill_write_failed`. If the filesystem refuses rollback as well, the complete previous tree remains at the backup path given in the error. Stale files disappear because the whole folder is replaced. On Windows, renames are retried for up to 1 s because indexers and antivirus scanners briefly lock new files.
+
+A cleanup failure after the commit is exceptional. The target retains `installed` or `updated` because the complete new Skill is in place and the backup may already be partly deleted. The Command emits `skill_cleanup_failed` on stderr with `details.path` and an instruction to review and remove that staging folder manually. Each install cleans only the staging folder it created.
 - *Alternative:* overwrite file by file. A failure then leaves a mix of versions and a misleading stamp.
 
 ### D6. Refusal rules
-- `skill install` refuses a newer stamp or an unstamped folder unless `--force` is given. An older CLI should not silently downgrade a Skill, and a hand-made `linx` Skill is the user's own work.
+- `skill install` refuses a newer stamp or an unstamped folder unless `--force` is given. An older CLI should not silently downgrade a Skill, and a hand-made `openlinx` Skill is the user's own work.
 - `scripts/generate_skill.py` refuses only a non-empty unstamped folder. It is a release tool, so downgrades are normal there, but a mistaken target must not wipe a folder.
 
 ### D7. The repository copy changes only in release commits
@@ -106,6 +113,8 @@ The plugin marketplace and `npx skills add` read the default branch. If the copy
 The agent guidance section is called Guardrails, because Rule is a glossary term (an SEO check). Doctor's diagnostic "checks" are unrelated to Rules.
 
 ### D10. Doctor design
+**In short:** Each check pairs a thin probe with a testable decision.
+
 - **Structure:** each check is a small function returning `{id, status, message, hint, details}`. A registry fixes the order. `status` and `counts` are derived from the checks.
 - **Decision logic is pure.** It can be tested with literal inputs at the pure-logic seam:
   - the Python range
@@ -120,20 +129,21 @@ The agent guidance section is called Guardrails, because Rule is a glossary term
   - A bad `--url` is a usage error (2), with nothing on stdout.
   - An invalid `openlinx.toml` is reported inside the `workspace` check, so doctor does not exit with code 3.
 - **`network`:**
-  - It opens a TCP connection through the network probe (DNS, then connect) to the target host, or to the proxy that a Crawl would use. It sends no HTTP request.
-  - `tls` then performs the verified handshake. Keeping the two apart tells "cannot reach" from "cannot trust".
-  - The default target is `https://example.com/`, which is IANA-reserved and neutral. No other host is contacted, so doctor sends no telemetry.
+  - It opens a TCP connection through the network probe (DNS, then connect) to the target host, or to the proxy that a Crawl would use. It sends no origin HTTP request.
+  - `tls` then performs the verified handshake over that connection. With a proxy it first establishes a CONNECT tunnel. Separating the checks distinguishes TCP reachability from certificate trust.
+  - The default target is `https://example.com/`, which is IANA-reserved. Doctor opens its own
+    TCP connection only along the selected route and sends no telemetry.
   - **The proxy in effect** is found with the proxy resolution of `022-add-fetch-policy`, so doctor tests what a Crawl would use:
-    - precedence: `--proxy`, then the proxy setting in `openlinx.toml`, then `HTTP_PROXY`/`HTTPS_PROXY` for the target's scheme unless `NO_PROXY` excludes the host
+    - precedence: a nonempty `crawl.proxy` in `openlinx.toml`, then `HTTP_PROXY`/`HTTPS_PROXY` for the target's scheme unless `NO_PROXY` excludes the host
     - it is reported as `details.proxy = {source, url}`, with the password redacted by the partial redaction of `015-add-crawl-store` (`user:***@host`)
-    - `--proxy` mirrors `linx crawl --proxy`, so a proxy can be tested before a Crawl
 - **Codex's signal:** `CODEX_SANDBOX_NETWORK_DISABLED` is read-only. It only changes the message and hint, never a setting.
 - **Codex detection:** Codex's `CODEX_SANDBOX_NETWORK_DISABLED=1`, or a connect that fails with a permission error (EPERM or EACCES), leads the message with the sandbox cause. The hint always includes the Codex fix, so the check stays correct if Codex renames its variable.
 - **`tls`:**
   - It calls the TLS setup of `022-add-fetch-policy`, where truststore means `system` and the certifi fallback means `bundled`. It gets that setup's trust store through the trust-store probe, so doctor and a Crawl never disagree.
   - `error_kind` normalises OS-specific error messages. truststore's messages differ on Windows, macOS and Linux.
-- **`wal`** calls the journal-mode decision of `015-add-crawl-store`, which covers the `store.journal_mode` setting and network locations (UNC paths, mapped drives and network file systems). An explicit `delete` setting is the user's choice, so only the automatic fallback warns.
+- **`wal`** calls the journal-mode decision of `015-add-crawl-store`, which covers the `store.journal_mode` setting and network locations (UNC paths, mapped drives and network file systems). An explicit `delete` setting is the user's choice. Doctor reuses the settings it loads for the Workspace check, including defaults from a missing file. When the settings cannot be loaded, `workspace` reports the failure. `wal` warns with null setting and mode and points to `workspace`, because no journal decision can be made.
 - **`path`** runs the first `linx` on PATH with `--version`. Comparing versions works on every OS, including uv's Windows trampolines, where comparing file paths does not.
+- **`package`** uses the Fetcher's Python-version selection for Zstd. A healthy installed wheel can use the standard-library module on Python 3.14 or the backport on 3.12 and 3.13.
 - **`workspace`** uses a resolution mode that never creates the global Workspace. The creatability probe makes a temporary folder in the nearest existing ancestor and removes it.
 
 ### D11. PEP 440 comparison with `packaging`
@@ -186,6 +196,7 @@ The seams are those of docs/testing.md:
   - `network` checks against the plain-HTTP fixture site of `000-scaffold-project`, and uses a closed local port for "unreachable".
   - `tls` checks against the HTTPS listener and test CA that `022-add-fetch-policy` adds to the fixture site. This change adds no fixture support of its own.
 - **Pure-logic modules (4):**
+  - Status guidance in the generated Markdown from snapshots of Command and schema metadata
   - the stamp reader (CRLF, BOM, stamp beyond 4 KiB, missing frontmatter)
   - PEP 440 ordering
   - the notice's hint builder
@@ -194,9 +205,10 @@ The seams are those of docs/testing.md:
   - `scripts/generate_skill.py` output compared with the installed Skill and with `skills/openlinx/`
   - `.claude-plugin/plugin.json`
   - `.claude-plugin/marketplace.json`
-- **Boundary doubles:** only the two that docs/testing.md allows for `doctor`:
+- **Boundary doubles** from docs/testing.md:
   - the **network probe**: a recording probe, success for `example.com`, and a permission error for the Codex case
   - the **trust-store probe**: the system store unavailable, bundled only, none, or a store that contains the fixture's test CA
+  - **filesystem cleanup**: `shutil.rmtree` refuses to finish removing the private staging folder after the complete Skill is in place
 
   No other part of this change is replaced by a double.
 

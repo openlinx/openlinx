@@ -1,5 +1,6 @@
 """Verify redirects follow hop by hop with each hop recorded as a URL row."""
 
+import time
 from pathlib import Path
 
 import pytest
@@ -8,7 +9,8 @@ from openlinx.naming import SETTINGS_FILE_NAME
 from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Redirect, Site, Status, redirect_chain
-from tests.support.cli import run_cli
+from tests.support.cli import CRAWL_PROCESS_TIMEOUT, await_event, run_cli, start_cli_process
+from tests.support.crawl_barriers import pass_barrier
 from tests.support.crawling import crawl_result, crawled
 from tests.support.crawls import query
 from tests.support.workspace import TempWorkspace
@@ -290,6 +292,117 @@ def test_an_image_redirected_twice_beyond_the_depth_limit_is_checked(
         "SELECT fetch_state FROM urls WHERE url = ?",
         [server.url("/static/logo.png")],
     ) == [("fetched",)]
+
+
+def _target_outcome(crawl_file: Path, url: str) -> list[tuple[object, ...]]:
+    return query(
+        crawl_file,
+        "SELECT target.fetch_state, target.skip_reason, target.status_code, "
+        "target.attempt_count, target.crawl_depth, target.discovered_via, source.url "
+        "FROM urls AS target JOIN urls AS source ON source.id = target.found_on_url_id "
+        "WHERE target.url = ?",
+        [url],
+    )
+
+
+def _links(crawl_file: Path) -> list[tuple[str, str, str]]:
+    return query(
+        crawl_file,
+        "SELECT source.url, links.type, target.url FROM links "
+        "JOIN urls AS source ON source.id = links.source_url_id "
+        "JOIN urls AS target ON target.id = links.target_url_id ORDER BY source.url, links.ordinal",
+    )
+
+
+@pytest.mark.parametrize(
+    ("second_hop", "max_redirects", "follows"),
+    [(False, "1", True), (True, "2", True), (True, "1", False)],
+    ids=["one-hop", "two-hops", "hop-limit"],
+)
+def test_a_resource_redirect_raises_a_target_first_found_by_a_hyperlink(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    second_hop: bool,
+    max_redirects: str,
+    follows: bool,
+) -> None:
+    first_target = "/middle.png" if second_hop else "/target.png"
+    server = fixture_site(
+        Site(
+            {
+                "/": Page(body='<a href="/target.png">Logo</a><img src="/old.png">'),
+                "/old.png": Redirect(first_target, status=301),
+                "/middle.png": Redirect("/target.png", status=302),
+                "/target.png": Page(body="PNG", content_type="image/png"),
+            }
+        )
+    )
+
+    crawl_file = crawled(
+        server.url("/"), "--max-depth", "0", "--max-redirects", max_redirects, "--concurrency", "1"
+    )
+
+    target = server.url("/target.png")
+    assert _redirect_of(crawl_file, server.url("/old.png")) == [(301, server.url(first_target))]
+    if second_hop:
+        assert _redirect_of(crawl_file, server.url("/middle.png")) == [(302, target)]
+    assert _links(crawl_file) == [
+        (server.url("/"), "hyperlink", target),
+        (server.url("/"), "image", server.url("/old.png")),
+    ]
+    if follows:
+        source = server.url("/middle.png" if second_hop else "/old.png")
+        assert _target_outcome(crawl_file, target) == [
+            ("fetched", None, 200, 1, 1, "redirect", source)
+        ]
+    else:
+        assert _target_outcome(crawl_file, target) == [
+            ("skipped", "max_depth", None, 0, 1, "hyperlink", server.url("/"))
+        ]
+    assert [request.path for request in server.requests].count("/target.png") == int(follows)
+
+
+def test_a_later_hyperlink_keeps_the_resource_redirect_target(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(
+        Site(
+            {
+                "/": Page(body='<a href="/gallery">Gallery</a><img src="/late.html">'),
+                "/gallery": Page(body='<img src="/old.png">'),
+                "/late.html": Page(body='<a href="/target.png">Logo</a>', after="/release"),
+                "/release": Page(body="ready"),
+                "/old.png": Redirect("/target.png", status=302),
+                "/target.png": Page(body="PNG", content_type="image/png"),
+            }
+        )
+    )
+
+    target, source = server.url("/target.png"), server.url("/old.png")
+    with start_cli_process("crawl", server.url("/"), "--max-depth", "1", "--in-process") as owner:
+        try:
+            crawl_file = Path(await_event(owner, "crawl_started")["crawl_file"])
+            # Release the late Link only after SQLite shows the redirect target was recorded.
+            deadline = time.monotonic() + 8
+            while _redirect_of(crawl_file, source) != [(302, target)]:
+                assert time.monotonic() < deadline, "the Resource redirect was not committed"
+                time.sleep(0.05)
+            (before,) = _target_outcome(crawl_file, target)
+            assert before[4:] == (2, "redirect", source)
+        finally:
+            pass_barrier(server, "/release")
+        _, stderr = owner.communicate(timeout=CRAWL_PROCESS_TIMEOUT)
+        assert owner.returncode == 0, stderr
+
+    assert _target_outcome(crawl_file, target) == [("fetched", None, 200, 1, 2, "redirect", source)]
+    assert _redirect_of(crawl_file, source) == [(302, target)]
+    assert [request.path for request in server.requests].count("/target.png") == 1
+    assert _links(crawl_file) == [
+        (server.url("/"), "hyperlink", server.url("/gallery")),
+        (server.url("/"), "image", server.url("/late.html")),
+        (server.url("/gallery"), "image", source),
+        (server.url("/late.html"), "hyperlink", target),
+    ]
 
 
 def _states(crawl_file: Path, *urls: str) -> list[tuple[str, str, str | None]]:

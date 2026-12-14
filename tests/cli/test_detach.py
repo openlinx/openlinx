@@ -1,0 +1,256 @@
+"""Follow detached Crawls through separate start, status, stop and resume processes."""
+
+import json
+import time
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.fixture_site.plugin import StartSite
+from tests.fixture_site.routes import Page, Site
+from tests.support.cli import PROCESS_TIMEOUT, CliResult, run_cli_process
+from tests.support.crawl_barriers import await_end, await_pages, pass_barrier
+from tests.support.crawls import query
+from tests.support.isolation import PROXY_VARIABLES
+
+
+def _wait_for(path: Path, fragment: str) -> None:
+    deadline = time.monotonic() + PROCESS_TIMEOUT
+    while fragment not in path.read_text(encoding="utf-8", errors="replace"):
+        assert time.monotonic() < deadline, f"{fragment!r} did not appear in {path}"
+        time.sleep(0.05)
+
+
+def _events(log: Path) -> list[str]:
+    return [
+        item["event"]
+        for line in log.read_text(encoding="utf-8").splitlines()
+        if (item := json.loads(line)).get("event") is not None
+    ]
+
+
+def _result(reply: CliResult) -> dict[str, Any]:
+    assert reply.exit_code == 0, reply.stderr
+    result: dict[str, Any] = reply.json()
+    return result
+
+
+@pytest.fixture(scope="module")
+def detached_workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("detached-workspace")
+
+
+def _isolated(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    home = folder / "home"
+    home.mkdir(parents=True)
+    workspace = home / "workspace"
+    workspace.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for name in PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.chdir(workspace)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Completed:
+    admission: dict[str, Any]
+    status: dict[str, Any]
+    requests: Counter[str]
+    events: list[str]
+    run: tuple[Any, ...]
+
+
+@pytest.fixture(scope="module")
+def completed_background(detached_workspace: Path, module_fixture_site: StartSite) -> _Completed:
+    site = module_fixture_site(
+        Site({"/": Page(body='<a href="/a">Next</a>'), "/a": Page(body="<title>Last</title>")})
+    )
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _isolated(monkeypatch, detached_workspace / "completed")
+        admission = _result(run_cli_process("crawl", site.url("/"), "--detach"))
+        file, log = Path(admission["crawl_file"]), Path(admission["log_file"])
+        await_end(file, "completed")
+        status = _result(run_cli_process("status", "--crawl", admission["crawl_id"]))
+        [run] = query(file, "SELECT id, pid, detached FROM crawl_runs")
+        return _Completed(
+            admission=admission,
+            status=status,
+            requests=Counter(request.path for request in site.requests),
+            events=_events(log),
+            run=run,
+        )
+
+
+def test_a_crawl_that_reaches_its_end_is_completed(completed_background: _Completed) -> None:
+    result = completed_background.status
+    assert (result["state"], result["stop_reason"]) == ("completed", None)
+
+
+def test_the_background_crawl_runs_to_its_end(completed_background: _Completed) -> None:
+    assert completed_background.status["state"] == "completed"
+    assert completed_background.requests == {"/robots.txt": 1, "/": 1, "/a": 1}
+
+
+def test_the_log_file_holds_the_progress_events(completed_background: _Completed) -> None:
+    assert completed_background.events[0] == "crawl_started"
+
+
+def test_a_detached_run_is_marked(completed_background: _Completed) -> None:
+    assert completed_background.run == (1, completed_background.admission["pid"], 1)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _HandOff:
+    admission: dict[str, Any]
+    first_status: dict[str, Any]
+    admission_seconds: float
+    sql: dict[str, Any]
+    issues: dict[str, Any]
+    stop: dict[str, Any]
+    resumed: dict[str, Any]
+    resumed_status: dict[str, Any]
+    competing: CliResult
+    final_status: dict[str, Any]
+    runs: list[tuple[Any, ...]]
+    events: list[str]
+    requests: Counter[str]
+    pages: list[tuple[Any, ...]]
+    expected_pages: list[tuple[str, int]]
+
+
+@pytest.fixture(scope="module")
+def background_handover(detached_workspace: Path, module_fixture_site: StartSite) -> _HandOff:
+    site = module_fixture_site(
+        Site(
+            {
+                "/": Page(body='<a href="/held">Next</a>'),
+                "/held": Page(body='<a href="/resumed">Next</a>', after="/release-first"),
+                "/resumed": Page(body="<p>Last Page</p>", after="/release-second"),
+                "/ready-first": Page(body="ready", after="/held"),
+                "/ready-second": Page(body="ready", after="/resumed"),
+                "/release-first": Page(body="ready"),
+                "/release-second": Page(body="ready"),
+            }
+        )
+    )
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _isolated(monkeypatch, detached_workspace / "handover")
+        started_at = time.monotonic()
+        initial = _result(run_cli_process("crawl", site.url("/"), "--concurrency", "1", "--detach"))
+        admission_seconds = time.monotonic() - started_at
+        crawl_id = initial["crawl_id"]
+        file, log = Path(initial["crawl_file"]), Path(initial["log_file"])
+        try:
+            pass_barrier(site, "/ready-first")
+            first_status = _result(run_cli_process("status", "--crawl", crawl_id))
+            await_pages(file, 1)
+            sql = _result(
+                run_cli_process("sql", "SELECT count(*) AS pages FROM pages", "--crawl", crawl_id)
+            )
+            issues = _result(run_cli_process("issues", "--crawl", crawl_id))
+            stop = _result(run_cli_process("stop", "--crawl", crawl_id, "--wait", "0"))
+            _wait_for(log, '"event":"stopping"')
+        finally:
+            pass_barrier(site, "/release-first")
+        await_end(file, "stopped")
+
+        second = _result(run_cli_process("resume", "--crawl", crawl_id, "--detach"))
+        try:
+            pass_barrier(site, "/ready-second")
+            resumed_status = _result(run_cli_process("status", "--crawl", crawl_id))
+            competing = run_cli_process("resume", "--crawl", crawl_id)
+        finally:
+            pass_barrier(site, "/release-second")
+        await_end(file, "completed")
+        final_status = _result(run_cli_process("status", "--crawl", crawl_id))
+        return _HandOff(
+            admission=initial,
+            first_status=first_status,
+            admission_seconds=admission_seconds,
+            sql=sql,
+            issues=issues,
+            stop=stop,
+            resumed=second,
+            resumed_status=resumed_status,
+            competing=competing,
+            final_status=final_status,
+            runs=query(
+                file,
+                "SELECT id, pid, detached, end_state, ended_at IS NULL, command_argv "
+                "FROM crawl_runs ORDER BY id",
+            ),
+            events=_events(log),
+            requests=Counter(request.path for request in site.requests),
+            pages=query(file, "SELECT url, status_code FROM urls ORDER BY url"),
+            expected_pages=[(site.url(path), 200) for path in ("/", "/held", "/resumed")],
+        )
+
+
+def test_detach_returns_while_the_crawl_runs(background_handover: _HandOff) -> None:
+    result = background_handover.admission
+    assert (result["state"], result["run"]) == ("running", 1)
+    assert background_handover.admission_seconds < 10
+    file, log = Path(result["crawl_file"]), Path(result["log_file"])
+    assert file.is_absolute()
+    assert log == file.with_suffix(".log")
+
+
+def test_a_running_crawl_hints_how_to_stop_it(background_handover: _HandOff) -> None:
+    status = background_handover.first_status
+    assert status["state"] == "running"
+    assert status["hint"] == f"linx stop --crawl {status['crawl_id']}"
+
+
+def test_resume_can_run_in_the_background(background_handover: _HandOff) -> None:
+    initial, resumed = background_handover.admission, background_handover.resumed
+    assert (resumed["state"], resumed["run"], resumed["log_file"]) == (
+        "running",
+        2,
+        initial["log_file"],
+    )
+    assert [row[:3] for row in background_handover.runs] == [
+        (1, initial["pid"], 1),
+        (2, resumed["pid"], 1),
+    ]
+
+
+def test_a_resumed_crawl_is_running_again(background_handover: _HandOff) -> None:
+    assert background_handover.resumed_status["state"] == "running"
+
+
+def test_a_running_crawl_cannot_be_resumed(background_handover: _HandOff) -> None:
+    reply = background_handover.competing
+    assert reply.exit_code == 5
+    assert [error["code"] for error in reply.errors()] == ["crawl_locked"]
+
+
+def test_fetched_urls_are_not_requested_again(background_handover: _HandOff) -> None:
+    assert [background_handover.requests[path] for path in ("/", "/held", "/resumed")] == [1, 1, 1]
+
+
+def test_robots_txt_is_fetched_again_on_resume(background_handover: _HandOff) -> None:
+    assert background_handover.requests["/robots.txt"] == 2
+
+
+def test_each_run_is_recorded(background_handover: _HandOff) -> None:
+    assert [
+        (run_id, state, no_end, json.loads(argv)[:2])
+        for run_id, _, _, state, no_end, argv in background_handover.runs
+    ] == [
+        (1, "stopped", 0, ["linx", "crawl"]),
+        (2, "completed", 0, ["linx", "resume"]),
+    ]
+
+
+def test_detach_stop_and_resume_across_processes(background_handover: _HandOff) -> None:
+    assert background_handover.sql["rows"] == [[1]]
+    assert "title-missing" in {item["rule_id"] for item in background_handover.issues["items"]}
+    assert background_handover.stop["stop_requested"] is True
+    assert background_handover.final_status["state"] == "completed"
+    assert background_handover.pages == background_handover.expected_pages
+    assert background_handover.events.count("crawl_started") == 2

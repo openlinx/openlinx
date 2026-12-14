@@ -13,6 +13,8 @@ The status code does not matter: a 404 or a 301 with an HTML body is a Page too.
 
 Every Page has exactly one `pages` row, keyed by `url_id`, which is `urls.id`. It is written in the same transaction as the URL's response, so a reader never sees one without the other. Every other URL has none.
 
+When the Seed's Redirect Chain settles, the Crawl updates Scope membership and the matching `pages` and `cookies` rows in one transaction. If a Continue widens the Scope after a URL limit, eligible rows from earlier responses are restored without another request.
+
 ## Analysed and non-analysed Pages
 
 A Page is *analysed* when the Crawl parsed it (`urls.parsed` = 1): its status is 2xx and its body was read in full. Only an analysed Page has values in the columns that come from its HTML, such as its titles and headings. A Page that is not analysed, such as a 404 or a redirect, has NULL in them; the columns that come from the URL and its response are set for every Page. When the Page extractor or the Link extractor fails on an analysed Page (`urls.parse_error` = `extractor_error`, with `parse_error_message` naming it), only the columns that extractor derives from the HTML are NULL, and the Page still has its `pages` row and its `links` rows. For the Link extractor, those are the `anchor_text`, `alt_text` and `link_position` of every Link, and the `hreflang` and `media` of the Links in the HTML; what a Link takes from Link discovery stays set.
@@ -43,7 +45,7 @@ Every text column is whitespace-normalised, and breaks become spaces: each run o
 ## Elements of the HTML
 
 Titles, meta descriptions, meta keywords and headings follow one pattern:
-- **Which elements count.** An element with an `svg` or `math` ancestor does not count: it names a picture or a formula, not the Page, also inside an SVG image's `<foreignObject>`. Nothing inside `noscript` is an element, since page preparation reads the HTML as a browser that runs scripts does, so the metadata inside it is ignored, while the Links inside it are still discovered.
+- **Which elements count.** This metadata excludes elements with an `svg` or `math` ancestor, including elements inside SVG `<foreignObject>`. Metadata inside `noscript` is ignored, including when a `noscript` in SVG has element descendants. Link discovery has its own [`noscript` rules](crawling.md#links).
 - **Meta elements** count by their `name`, trimmed of ASCII whitespace and compared in any ASCII letter case. Their text is their `content`, and a missing `content` gives the empty string.
 - **Columns.** A `_count` column counts the elements, and is 0 when there are none. The `_1` and `_2` columns hold the normalised texts of the first two, in document order, NULL when there is no such element; meta keywords keep only the first, with no count. Each `_length` column is NULL exactly when its text is.
 - **Headings** take the text of the whole element, nested elements such as `<span>` included (see [Text](#text)).
@@ -200,7 +202,7 @@ A search engine first has to be allowed to fetch the URL, then needs a usable re
 The link counts count `hyperlink` Links whose source is a Page, nofollow included, and leave out a Link to its own source, since every Page listed in a menu would otherwise count a link to itself.
 - **Outlinks** are written with each analysed Page, from its own Links: `outlinks` and `external_outlinks` count its Links to Internal and to External URLs, and the `unique_` columns their distinct targets. They are NULL for a Page that is not analysed, and set for one whose Page or Link extractor failed, since they come from the Links the Crawl discovered.
 - **Inlinks** are derived: `inlinks` counts the Links from Pages to the Page, `unique_inlinks` their distinct sources, and `linking_pages_pct` is the share of the Crawl's Pages with status 200 that link to it, rounded half up to 2 decimals, or NULL when no Page has status 200. They are NULL until the post-crawl passes have run, and then set for every Page, 0 for one that no Page links to.
-- **When the passes run:** after the last URL is recorded, before the Crawl is written as `completed` or `stopped`, and again after a continue, each run replacing the last. A Crawl that fails before or during its first pass keeps the inlink columns NULL for the Pages that pass had not reached, and a continued Crawl shows the last run's counts until its passes run again.
+- **When the passes run:** after the last URL is recorded, before the Crawl is written as `completed` or `stopped`, and again after a continue. The inlink pass publishes all the new counts in one transaction before the Issues pass. Until that commit, a continued Crawl shows its last published counts. Newly added Pages, or all Pages before the first publication, have NULL inlink columns.
 
 ## Crawl Depth and Folder Depth
 

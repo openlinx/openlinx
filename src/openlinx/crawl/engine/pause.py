@@ -4,6 +4,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from openlinx.aio import first_of
@@ -134,6 +135,7 @@ class NetworkPause:
         warnings: WarningLog,
         resumed: Callable[[PauseEnd, Sequence[CountedUrl]], Awaitable[None]],
         track: Callable[[asyncio.Task[None]], None],
+        report_pause: Callable[[datetime | None], None],
     ) -> None:
         """`track` hands the probing task to the run's TaskFailure, which ends the run on its
         error; `seed_answered` is whether the Seed's origin answered in an earlier run."""
@@ -149,6 +151,7 @@ class NetworkPause:
         self._warnings = warnings
         self._resumed = resumed
         self._track = track
+        self._report_pause = report_pause
         # The URLs of the requests in a row without a response, which make up the next count.
         self._in_a_row: list[CountedUrl] = []
         self._paused: _Paused | None = None
@@ -277,6 +280,7 @@ class NetworkPause:
             paused = _Paused(reason, self._clock.monotonic())
             self._count = list(self._in_a_row)
             self._paused = paused
+            self._report_pause(self._clock.now())
             self._in_a_row.clear()
             self._requester.close_gate()
             self._warnings.event(
@@ -321,6 +325,7 @@ class NetworkPause:
             # However the pause ends, a stop or the run's end included, its seconds count.
             self._warnings.pause_ended(self._clock.monotonic() - paused.began)
             self._paused = None
+            self._report_pause(None)
             self._count = []
             self._recorded.clear()
             self._probing = None

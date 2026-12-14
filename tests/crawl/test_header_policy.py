@@ -32,9 +32,10 @@ from tests.support.cli import CliResult, run_cli
 from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import crawl_row, sha256_of
 from tests.support.permissions import read_only_file
+from tests.support.project import project_version
 from tests.support.workspace import TempWorkspace
 
-_DEFAULT = "OpenLinx/0.1.0.dev0 (+https://github.com/openlinx/openlinx/blob/main/docs/crawler.md)"
+_DEFAULT = f"OpenLinx/{project_version()} (+https://github.com/openlinx/openlinx/blob/main/docs/crawler.md)"
 
 
 @pytest.mark.parametrize(

@@ -2,15 +2,13 @@
 
 import shutil
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, BinaryIO, Literal
 
-import orjson
-
-from openlinx.json_numbers import encode_json
 from openlinx.output.diagnostics import Diagnostic, OpenLinxError
+from openlinx.output.encoding import json_bytes
 from openlinx.output.table import TitledTables, render_items_table, render_table
 
 # Not a terminal: a fixed width, so the table is the same on every OS and in CI.
@@ -23,13 +21,14 @@ class Format(StrEnum):
     TABLE = "table"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Document:
     value: Any
     format: Format
     kind: Literal["document", "list"]
     notice: Diagnostic | None = None
     error: OpenLinxError | None = None
+    table_rows: Sequence[Mapping[str, Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -46,23 +45,25 @@ class Output:
         self._stderr_lock = threading.Lock()
 
     def text(self, text: str) -> None:
-        self._stdout.write(text.encode())
+        self._stdout.write(text.encode("utf-8", errors="backslashreplace"))
 
     def document(self, document: Document) -> None:
         if document.format is Format.JSONL:
             for item in document.value["items"]:
-                self._stdout.write(encode_json(item) + b"\n")
+                self._stdout.write(_json_line(item))
         elif document.format is Format.TABLE:
             width = shutil.get_terminal_size().columns if self._stdout.isatty() else TABLE_WIDTH
-            if document.kind == "list":
+            if document.table_rows is not None:
+                text = render_items_table(document.table_rows, width)
+            elif document.kind == "list":
                 text = render_items_table(document.value["items"], width)
             elif isinstance(document.value, TitledTables):
                 text = document.value.render(width)
             else:
                 text = render_table(document.value, width)
-            self._stdout.write(text.encode())
+            self.text(text)
         else:
-            self._stdout.write(encode_json(document.value) + b"\n")
+            self._stdout.write(_json_line(document.value))
 
     def rows(self, rows: Rows) -> None:
         for row in rows.rows:
@@ -82,4 +83,4 @@ class Output:
 
 
 def _json_line(value: Any) -> bytes:
-    return orjson.dumps(value) + b"\n"
+    return json_bytes(value) + b"\n"

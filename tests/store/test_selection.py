@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import delete, update
 
 from openlinx.output.diagnostics import OpenLinxError
+from openlinx.store.claim import claim_writer
 from openlinx.store.crawls import set_state
 from openlinx.store.records import CrawlFile
 from openlinx.store.schema import crawl as crawl_table
@@ -55,6 +56,21 @@ def test_a_running_crawl_can_be_latest(temp_workspace: TempWorkspace) -> None:
     create_crawl_at(temp_workspace, "2026-09-27T11:00:00.000Z", "bbbb")
 
     assert resolve_latest(temp_workspace) == "20260927-110000-bbbb"
+
+
+def test_a_crawl_being_created_is_not_the_latest(temp_workspace: TempWorkspace) -> None:
+    older = create_crawl_at(temp_workspace, "2026-09-27T10:00:00.000Z", "aaaa")
+    creating = CrawlFile(
+        "20260927-110000-bbbb", older.path.with_name("20260927-110000-bbbb.sqlite")
+    )
+    with claim_writer(creating, exclusive=True):
+        creating.path.touch()
+
+        assert resolve_latest(temp_workspace) == older.id
+
+    with pytest.raises(OpenLinxError) as raised:
+        resolve_latest(temp_workspace)
+    assert (raised.value.code, raised.value.exit_code) == ("crawl_file_invalid", 6)
 
 
 def test_two_crawls_in_the_same_second(temp_workspace: TempWorkspace) -> None:

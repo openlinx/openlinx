@@ -2,6 +2,7 @@
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
+from openlinx.crawl.pages.refresh import META_REFRESH_SELECTOR
 from openlinx.extract.text import is_keyword, normalized, trimmed
 
 # An element inside svg or math names a picture or a formula; text inside them is left out too
@@ -26,12 +27,9 @@ def meta_contents(metas: list[LexborNode], name: str) -> list[str]:
     ]
 
 
-def meta_refresh(metas: list[LexborNode]) -> str | None:
-    # Match Link discovery: http-equiv is lowercased but not trimmed for a meta_refresh Link.
-    for node in metas:
-        if (node.attributes.get("http-equiv") or "").lower() == "refresh":
-            return normalized(node.attributes.get("content") or "")
-    return None
+def meta_refresh(tree: LexborHTMLParser) -> str | None:
+    node = tree.css_first(META_REFRESH_SELECTOR)
+    return normalized(node.attributes.get("content") or "") if node is not None else None
 
 
 def declared_language(tree: LexborHTMLParser) -> str | None:

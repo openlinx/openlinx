@@ -3,6 +3,7 @@
 from base64 import b64encode
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -166,25 +167,31 @@ def _decoded_url_password(value: str) -> str | None:
 
 def redact(argv: Sequence[str], config: Mapping[str, Any], secrets: SecretNames) -> Redacted:
     return Redacted(
-        _redact_argv(argv, secrets.flags),
+        _redact_argv(argv, secrets),
         _redact_config(config, dict(_setting_paths(secrets.settings))),
     )
 
 
-def _redact_argv(argv: Sequence[str], flags: Mapping[str, SecretPolicy]) -> list[str]:
+def _redact_argv(argv: Sequence[str], secrets: SecretNames) -> list[str]:
     redacted = list(argv)
-    value_policy: SecretPolicy | None = None
-    for index, argument in enumerate(argv):
-        # A split value may look like another option; consume it exactly once.
-        if value_policy is not None:
-            redacted[index] = _redact_value(argument, value_policy)
-            value_policy = None
-            continue
+    # The program name may be followed by the root's end-of-options marker, then the Command.
+    start = 3 if redacted[1:2] == ["--"] else 2
+    arguments = islice(enumerate(argv), start, None)
+    for index, argument in arguments:
+        if argument == "--":
+            break
         flag, joined, value = argument.partition("=")
-        if joined and flag in flags:
-            redacted[index] = f"{flag}={_redact_value(value, flags[flag])}"
-        elif argument in flags:
-            value_policy = flags[argument]
+        policy = secrets.flags.get(flag)
+        # Service callers that describe only secret flags keep the one-value convention.
+        arity = secrets.option_arities.get(flag, int(policy is not None))
+        if not arity:
+            continue
+        if joined and policy is not None:
+            redacted[index] = f"{flag}={_redact_value(value, policy)}"
+        # Even a public option consumes its values, which may look like flags or delimiters.
+        for value_index, separate_value in islice(arguments, arity - bool(joined)):
+            if policy is not None:
+                redacted[value_index] = _redact_value(separate_value, policy)
     return redacted
 
 
@@ -218,6 +225,11 @@ def is_sensitive_header(name: str) -> bool:
     return lowered == "cookie" or any(
         part in lowered for part in ("auth", "token", "secret", "key", "password")
     )
+
+
+def redact_proxy_url(value: str) -> str:
+    """Preserve the visible proxy route and mask its password as in the Crawl record."""
+    return _redact_value(value, "proxy")
 
 
 def _redact_value(value: str, policy: SecretPolicy) -> str:

@@ -87,7 +87,7 @@ Seams (docs/testing.md):
 
 - [ ] 4.1 [Subprocess] Drive "A stopped Crawl is completed by resume", after `020` task 14.2: the `resume` Command on `020`'s continue operation, with a new run row and the `run` field, and `interrupted` → `running` added to `TRANSITIONS`.
 - [ ] 4.2 [HTTP] Drive "Fetched URLs are not requested again".
-- [ ] 4.2a [HTTP + Services + Fake clock] Drive "The average rate counts URLs retried on resume once". Hold the resumed fixture's robots.txt response until `status` observes the requeue. Verify the fixture's requests per URL on each run, the Store states and the three status snapshots.
+- [x] 4.2a [HTTP + Services + Fake clock] Drive "The average rate counts URLs retried on resume once". Hold the resumed fixture's robots.txt response until `status` observes the requeue. Verify the fixture's requests per URL on each run, the Store states and the three status snapshots.
 - [ ] 4.3 [HTTP] Drive "robots.txt is fetched again on resume", after `020` task 10.4.
 - [ ] 4.4 [Subprocess] Drive "A failed Crawl can be resumed", after `020` task 14.5.
 - [ ] 4.5 [CLI] Drive "A completed Crawl cannot be resumed": `crawl_completed` with the re-run hint.
@@ -115,8 +115,8 @@ Seams (docs/testing.md):
 - [ ] 5.6 [Subprocess] Drive "The log file holds the progress events": reserve the id by creating `<id>.log` exclusively, and send the child's stdout and stderr to it.
 - [ ] 5.7 [3+6] Drive "A detached run is marked".
 - [ ] 5.8 [Subprocess, Windows in CI] Drive "Detach prints absolute Windows paths (Windows)".
-- [ ] 5.9 [CLI + Spawn double] Drive "A background process that dies at start is reported": `detach_failed`.
-- [ ] 5.10 [CLI + Spawn double + Fake clock] Drive "A slow start is reported, not hidden": `detach_unconfirmed`.
+- [x] 5.9 [CLI + Spawn double] Drive "A background process that dies at start is reported": `detach_failed`.
+- [x] 5.10 [CLI + Spawn double + Fake clock] Drive "A slow start is reported, not hidden": `detach_unconfirmed`.
 - [ ] 5.11 [Subprocess, Windows in CI] Drive "Closing the console does not end the Crawl (Windows)": `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`.
 - [ ] 5.12 [Subprocess, Windows in CI] Drive "No console window appears (Windows)".
 - [ ] 5.13 [Subprocess, Windows in CI] Drive "A job that would end the Crawl is reported (Windows)": `CREATE_BREAKAWAY_FROM_JOB` with its fallback, and the job-object query.
@@ -129,7 +129,7 @@ Seams (docs/testing.md):
 
 ## 6. Change check (v0.1)
 
-- [ ] 6.1 Verify that every `#### Scenario:` that groups 1–5 drive, in `specs/crawl-control/spec.md` and `specs/crawl-store/spec.md` (its three new ones included), has exactly one test named after it, with a small script over the test ids. The scenarios of groups 7–11 are checked when their release builds them.
+- [x] 6.1 Verify that every `#### Scenario:` that groups 1–5 drive, in `specs/crawl-control/spec.md` and `specs/crawl-store/spec.md` (its three new ones included), has exactly one test named after it, with a small script over the test ids. The scenarios of groups 7–11 are checked when their release builds them.
 - [ ] 6.2 [Subprocess] The end-to-end CI test on Windows, macOS and Linux (ROADMAP, 060-min): `crawl --detach` → `status` → `issues`, with a `sql` query while the Crawl is still running, then `stop`, after `050`'s `issues` and `sql`.
 - [ ] 6.3 Verify that the whole suite, including the subprocess scenarios, passes in CI on Windows, macOS and Linux × Python 3.12–3.14 with the coverage gate.
 - [ ] 6.4 **Guard:** every v0.1 code this change declares (design D14) is listed by `linx commands` with its level and exit code, at the CLI seam. The v0.2 codes join the guard in the slices that raise them.

@@ -1,0 +1,116 @@
+"""Exercise Doctor's CLI adapter with measured checks as they are added."""
+
+import json
+import platform
+import re
+import sqlite3
+import subprocess
+import sys
+from importlib.util import find_spec
+from pathlib import Path
+
+import pytest
+
+from tests.support.cli import CLI_PROCESS_TIMEOUT, run_cli
+from tests.support.processes import python_command
+from tests.support.project import project_version
+
+
+def test_the_running_interpreter(doctor_url: str) -> None:
+    result = run_cli("doctor", "--url", doctor_url)
+
+    assert (result.exit_code, result.stderr) == (0, b"")
+    report = result.json()
+    assert report["version"] == project_version()
+    python = report["checks"][0]
+    assert (python["id"], python["status"], python["hint"]) == ("python", "ok", None)
+    assert python["details"] == {
+        "version": platform.python_version(),
+        "executable": sys.executable,
+    }
+
+
+def test_version_of_the_installed_package(doctor_url: str) -> None:
+    version = run_cli("--version")
+    assert (version.exit_code, version.stderr) == (0, b"")
+    installed = find_spec("openlinx")
+    assert installed is not None
+    assert installed.origin is not None
+
+    result = run_cli("doctor", "--url", doctor_url)
+
+    assert (result.exit_code, result.stderr) == (0, b"")
+    (package,) = [check for check in result.json()["checks"] if check["id"] == "package"]
+    assert package["status"] == "ok"
+    assert package["details"]["version"] == version.stdout.decode().split()[-1]
+    assert Path(package["details"]["location"]) == Path(installed.origin).resolve().parent
+
+
+def test_sqlite_version_is_reported(doctor_url: str) -> None:
+    result = run_cli("doctor", "--url", doctor_url)
+
+    assert (result.exit_code, result.stderr) == (0, b"")
+    (package,) = [check for check in result.json()["checks"] if check["id"] == "package"]
+    assert package["details"]["sqlite_version"] == sqlite3.sqlite_version
+
+
+def test_not_on_path(doctor_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    empty_path = tmp_path / "empty-path"
+    empty_path.mkdir()
+    monkeypatch.setenv("PATH", str(empty_path))
+
+    result = run_cli("doctor", "--url", doctor_url)
+
+    assert (result.exit_code, result.stderr) == (0, b"")
+    (path,) = [check for check in result.json()["checks"] if check["id"] == "path"]
+    assert path["status"] == "warn"
+    assert path["details"] == {"command_path": None, "command_version": None}
+    assert "uv tool update-shell" in path["hint"]
+    assert "new terminal" in path["hint"]
+
+
+def test_windows_executable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, doctor_url: str
+) -> None:
+    install_bin = Path(sys.executable).parent
+    executable = install_bin / ("linx.exe" if sys.platform == "win32" else "linx")
+    assert executable.is_file()
+    monkeypatch.setenv("PATH", str(install_bin))
+    command = python_command("-m", "openlinx", "doctor", "--url", doctor_url)
+    result = subprocess.run(
+        command.argv,
+        env=command.env,
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=CLI_PROCESS_TIMEOUT,
+        check=False,
+    )
+
+    assert (result.returncode, result.stderr) == (0, b"")
+    report = json.loads(result.stdout)
+    (path,) = [check for check in report["checks"] if check["id"] == "path"]
+    assert path["status"] == "ok"
+    assert Path(path["details"]["command_path"]) == executable
+    assert path["details"]["command_version"] == project_version()
+
+
+@pytest.mark.parametrize("url", ["ftp://example.com/", "https://"])
+def test_only_web_urls_are_accepted(doctor_cwd: Path, url: str) -> None:
+    result = run_cli("doctor", "--url", url)
+
+    assert (result.exit_code, result.stdout) == (2, b"")
+    (error,) = result.stderr_json_lines()
+    assert error["code"] == "usage_error"
+    assert "--url" in error["message"]
+    assert "http" in error["message"].lower()
+
+
+def test_doctor_table_shows_the_measured_python_check(doctor_url: str) -> None:
+    result = run_cli("doctor", "--url", doctor_url, "--format", "table")
+
+    assert (result.exit_code, result.stderr) == (0, b"")
+    output = result.stdout.decode()
+    assert re.search(r"^\W*id\W+status\W+message\W+hint\b", output, re.MULTILINE)
+    assert re.search(
+        r"^\W*python\W+ok\W+Python\s+" + re.escape(platform.python_version()), output, re.MULTILINE
+    )

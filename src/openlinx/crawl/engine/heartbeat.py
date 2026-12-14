@@ -6,12 +6,12 @@ from datetime import datetime
 
 from openlinx.aio import first_of
 from openlinx.clock import Clock
-from openlinx.crawl.engine.progress import UrlCounters
+from openlinx.crawl.engine.progress import RunActivity, UrlCounters
 from openlinx.crawl.engine.stop import StopSignal
 from openlinx.output.codes import CRAWL_BUSY
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.store.control import pending_stop_request
-from openlinx.store.crawls import record_heartbeat
+from openlinx.store.crawls import has_run_status, record_heartbeat
 from openlinx.store.records import CrawlFile
 from openlinx.store.writer import CrawlWriter
 
@@ -48,8 +48,10 @@ async def write_heartbeats(
     counters: UrlCounters,
     rate: Callable[[float], float],
     finished: asyncio.Event,
+    activity: RunActivity,
 ) -> None:
     """Publish a fresh snapshot for independent readers every five seconds."""
+    has_status = await writer.run_async(has_run_status)
     tick = started + _HEARTBEAT_SECONDS
     while not finished.is_set():
         await first_of(clock.sleep(max(0.0, tick - clock.monotonic())), finished.wait())
@@ -62,6 +64,13 @@ async def write_heartbeats(
         if tick <= now:
             tick = now + _HEARTBEAT_SECONDS
         await writer.run_async(
-            record_heartbeat(run_id, clock.now(), counters.tally, rate(now - started))
+            record_heartbeat(
+                run_id,
+                clock.now(),
+                counters.tally,
+                rate(now - started),
+                requested_count=activity.limits.requested if has_status else None,
+                paused_since=activity.paused_since,
+            )
         )
         await writer.flush_async()

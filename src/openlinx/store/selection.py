@@ -1,6 +1,7 @@
 """Resolve the crawl option to a crawl file in the Workspace."""
 
 import os
+from itertools import groupby
 from pathlib import Path
 from stat import S_ISREG
 from typing import Any
@@ -9,15 +10,19 @@ from sqlalchemy.exc import DBAPIError, MultipleResultsFound, NoResultFound
 
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import (
+    CRAWL_FILE_INVALID,
+    CRAWL_LOCKED,
     CRAWL_NOT_FOUND,
     CRAWL_NOT_WRITABLE,
     INVALID_VALUE,
     NO_CRAWLS,
 )
 from openlinx.output.diagnostics import OpenLinxError
+from openlinx.store.claim import claim_writer
+from openlinx.store.connections import requires_rollback
 from openlinx.store.identity import check_crawl_id, identify_file
 from openlinx.store.ids import CRAWL_FILE_SUFFIX, crawl_path, is_crawl_id, start_second
-from openlinx.store.reading import invalid_crawl_file, read_metadata
+from openlinx.store.reading import invalid_crawl_file, read_metadata, reading
 from openlinx.store.records import LATEST, CrawlFile
 from openlinx.workspace.discovery import Workspace
 
@@ -36,8 +41,8 @@ def resolve_crawl(reference: str, *, workspace: Workspace, cwd: Path) -> CrawlFi
         # Copied and renamed files are allowed: the row, not the name, says which Crawl it is.
         return _selected(path)[0]
     if reference == LATEST:
-        crawl_id = _latest(workspace)
-    elif is_crawl_id(reference):
+        return _latest(workspace)
+    if is_crawl_id(reference):
         crawl_id = reference
     else:
         raise OpenLinxError(
@@ -73,11 +78,24 @@ def _selected(path: Path, crawl_id: str | None = None) -> tuple[CrawlFile, dict[
             raise
         raise invalid_crawl_file(path) from error
     except (OSError, DBAPIError, NoResultFound, MultipleResultsFound) as error:
-        raise invalid_crawl_file(path) from error
-    found_id: str = metadata["id"]
+        raise _unreadable_metadata(path, error) from error
+    found_id = metadata["id"]
     if crawl_id is not None:
         check_crawl_id(path, crawl_id, found_id)
+    if not isinstance(found_id, str) or not is_crawl_id(found_id):
+        raise invalid_crawl_file(path)
     return CrawlFile(found_id, path, identity=identity), metadata
+
+
+def _unreadable_metadata(path: Path, error: BaseException) -> OpenLinxError:
+    if requires_rollback(error):
+        return OpenLinxError(
+            CRAWL_FILE_INVALID,
+            f"The crawl file {path} has a rollback journal that requires recovery.",
+            hint="Keep the file and journal together. Recover a verified copy on its own.",
+            details={"file": str(path)},
+        )
+    return invalid_crawl_file(path)
 
 
 def _is_crawl_file(path: Path) -> bool:
@@ -90,24 +108,51 @@ def _is_crawl_file(path: Path) -> bool:
         raise invalid_crawl_file(path) from error
 
 
-def _latest(workspace: Workspace) -> str:
+def _latest(workspace: Workspace) -> CrawlFile:
     crawls_dir = workspace.crawls_dir
-    ids = [file.stem for file in crawls_dir.glob(f"*{CRAWL_FILE_SUFFIX}") if is_crawl_id(file.stem)]
-    if not ids:
-        raise OpenLinxError(
-            NO_CRAWLS,
-            f"The Workspace {workspace.root} has no Crawl.",
-            hint=f"Start one with: {COMMAND_NAME} crawl <url>",
-        )
-    # The id starts with the start second, so only ids of the newest second can be latest.
-    newest_second = start_second(max(ids))
-    candidates = [crawl_id for crawl_id in ids if start_second(crawl_id) == newest_second]
-    if len(candidates) == 1:
-        return candidates[0]
-    return max(
-        candidates,
-        key=lambda crawl_id: (
-            _selected(crawl_path(crawls_dir, crawl_id), crawl_id)[1]["started_at"],
-            crawl_id,
-        ),
+    ids = sorted(
+        (file.stem for file in crawls_dir.glob(f"*{CRAWL_FILE_SUFFIX}") if is_crawl_id(file.stem)),
+        reverse=True,
     )
+    # Ids order the start seconds. Inside a second, compare the actual start times.
+    for _, same_second in groupby(ids, key=start_second):
+        candidates = []
+        for crawl_id in same_second:
+            selected = _latest_candidate(CrawlFile(crawl_id, crawl_path(crawls_dir, crawl_id)))
+            if selected is not None:
+                candidates.append(selected)
+        if candidates:
+            return max(candidates, key=lambda value: (value[1]["started_at"], value[0].id))[0]
+    raise OpenLinxError(
+        NO_CRAWLS,
+        f"The Workspace {workspace.root} has no Crawl.",
+        hint=f"Start one with: {COMMAND_NAME} crawl <url>",
+    )
+
+
+def _latest_candidate(file: CrawlFile) -> tuple[CrawlFile, dict[str, Any]] | None:
+    try:
+        return _selected(file.path, file.id)
+    except OpenLinxError as error:
+        if error.code != CRAWL_FILE_INVALID.code or (
+            error.__cause__ is not None and requires_rollback(error.__cause__)
+        ):
+            raise
+
+    # Metadata was unavailable. The creation transaction publishes user_version
+    # with the schema, and holds the claim from before the SQLite file exists.
+    try:
+        with reading(file.path, snapshot=True) as connection:
+            unpublished: bool = connection.exec_driver_sql("PRAGMA user_version").scalar_one() == 0
+    except DBAPIError as error:
+        raise _unreadable_metadata(file.path, error) from error
+    if unpublished:
+        try:
+            with claim_writer(file):
+                return _selected(file.path, file.id)
+        except OpenLinxError as error:
+            if error.code == CRAWL_LOCKED.code:
+                return None
+            raise
+    # Creation may have committed between the metadata read and the version probe.
+    return _selected(file.path, file.id)

@@ -3,6 +3,7 @@
 import gzip
 from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 
 import msgspec
@@ -11,10 +12,11 @@ from sqlalchemy import update
 
 from openlinx.clock import SystemClock
 from openlinx.crawl.urls import NormalizedUrl
-from openlinx.query.summary import DepthCount, HealthScore, SummaryModel
+from openlinx.query.summary import DepthCount, HealthScore, SummaryModel, Totals
 from openlinx.rules.registry import RULES
 from openlinx.services.query import QueryRequest, summary
 from openlinx.store.crawls import record_state
+from openlinx.store.links import write_links
 from openlinx.store.records import ErroredUrl, FetchedUrl, Provenance, Reclassified, SkippedUrl
 from openlinx.store.schema import crawl
 from openlinx.store.urls import (
@@ -34,6 +36,7 @@ from tests.support.crawl_store import crawl_store
 from tests.support.crawling import crawl_result
 from tests.support.crawls import STARTED_AT, create_any_crawl, create_crawl_at, sha256_of
 from tests.support.crawls import query as read_store
+from tests.support.page_data import page_link_rows
 from tests.support.workspace import TempWorkspace
 from tests.support.writer import executing
 
@@ -350,6 +353,66 @@ def test_running_crawl_summary_counts_committed_pages(temp_workspace: TempWorksp
     assert result.exit_code == 0, result.stderr
     assert result.json()["crawl"]["state"] == "running"
     assert result.json()["totals"]["pages"] == 4
+
+
+def test_summary_counts_pages_resources_and_external_urls(temp_workspace: TempWorkspace) -> None:
+    root = NormalizedUrl("https://example.com/")
+    queued = (f"{root}queued-a", f"{root}queued-b")
+    page_a = NormalizedUrl(f"{root}a")
+    path = crawl_store(
+        temp_workspace,
+        pages=dict.fromkeys((page_a, f"{root}b", f"{root}c", *queued), "<title>Page</title>"),
+        deferred=queued,
+        completed=False,
+    )
+    images = (f"{root}a.png", f"{root}b.png")
+    external = tuple(f"https://example.net/{slug}" for slug in ("a", "b", "c"))
+    seed = Provenance(crawl_depth=0, discovered_via="seed", found_on_url_id=None)
+    with CrawlWriter(path, FakeClock()) as writer:
+        for address in (*images, *external):
+            internal = address in images
+            url_id = writer.run(
+                record_seed(NormalizedUrl(address), is_internal=internal, in_scope=internal)
+            )
+            writer.run(
+                record_fetched(
+                    FetchedUrl(
+                        url_id=url_id,
+                        provenance=seed,
+                        status_code=200,
+                        content_type="image/png" if internal else "text/plain",
+                        fetched_at=STARTED_AT,
+                        response_time_ms=10,
+                        parsed=False,
+                        attempt_count=1,
+                        redirect=None,
+                    )
+                )
+            )
+        # The Links carry the resource relationship used by the summary.
+        source_id = writer.run(record_seed(page_a, is_internal=True, in_scope=True))
+        image_links = page_link_rows('<img src="/a.png"><img src="/b.png">', url=page_a)
+        rows = tuple(replace(row, source_url_id=source_id) for row in image_links)
+        writer.run(partial(write_links, rows=rows))
+        blocked = writer.run(
+            record_seed(NormalizedUrl(f"{root}blocked"), is_internal=True, in_scope=True)
+        )
+        writer.run(
+            record_skipped(
+                SkippedUrl(
+                    url_id=blocked,
+                    provenance=seed,
+                    skip_reason="blocked_by_robots_txt",
+                    blocked_by_robots_txt=True,
+                )
+            )
+        )
+
+    observed = summary(QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home))
+
+    assert observed.totals == Totals(
+        encountered=12, crawled=9, urls=10, internal_urls=7, external_urls=3, pages=4, resources=2
+    )
 
 
 def test_summary_does_not_report_unrecorded_health_as_zero(temp_workspace: TempWorkspace) -> None:

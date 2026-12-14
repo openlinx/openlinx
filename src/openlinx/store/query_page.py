@@ -15,6 +15,7 @@ from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import HEADERS_NOT_STORED, URL_NOT_FOUND
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.store.query import page_issues_in
+from openlinx.store.reading import invalid_crawl_file
 from openlinx.store.rule_queries import RuleQuery
 from openlinx.store.schema import crawl, pages, response_headers, urls
 
@@ -49,8 +50,7 @@ def page_in(
 ) -> dict[str, Any]:
     """Return the single Page document, matching the URL in the same form as the Crawler."""
     section_crawl, config = connection.execute(_CRAWL_SETTINGS).one()
-    settings = decode_json_object(config).get("crawl", {})
-    normalized = normalize_url(address, strip_params_pattern(settings.get("strip_params", ())))
+    normalized = normalize_url(address, strip_params_pattern(_recorded_strip_params(config, path)))
     if isinstance(normalized, InvalidUrl):
         raise _missing(connection, address, address)
     row = connection.execute(_PAGE, {"url": normalized}).mappings().one_or_none()
@@ -73,6 +73,20 @@ def page_in(
     if headers:
         result["headers"] = _recorded_headers(connection, url_id, columns["address"])
     return result
+
+
+def _recorded_strip_params(config: str, path: Path) -> list[str]:
+    try:
+        settings = decode_json_object(config).get("crawl", {})
+    except ValueError as error:
+        raise invalid_crawl_file(path) from error
+    if not isinstance(settings, dict):
+        raise invalid_crawl_file(path)
+    # Earlier files can omit the settings table or key.
+    globs = settings.get("strip_params", [])
+    if not isinstance(globs, list) or not all(isinstance(glob, str) for glob in globs):
+        raise invalid_crawl_file(path)
+    return globs
 
 
 def _missing(connection: Connection, given: str, address: str) -> OpenLinxError:

@@ -1,9 +1,14 @@
 """Verify list Command paging, field selection and output."""
 
+import base64
+import re
+
 import pytest
 
 from tests.support.app import example_app
 from tests.support.cli import run_cli
+from tests.support.crawl_store import crawl_store
+from tests.support.workspace import TempWorkspace
 
 
 def test_compact_document() -> None:
@@ -123,13 +128,69 @@ def test_unknown_field() -> None:
     )
 
 
-def test_a_different_limit_continues_the_list() -> None:
+def test_presentation_options_can_change_between_pages() -> None:
     app = example_app()
     cursor = run_cli("example-list", "--limit", "1", app=app).json()["next_cursor"]
 
-    page = run_cli("example-list", "--limit", "2", "--cursor", cursor, app=app).json()
+    result = run_cli(
+        "example-list",
+        "--limit",
+        "2",
+        "--fields",
+        "sq",
+        "--format",
+        "jsonl",
+        "--cursor",
+        cursor,
+        app=app,
+    )
 
-    assert page["items"] == [{"n": 2}, {"n": 3}]
+    assert (result.exit_code, result.stdout) == (0, b'{"sq":4}\n{"sq":9}\n')
+
+
+@pytest.mark.parametrize(
+    ("command", "fields", "first_value", "next_value"),
+    [
+        ("schema", "name", "crawl", "seeds"),
+        ("rules", "id", "internal-4xx", "internal-5xx"),
+        ("issues", "rule_id", "rule-d", "rule-e"),
+    ],
+)
+def test_a_cursor_with_an_altered_position_is_refused(
+    temp_workspace: TempWorkspace, command: str, fields: str, first_value: str, next_value: str
+) -> None:
+    args: tuple[str, ...] = (command,)
+    if command == "rules":
+        args += ("list",)
+    elif command == "issues":
+        args += ("--crawl", str(crawl_store(temp_workspace)))
+    args += ("--fields", fields, "--limit", "1")
+    first = run_cli(*args)
+    assert first.exit_code == 0, first.stderr
+    page = first.json()
+    assert page["items"] == [{fields: first_value}]
+    cursor = page["next_cursor"]
+    assert isinstance(cursor, str)
+
+    original = run_cli(*args, "--cursor", cursor)
+    assert original.exit_code == 0, original.stderr
+    assert original.json()["items"] == [{fields: next_value}]
+
+    payload = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+    damaged, substitutions = re.subn(rb'("k":\[?)1(?=[,}])', rb"\g<1>2", payload)
+    assert substitutions == 1
+    altered = base64.urlsafe_b64encode(damaged).rstrip(b"=").decode("ascii")
+    rejected = run_cli(*args, "--cursor", altered)
+
+    assert (
+        rejected.exit_code,
+        rejected.stdout,
+        [error["code"] for error in rejected.errors()],
+    ) == (
+        2,
+        b"",
+        ["invalid_cursor"],
+    )
 
 
 def test_cursor_from_a_different_request() -> None:

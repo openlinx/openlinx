@@ -55,10 +55,7 @@ def commands(ctx: typer.Context, output_format: FormatOpt = Format.JSON) -> dict
     invocation: Invocation = ctx.obj
     return {
         "tool": {"name": PACKAGE_NAME, "version": __version__},
-        "commands": [
-            _entry(name, command, invocation.settings_tables)
-            for name, command in sorted(commands_by_path(root))
-        ],
+        "commands": command_items(root, invocation.settings_tables),
         "exit_codes": [
             {"code": code.value, "name": code.name.lower(), "description": code.description}
             for code in ExitCode
@@ -66,6 +63,11 @@ def commands(ctx: typer.Context, output_format: FormatOpt = Format.JSON) -> dict
         "diagnostics": [declared.to_json() for declared in DECLARED],
         "environment": ENVIRONMENT,
     }
+
+
+def command_items(root: TyperGroup, tables: SettingsTables) -> list[dict[str, Any]]:
+    """Describe the registered Commands in the order published by the CLI."""
+    return [_entry(name, command, tables) for name, command in sorted(commands_by_path(root))]
 
 
 def _entry(name: str, command: Command, tables: SettingsTables) -> dict[str, Any]:

@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from openlinx.json_numbers import encode_json
+from openlinx.output.encoding import display_text, json_bytes
 
 
 def render_table(document: Mapping[str, Any], width: int) -> str:
@@ -55,4 +55,4 @@ def _render(
 
 
 def _cell(value: Any) -> str:
-    return value if isinstance(value, str) else encode_json(value).decode()
+    return display_text(value) if isinstance(value, str) else json_bytes(value).decode("utf-8")

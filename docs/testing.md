@@ -11,7 +11,7 @@ Terms follow [CONTEXT.md](../CONTEXT.md). Test names use them too ("section craw
 3. **Green:** write only enough code to pass it. Don't anticipate the next test.
 4. **Run the full suite and commit.** Each green slice is one commit, and its message names the scenario. Then pick the next scenario.
 5. **Review:** at the end of every task group, run the `code-review` skill on the group's commits, then refactor with the suite green. Refactoring is not part of the red → green loop.
-6. **Check the scenarios:** before a change is done, `uv run python scripts/scenario_coverage.py openspec/changes/<id>/specs/<capability>/spec.md` lists each scenario as covered, waiting (a later version's) or missing, and any with more than one test named after it. A test is named `test_` and its scenario's title in snake case, every run of other characters one `_`, without one trailing platform tag, `(Windows)`, `(POSIX)` or `(macOS)`. It is run by hand, not by the gate.
+6. **Check the scenarios.** Run `uv run python scripts/scenario_coverage.py openspec/changes/<id>/specs/<capability>/spec.md --release 0.1` to check for exactly one collected test per scenario through that release. Later scenarios are listed as waiting. Name tests `test_` followed by the scenario title in snake case. Drop the trailing platform tag unless two scenarios differ only by platform. Collection checks the mapping. Native runs are required to verify the tests on each platform.
 
 Work in **vertical slices**, one scenario at a time from test to code. Never write all the tests first and all the code afterwards.
 
@@ -60,7 +60,8 @@ does not add it to the direct test seams.
 
 | Folder | Seam |
 |---|---|
-| `tests/cli/` | 1, CLI, including [Page and Summary diagnostics](../tests/cli/test_page_summary_diagnostics.py) |
+| `tests/cli/` | 1, CLI, including [Page and Summary diagnostics](../tests/cli/test_page_summary_diagnostics.py) and [read-only Query Commands](../tests/cli/test_query_contract.py) |
+| `tests/diagnostics/` | 4, Doctor's check decisions; 1 and 3, the public report and [loopback probes](../tests/cli/test_doctor_network.py) through the CLI |
 | `tests/workspace/`, `tests/store/` | 2, the Workspace and its service, and the crawl-store API (including Writer [connection](../tests/store/writer/test_connections.py), [unit result](../tests/store/writer/test_unit_results.py) and [loop commit deadline](../tests/store/writer/test_loop_deadline.py) tests); 4, the store's pure logic, such as crawl ids |
 | `tests/output/` | 4, the output layer's pure logic |
 | `tests/crawl/` | 4, the crawler's pure logic, such as URL normalisation; 3 and 3+6, Crawls of the fixture site; 2, the Crawl Service, and its reporter, the warning log (`test_warning_log.py`) |
@@ -68,12 +69,22 @@ does not add it to the direct test seams.
 | `tests/query/` | 2, the Query Service reading the [Issue list](../tests/query/test_issue_list.py), [Rule detail](../tests/query/test_issue_detail.py), [Page listing](../tests/query/test_page_list.py), [Page sorting and cursors](../tests/query/test_page_sort.py), [Page detail](../tests/query/test_page_detail.py) and [Crawl summary](../tests/query/test_summary.py) from a real Crawl Store; 1 and 3+6, CLI output from the same queries after a Crawl of the fixture site |
 | `tests/extract/` | 4, the Page extractor and the Page handler; 3+6, Crawls of the fixture site read through the Page data tables |
 | `tests/contract/` | 6, the store contract (`test_schema.py`, which reads `docs/schema.md` with `openlinx.services.schema_doc.parse_tables`), and the hand-written expected JSON of the CLI contract tests (`commands/`) |
+| [`tests/test_release.py`](../tests/test_release.py) | 8, release verification in temporary Git repositories and offline wheel and sdist builds |
+| [`tests/test_release_workflow.py`](../tests/test_release_workflow.py) and [`tests/test_release_docs.py`](../tests/test_release_docs.py) | 8, the release job graph, package installation documentation and User-Agent link |
 | `tests/js/` | 9, the Report script |
 | `tests/` | the repository's own guards: dependencies, naming, line endings, docs links, isolation |
 
 The [live Status tests](../tests/crawl/test_status.py) read a heartbeat during a
 Crawl with a fake clock. The [Status timing tests](../tests/crawl/test_status_timings.py)
 check elapsed time and average rate across runs stored in SQLite.
+The [Status recovery tests](../tests/cli/test_status.py) terminate a real Crawl
+process before checking the persisted interruption. The [Resume tests](../tests/cli/test_resume.py)
+check stored outcomes and requests after a Stop or interruption. The
+[recorded Crawl tests](../tests/cli/test_resume_recorded_crawl.py) verify that both
+forms of Resume refuse damaged metadata before a new run or log and continue a
+Crawl with earlier metadata. The
+[background Crawl test](../tests/cli/test_detach.py) checks Status, Issues and SQL
+while the worker runs, then stops the Crawl and resumes it in another worker.
 
 The [URL Rule tests](../tests/rules/test_urls.py) rerun the saved queries in plain SQLite.
 The [image Rule tests](../tests/rules/test_images.py) exercise Link measurement, Resource
@@ -115,6 +126,10 @@ These fakes stand in for things outside our code. They are the only test doubles
 
 Never replace our own modules or our own CLI with a double. Installer tests use a real, locally built wheel. The hooks and the page executor are extension points, not doubles: a test registers its own hooks, or passes its own page executor to the Crawl Service as `pages=`, as `026` plugs in its process pool.
 
+Release tests build offline from a temporary checkout using the exact `uv-build` from
+`uv sync --locked` and an empty uv cache. Publication tests use a real local Git
+origin and a recording GitHub destination that checks the bytes it receives.
+
 ## Rules
 
 - **Test behaviour through public interfaces.** A test must survive a refactor that doesn't change behaviour.
@@ -126,7 +141,7 @@ Never replace our own modules or our own CLI with a double. Installer tests use 
 
 ### Narrow implementation checks
 
-Two existing checks pin a specific implementation choice with a measured cost:
+These checks pin specific implementation choices with a measured cost:
 
 - [test_handler_persistence.py](../tests/crawl/hooks/test_handler_persistence.py),
   `test_a_handler_s_rows_for_a_url_are_written_in_one_statement`, counts SQLAlchemy
@@ -137,6 +152,10 @@ Two existing checks pin a specific implementation choice with a measured cost:
   `test_the_replay_runs_units_without_a_savepoint`, traces SQLite statements and
   checks that the insert runs twice with no savepoint. This pins the optimistic
   batch/replay choice of `017` D6, whose purpose is to avoid per-unit savepoint cost.
+- [test_heartbeat.py](../tests/crawl/test_heartbeat.py),
+  `test_a_new_run_counts_the_frontier_once_before_requesting_the_seed`, checks that
+  startup counts the frontier once for both the persisted snapshot and the Engine's
+  counters, as specified by `060` D7.
   [replay_now](../tests/support/writer.py) triggers a real failing unit through
   `writer.run`, then flushes, so a replay mismatch fails at its cause.
 
@@ -184,6 +203,7 @@ Shared test code lives in `tests/support/`. `tests/` is a package, so tests impo
 - **`page_row(html, content_type=..., content_area=..., headers=..., url=...)`** (`tests/support/page_data.py`): the Page row of an analysed Page at `url` with this body and these response headers besides its Content-Type, with the Links the crawl engine gives it, through page preparation with the built-in extractors, the Page extractor's config being `content_area` when it is given, and then the Page handler, so a seam-4 test of a Page data column checks the decoding, the extractor and the handler's mapping at once. It fails on an `extractor_error`, naming each extractor's error and where it was raised. `page_link_rows(html, headers=..., url=...)` gives the same Page's Link rows, through the `links` handler. `response_link_rows(content_type, headers=..., url=...)` gives the Link rows of an in-Scope 200 response that is not HTML, such as a PDF, built as the crawl engine builds its result: its header Links, and no extractor output.
 - **`page_links(body, content_type, url, follow_nofollow=False)`** (`tests/support/pages.py`): the Links of a document, as page preparation reads them from a 200 response with the URL's own Scope, for the link extractor's seam-4 tests.
 - **`BackloggedPool(backlog)`** (same module): a page executor that may hold `backlog` Pages beyond the requests in flight, as `026`'s pool does; politeness tests that must see the global cap pass it as `pages=`, since without a backlog the task bound equals the cap and hides it.
+- **Parse-worker timeout** (`tests/crawl/test_parse_pool.py`): pass a real `PoolExecutor` to the Crawl Service. The isolation scenario controls `wait_preparation_deadline` after the two workers enter their extractors. It leaves HTTP, readiness, delivery and shutdown on real time. The single-Page replacement scenario exercises real elapsed preparation time with a shortened deadline.
 - **Shared fixture sites** (`tests/support/sites.py`): sites that several test modules crawl, named after the spec's examples, such as `NINE_PAGES`, where `/` links to `/p1` to `/p9`.
 - **`closed_port()`** (`tests/support/network.py`): a loopback port that nothing listens on when it returns, for a refused connection, or for a site a test starts there later.
 - **`disk_full_after(pages=n)`** (`tests/support/sqlite_faults.py`): the full-disk double above, as a context manager: SQLite reports `SQLITE_FULL` once the crawl file grows `n` pages.
@@ -213,6 +233,18 @@ Shared test code lives in `tests/support/`. `tests/` is a package, so tests impo
 - **`unwritable_folder(folder)`** (`tests/support/permissions.py`): a context manager under which no file can be created in a real folder: its mode is `0o555` on POSIX, and a deny entry for Everyone is added with `icacls` on Windows, where the read-only attribute does not protect a folder. It restores the folder afterwards, and skips the test when it runs as root. `read_only_file(file)` in the same module sets a file's real read-only attribute (no write permission on POSIX) and restores it.
 - **`shm_held(monkeypatch, opens)`** (`tests/support/sqlite_faults.py`): the next `opens` SQLite connections (every one for `None`) fail on their first statement with `SQLITE_IOERR_TRUNCATE`, as SQLite 3.50+ does on Windows while a killed writer that is still exiting holds `-shm`. It replaces `sqlite3.connect`, so create the Crawl before calling it.
 - **`scripted_choice(characters)`** (`tests/support/randomness.py`): the random-source double. It stands in for `secrets.choice`, and each call returns the next of `characters`, so `scripted_choice("k3f9")` makes the crawl id suffix `k3f9`.
+
+### Skill
+
+[Installation and notices](../tests/cli/test_skill_install.py) exercise the
+public CLI with temporary home and project directories. A fault injected at
+`shutil.rmtree` exercises a filesystem refusal after the Skill is in place,
+including a partly deleted backup and an empty staging directory.
+[Installed content](../tests/cli/test_skill_content.py) checks Command
+examples, executes the SQL recipes against a fixture Crawl and checks budget
+recovery in the selected Workspace.
+[Generation](../tests/test_generate_skill.py) compares independent runs and
+the developer script's tree against the installed Skill.
 
 ## Quality gates (CI)
 

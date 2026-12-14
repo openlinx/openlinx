@@ -57,6 +57,10 @@ OpenLinx is an open-source, agent-first SEO crawler, run as the `linx` command: 
 | the crawl file: tables, writing, reading | [docs/schema.md](docs/schema.md), [docs/crawl-store.md](docs/crawl-store.md) |
 | tests: seams, helpers, the fixture site | [docs/testing.md](docs/testing.md), [tests/fixture_site/README.md](tests/fixture_site/README.md) |
 
+For a first task, follow the [module and test map](CONTRIBUTING.md#find-the-code-and-its-tests)
+and the [worked example](CONTRIBUTING.md#check-the-checkout). When another
+person or agent will continue, leave a [reproducible handoff](CONTRIBUTING.md#hand-off-a-change).
+
 Packages under `src/openlinx/`:
 - `cli/`: the Command adapters.
 - `services/`: the logic behind them.

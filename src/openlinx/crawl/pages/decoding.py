@@ -98,7 +98,14 @@ _BYTE_ORDER_MARKS = (
     (codecs.BOM_UTF16_LE, "utf-16le"),
 )
 _ASCII_WHITESPACE = "\t\n\x0c\r "
-_CONTENT_TYPE_CHARSET = re.compile(r';\s*charset\s*=\s*(?:"([^"]*)"|([^;\s]*))', re.IGNORECASE)
+_QUOTED_CONTENT = r'(?:[^"\\]|\\.)*'
+# Consume the value of every parameter, including a quoted value that runs to the end.
+_CONTENT_TYPE_PARAMETER = re.compile(
+    rf';\s*(?P<name>[^;=\s]+)\s*=\s*(?:"(?P<quoted>{_QUOTED_CONTENT})"'
+    rf'|"{_QUOTED_CONTENT}\\?\Z|(?P<unquoted>[^;]*))',
+    re.DOTALL,
+)
+_QUOTED_PAIR = re.compile(r"\\(.)", re.DOTALL)
 _META_PRESCAN_BYTES = 1024
 _COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.DOTALL)
 _META = re.compile(r"<meta[\t\n\x0c\r /]([^>]*)", re.IGNORECASE)
@@ -121,8 +128,7 @@ def decode_html(body: bytes, content_type: str | None) -> DecodedHtml:
     for mark, marked in _BYTE_ORDER_MARKS:
         if body.startswith(mark):
             return _decoded(body[len(mark) :], marked)
-    match = _CONTENT_TYPE_CHARSET.search(content_type or "")
-    name = _LABELS.get(_label(match[1] or match[2])) if match else None
+    name = _content_type_encoding(content_type or "")
     if name is None:
         name = _meta_encoding(body[:_META_PRESCAN_BYTES])
     if name is not None:
@@ -144,6 +150,15 @@ def _decoded(body: bytes, name: str) -> DecodedHtml:
 
 def _label(text: str) -> str:
     return text.strip(_ASCII_WHITESPACE).lower()
+
+
+def _content_type_encoding(content_type: str) -> str | None:
+    for param in _CONTENT_TYPE_PARAMETER.finditer(content_type):
+        if param["name"].lower() == "charset":
+            quoted = param["quoted"]
+            label = _QUOTED_PAIR.sub(r"\1", quoted) if quoted is not None else param["unquoted"]
+            return _LABELS.get(_label(label)) if label is not None else None
+    return None
 
 
 def _meta_encoding(head: bytes) -> str | None:
