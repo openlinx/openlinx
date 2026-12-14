@@ -86,7 +86,13 @@ def resume(
         if detach and background is None:
             selected, previous = validate_detached_resume(selected, overrides, clock)
             started = detach_resume(
-                selected, previous, (invocation.command, *invocation.argv), cwd, clock
+                selected,
+                previous,
+                (invocation.command, *invocation.argv),
+                cwd,
+                clock,
+                reference=crawl,
+                workspace_root=workspace.root if workspace_dir is not None else None,
             )
             return cast(dict[str, Any], to_builtins(started))
         launch = RunLaunch((COMMAND_NAME, *invocation.argv), detached=background is not None)

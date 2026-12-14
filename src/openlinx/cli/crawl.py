@@ -322,7 +322,13 @@ def crawl(
     clock = invocation.clock
     background = invocation.background
     if detach and background is None:
-        started = detach_new_crawl(plan.new_crawl.workspace, command_argv, request.cwd, clock)
+        started = detach_new_crawl(
+            plan.new_crawl.workspace,
+            command_argv,
+            request.cwd,
+            clock,
+            workspace_explicit=workspace_dir is not None,
+        )
         return cast(dict[str, Any], to_builtins(started))
     result = start_crawl(
         plan,

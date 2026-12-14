@@ -103,9 +103,13 @@ Crawl files. Reads and Continue preserve the original value in the file. See the
   without reconstructing source priority from argv or current Workspace settings.
 - **The environment stamp** (`python_version` and `platform`) helps when a crawl file is attached to a bug report.
 
-## Secrets are never recorded
+## Which values the Store redacts
 
-`command_argv` and `config` record how a Crawl was started, so a token or a proxy password given to it would end up in a file that is meant to be shared. Creating a Crawl redacts them first, before anything is written: no part of the crawl file holds a secret.
+OpenLinx redacts declared secrets before writing `command_argv` and `config`.
+A Crawl file can still contain private data in URLs, Page titles, response
+headers and other site content. Review the data before sharing it. For a
+bug report, reproduce the problem on a small site with synthetic data.
+Upgrading the CLI leaves existing Crawl files unchanged.
 
 - **What is secret** is declared once, where a setting or an option is defined:
   - a setting marked secret on its settings table, such as a token, and every option that maps to it

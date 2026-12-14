@@ -1,9 +1,9 @@
 # Troubleshoot your first Crawl
 
-Start with `linx --version`. If a proxy is mandatory, read the
-[network warning](doctor.md) before running Doctor. Where the connection
-is allowed, run `linx doctor --format table --url <url>` from the intended
-Workspace with an address you have permission to test. Use the
+Start with `linx --version`. If a proxy is mandatory, check
+[how Doctor chooses the route](doctor.md#network) before running it.
+Where the connection is allowed, run `linx doctor --format table --url <url>`
+from the intended Workspace with an address you have permission to test. Use the
 default JSON output for the detail fields below. See [Doctor](doctor.md)
 for what each check measures.
 
@@ -18,12 +18,9 @@ for what each check measures.
 
 ## Network and certificates
 
-If Workspace settings fail to load, Doctor can use the environment proxy
-or connect directly. Resolve a Workspace error before using its report to
-confirm the intended proxy route.
-
 | Symptom | Check | Safe action and expected result |
 |---|---|---|
+| `network` warns that the check was skipped | Read the `workspace` message. The JSON field `network.details.proxy.source` is null. | Fix the settings error or select the intended Workspace. Rerun Doctor and check the reported proxy source. See [Doctor's network check](doctor.md#network). |
 | `network` fails | Check the target, `network.details.proxy.source` and the error. | Verify the expected proxy and network permissions. In a sandbox, use the approval for this Command if available. Rerun and check that the expected peer is reachable. See [Doctor's network check](doctor.md#network). |
 | `network` passes and `tls` fails | Check `tls.details.error_kind` and `trust_source`. | For a certificate error, have the server or proxy administrator verify the certificate and the trust source Doctor uses. Keep verification enabled. Rerun against the HTTPS URL to confirm `tls` passes. A TLS warning for an HTTP URL is expected. See [Doctor's TLS check](doctor.md#tls). |
 

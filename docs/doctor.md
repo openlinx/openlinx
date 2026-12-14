@@ -4,18 +4,13 @@ Run `linx doctor` to check the installation, the selected Workspace and
 connectivity to a Crawl target. See [troubleshooting](troubleshooting.md)
 for first-run symptoms and next steps.
 
-> **Network access in 0.1.0rc1.** If the Workspace settings cannot be read,
-> Doctor can fall back to the environment or contact the target directly.
-> If your site requires a proxy, run Doctor only where network policy
-> independently enforces the route.
-
 ## Read the report
 
 Doctor reports JSON by default. Use `--format table` to read one row per check,
 with its id, status, message and suggested fix. Use `--url` to set the HTTP or
 HTTPS target for connectivity checks. The default target is `https://example.com/`.
 
-An `ok` check passed. A `warn` check needs attention and keeps exit code 0.
+An `ok` check passed. Warnings alone leave the exit code at 0.
 If a check reports `fail`, Doctor keeps the full report on stdout, names the
 failed checks in one `doctor_checks_failed` diagnostic on stderr and exits 1.
 An invalid target exits 2 and leaves stdout empty.
@@ -92,24 +87,33 @@ For a Workspace in the current folder, run
 linx doctor --workspace .
 ```
 
-If the selected Workspace has a TOML error, `workspace` has status `fail` and
-names the settings file. `wal` has status `warn`, points to
-`workspace` and reports `"details": {"setting": null, "journal_mode": null}`.
-The overall status is `fail` and the Command exits 1.
-
+When Workspace discovery fails or settings cannot be loaded, `workspace`
+has status `fail` and reports the cause. The `wal` check has status `warn`,
+points to `workspace` and reports null for `details.setting` and
+`details.journal_mode`.
 
 ## Network
 
-The `network` check opens a TCP connection to the HTTP or HTTPS target,
-including DNS when the target is a host name. A Crawl proxy, when selected,
-is the TCP peer. The connection attempt has a ten-second deadline. The report
-shows the URL, elapsed milliseconds, the proxy source and the failure reason
-when the connection cannot open.
+The `network` check attempts a TCP connection to the HTTP or HTTPS target
+or the selected Crawl proxy. The ten-second deadline includes resolving
+the TCP peer's host name when needed. The check reports `ok` if TCP connects
+and `fail` if the attempt fails. The report shows the target URL, elapsed
+milliseconds, the proxy source and any failure reason.
 
 Doctor uses a nonempty `[crawl].proxy` from `openlinx.toml` first. Otherwise
 it uses `HTTP_PROXY` or `HTTPS_PROXY` for the target scheme unless `NO_PROXY`
 excludes the target. JSON reports `settings`, `env` or `none`. Proxy passwords
-appear as `***`.
+appear as `***`. A missing settings file uses the normal defaults.
+
+If Workspace discovery fails or settings cannot be loaded, Doctor skips
+DNS, TCP and the TLS handshake for the connectivity checks. Both `network`
+and `tls` report `warn`. In JSON, `network.details.elapsed_ms`,
+`network.details.proxy.source` and `network.details.proxy.url` are null.
+See the `workspace` check for the cause. Doctor prints the full report
+and exits 1.
+
+If the write probe fails after the settings load, `workspace` reports
+`fail` and Doctor still checks connectivity using the loaded settings.
 
 Doctor opens no Crawl and sends no origin HTTP request. For HTTPS through a
 proxy, it sends CONNECT to the proxy before checking the origin certificate.

@@ -21,7 +21,7 @@ For a local trial, use the [source checkout](#development-quick-start).
 
 - `linx crawl <url>` follows Links from one Seed and prepares Pages in a process pool. Use `--detach` to run a Crawl in the background. `linx status`, `linx stop` and `linx resume` work with the same crawl file. [Crawl control](docs/crawl-control.md)
 - A new Crawl evaluates 42 built-in Rules. Use `linx issues` to find which Rules fired and `linx issues <rule-id>` to page through their Affected URLs. The `summary`, `pages`, `page` and `sql` Commands read the recorded data. [Rules](docs/rules.md) · [Querying](docs/querying.md) · [Summary JSON contract](docs/contracts/summary.md)
-- `linx doctor` checks the installation, Workspace and reachability of a URL. Try the Skill for Claude Code or Codex only in a new, empty project. An existing Skill can be overwritten in this candidate. [Doctor](docs/doctor.md) · [Skill](docs/skill.md)
+- `linx doctor` checks the installation, Workspace and reachability of a URL. Try the Skill for Claude Code or Codex with `--project` in a new directory. Updating a generated Skill replaces the entire directory, including local edits. [Doctor](docs/doctor.md) · [Skill](docs/skill.md)
 
 The v0.1 qualification plan uses a 10,000-Page HTTP fixture and a separate 20,000-Page Writer check. A Crawl has no default URL limit. The full 500,000-URL measurements follow publication. [Release roadmap](ROADMAP.md)
 
