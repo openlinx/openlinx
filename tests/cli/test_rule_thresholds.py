@@ -9,6 +9,7 @@ import pytest
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.support.cli import run_cli, run_cli_process
+from tests.support.settings import assert_setting_problem
 from tests.support.workspace import TempWorkspace
 
 
@@ -187,40 +188,86 @@ def test_a_wide_integer_in_an_invalid_rule_setting_keeps_its_diagnostic(
     assert server.requests == ()
 
 
-def test_an_unbounded_setting_refuses_an_unrestored_integer(
-    temp_workspace: TempWorkspace, fixture_site: StartSite
-) -> None:
+def test_an_unbounded_setting_refuses_an_unrestored_integer(temp_workspace: TempWorkspace) -> None:
     settings = temp_workspace.root / "openlinx.toml"
-    server = fixture_site(Site(routes={"/": Page(body="<p>A Page.</p>")}))
-    env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "640"}
-    depth = f"max_depth = {'9' * 4301}\n"
-    settings.write_text(f"[Crawl]\n{depth}", encoding="utf-8")
+    settings.write_text(f"[Crawl]\nmax_depth = {'9' * 4301}\n", encoding="utf-8")
 
-    result = run_cli_process("rules", "list", env=env)
+    result = run_cli_process("rules", "list", env={**os.environ, "PYTHONINTMAXSTRDIGITS": "640"})
 
     assert result.exit_code == 3
+    assert result.stdout == b""
     (error,) = result.errors()
     assert error["code"] == "settings_invalid"
-    (problem,) = error["details"]["errors"]
-    assert problem == {
-        "key": "crawl.max_depth",
-        "message": "The decimal integer exceeds this Python process's conversion limit.",
+    assert error["details"] == {
+        "file": str(settings.resolve()),
+        "errors": [
+            {
+                "key": "crawl.max_depth",
+                "message": "The decimal integer exceeds this Python process's conversion limit.",
+            }
+        ],
     }
 
+
+@pytest.mark.parametrize(
+    ("sign", "flags", "depth_reason"),
+    [
+        pytest.param(
+            "",
+            ("--concurrency", "5"),
+            r"The decimal integer exceeds this Python process's conversion limit\.",
+            id="unrestored-depth-still-needed",
+        ),
+        pytest.param(
+            "-",
+            ("--max-depth", "0"),
+            r"(?:Input should be greater than or equal to|Must be at least) 0[.!]?",
+            id="invalid-depth-overridden",
+        ),
+    ],
+)
+def test_a_flag_cannot_hide_ordered_file_problems(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    sign: str,
+    flags: tuple[str, ...],
+    depth_reason: str,
+) -> None:
+    settings = temp_workspace.root / "openlinx.toml"
     settings.write_text(
-        f"[Crawl]\nconcurrency = 0\n{depth}[store]\njournal_mode = 'unknown'\n",
+        f"[Crawl]\nconcurrency = 0\nmax_depth = {sign}{'9' * 4301}\n"
+        "[store]\njournal_mode = 'unknown'\n",
         encoding="utf-8",
     )
-    with_flag = run_cli_process("crawl", server.url("/"), "--max-depth", "0", env=env)
+    server = fixture_site(Site(routes={"/": Page(body="<p>A Page.</p>")}))
+    env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "640"}
+
+    with_flag = run_cli_process("crawl", server.url("/"), *flags, env=env)
     without_flag = run_cli_process("crawl", server.url("/"), env=env)
 
     assert with_flag.exit_code == without_flag.exit_code == 3
-    normal, combined = (result.errors()[0] for result in (with_flag, without_flag))
-    assert normal["code"] == combined["code"] == "settings_invalid"
-    assert normal["details"]["file"] == combined["details"]["file"] == str(settings.resolve())
-    before, after = normal["details"]["errors"]
-    assert (before["key"], after["key"]) == ("crawl.concurrency", "store.journal_mode")
-    assert combined["details"]["errors"] == [before, problem, after]
+    assert with_flag.stdout == without_flag.stdout == b""
+    (flag_error,) = with_flag.stderr_json_lines()
+    (file_error,) = without_flag.stderr_json_lines()
+    assert flag_error == file_error
+    assert file_error["level"] == "error"
+    assert file_error["code"] == "settings_invalid"
+    assert file_error["details"]["file"] == str(settings.resolve())
+    concurrency, depth, journal_mode = file_error["details"]["errors"]
+    assert_setting_problem(
+        concurrency,
+        "crawl.concurrency",
+        re.compile(r"(?:Input should be greater than or equal to|Must be at least) 1[.!]?"),
+    )
+    assert_setting_problem(depth, "crawl.max_depth", re.compile(depth_reason))
+    assert_setting_problem(
+        journal_mode,
+        "store.journal_mode",
+        re.compile(
+            r"(?:Input should be 'auto', 'wal' or 'delete'|Expected auto, wal or delete)[.!]?"
+        ),
+    )
+    assert list(temp_workspace.root.iterdir()) == [settings]
     assert server.requests == ()
 
 

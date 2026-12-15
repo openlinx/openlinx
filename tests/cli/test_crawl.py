@@ -1,15 +1,20 @@
 """Verify the crawl Command's inputs, output and recorded results."""
 
 import json
+import os
 import re
+import sys
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 
+import psutil
 import pytest
 
+from openlinx.crawl.pages.parse_pool import worker_count
 from openlinx.crawl.settings import CrawlSettings
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
-from tests.support.cli import run_cli
+from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli, run_cli_process
 from tests.support.crawling import crawled
 from tests.support.crawls import crawl_row, query
 from tests.support.settings import (
@@ -375,12 +380,13 @@ def test_the_crawl_command_prints_one_document() -> None:
     assert entry["output"] == "document"
 
 
-def test_the_first_event_line_is_the_start_event(
+def test_in_process_crawl_reports_no_parse_workers(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
     server = fixture_site(SMALL_SITE)
 
-    result = run_cli("crawl", server.url("/"))
+    result = run_cli("crawl", server.url("/"), "--in-process")
+    assert result.exit_code == 0, result.stderr
     first = next(line for line in result.stderr_json_lines() if "event" in line)
 
     assert (first["event"], first["data"]) == (
@@ -393,6 +399,85 @@ def test_the_first_event_line_is_the_start_event(
             "parse_workers": 0,
         },
     )
+    file = Path(result.json()["crawl_file"])
+    assert query(file, "SELECT url_path FROM pages ORDER BY url_path") == [("/",), ("/a",), ("/b",)]
+
+
+def test_the_number_of_parse_workers_is_reported(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = fixture_site(SMALL_SITE)
+    physical = psutil.cpu_count(logical=False)
+    logical = os.cpu_count()
+    available: int | None = None
+    if sys.version_info >= (3, 13):
+        available = os.process_cpu_count()
+    expected = worker_count(
+        physical=physical,
+        logical=logical,
+        available=available,
+        platform=sys.platform,
+        version=(sys.version_info.major, sys.version_info.minor),
+    )
+    worker_pids: set[int] = set()
+    start = BaseProcess.start
+
+    def observe_start(process: BaseProcess) -> None:
+        start(process)
+        if re.fullmatch(r"parse-worker-[0-9]+", process.name):
+            assert process.pid is not None
+            worker_pids.add(process.pid)
+
+    monkeypatch.setattr(BaseProcess, "start", observe_start)
+
+    result = run_cli("crawl", site.url("/"))
+
+    assert result.exit_code == 0, result.stderr
+    counts = [
+        line["data"]["parse_workers"]
+        for line in result.stderr_json_lines()
+        if line.get("event") == "crawl_started"
+    ]
+    assert counts == [expected]
+    assert len(worker_pids) == expected
+    assert os.getpid() not in worker_pids
+    file = Path(result.json()["crawl_file"])
+    assert query(file, "SELECT url_path FROM pages ORDER BY url_path") == [("/",), ("/a",), ("/b",)]
+
+
+def test_pages_are_parsed_in_worker_processes_on_windows(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(
+        Site(
+            routes={
+                "/": Page(body='<a href="/about">About</a>'),
+                "/about": Page(body="<p>About</p>"),
+            }
+        )
+    )
+
+    result = run_cli_process(
+        "crawl",
+        server.url("/"),
+        "--workspace",
+        str(temp_workspace.root),
+        timeout=CRAWL_PROCESS_TIMEOUT,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    started = next(line for line in result.stderr_json_lines() if "event" in line)
+    assert started["event"] == "crawl_started"
+    assert started["data"]["parse_workers"] >= 1
+    file = Path(result.json()["crawl_file"])
+    assert crawl_row(file)["state"] == "completed"
+    assert query(
+        file,
+        "SELECT urls.url, urls.parsed, urls.parse_error FROM pages "
+        "JOIN urls ON urls.id = pages.url_id ORDER BY urls.url",
+    ) == [(server.url("/"), 1, None), (server.url("/about"), 1, None)]
 
 
 def test_every_stderr_line_is_an_event_or_a_diagnostic(
@@ -585,6 +670,81 @@ def test_an_invalid_pattern_is_rejected(temp_workspace: TempWorkspace) -> None:
         [(error["code"], "--include" in error["hint"]) for error in result.errors()],
         list(temp_workspace.home.rglob("*.sqlite")),
     ) == (2, [("invalid_pattern", True)], [])
+
+
+@pytest.mark.parametrize("key", ["include", "exclude"])
+@pytest.mark.parametrize("entry", ["option", "workspace"])
+@pytest.mark.parametrize("launch", [(), ("--detach",)], ids=["foreground", "detached"])
+@pytest.mark.parametrize(
+    ("pattern", "reason"),
+    [
+        (
+            "a{4294967296}",
+            r"\b(?:repeat|repetition) (?:number|count|(?:upper )?bound|limit)\b"
+            r".*\b(?:too (?:large|high)|exceeds the (?:supported )?maximum)\b",
+        ),
+        (
+            "(" * 1000 + "a" + ")" * 1000,
+            r"\b(?:recursion depth|nesting depth|nested groups)\b",
+        ),
+    ],
+    ids=["repetition", "nesting"],
+)
+def test_a_scope_pattern_beyond_the_regex_limits_is_rejected(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    key: str,
+    entry: str,
+    launch: tuple[str, ...],
+    pattern: str,
+    reason: str,
+) -> None:
+    server = fixture_site(SMALL_SITE)
+    flags: tuple[str, ...]
+    if entry == "workspace":
+        (temp_workspace.root / "openlinx.toml").write_text(
+            f"[crawl]\n{key} = [{json.dumps(pattern)}]\n", encoding="utf-8"
+        )
+        flags = ()
+    else:
+        flags = (f"--{key}", pattern)
+
+    result = run_cli_process("crawl", server.url("/"), *flags, *launch)
+
+    assert result.exit_code == 2, result.stderr
+    (error,) = result.stderr_json_lines()
+    assert (error["level"], error["code"], error["details"]) == (
+        "error",
+        "invalid_pattern",
+        {"pattern": pattern},
+    )
+    assert f"--{key}" in error["hint"]
+    assert re.search(reason, error["message"], re.IGNORECASE), error["message"]
+    assert (result.stdout, server.requests) == (b"", ())
+    assert list(temp_workspace.home.rglob("*.sqlite")) == []
+    assert list(temp_workspace.home.rglob("*.log")) == []
+
+
+def test_a_scope_pattern_with_a_valid_repetition_is_applied(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(
+        Site(
+            routes={
+                "/aa/": Page(body='<a href="/aaa/">Excluded</a>'),
+                "/aaa/": Page(body="<p>Excluded</p>"),
+            }
+        )
+    )
+    result = run_cli_process(
+        "crawl", server.url("/aa/"), "--include", "/a{2,3}/", "--exclude", "/a{3}/", "--in-process"
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert [request.path for request in server.requests] == ["/robots.txt", "/aa/"]
+    assert query(
+        Path(result.json()["crawl_file"]), "SELECT fetch_state, skip_reason FROM urls ORDER BY id"
+    ) == [("fetched", None), ("skipped", "excluded")]
 
 
 def test_a_seed_outside_the_scope_is_rejected(temp_workspace: TempWorkspace) -> None:

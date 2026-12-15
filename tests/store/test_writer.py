@@ -2,22 +2,25 @@
 
 import asyncio
 import sqlite3
+import subprocess
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import Connection, func, select, update
+from sqlalchemy import Connection, func, insert, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from openlinx.store.connections import connect
 from openlinx.store.schema import seeds
 from openlinx.store.writer import CrawlWriter, CrawlWriterClosedError, CrawlWriterReplayError
+from tests.support.cli import PROCESS_TIMEOUT, REPO_ROOT
 from tests.support.clock import FakeClock
 from tests.support.crawls import crawl_without_seeds, insert_seed, query
+from tests.support.processes import python_command
 from tests.support.workspace import TempWorkspace
 from tests.support.writer import executing, replay_now
 
@@ -71,6 +74,55 @@ def test_a_failing_unit_leaves_no_change(temp_workspace: TempWorkspace) -> None:
         writer.run(raising_insert(2, ValueError("bad")))
 
     assert query(crawl.path, SEEDS) == []
+
+
+_RUN_TIMED_OUT_UNIT = """
+import sys
+from pathlib import Path
+
+from openlinx.store.writer import CrawlWriter
+from tests.store.test_writer import SEEDS, positioned_insert, raising_insert
+from tests.support.clock import FakeClock
+from tests.support.crawls import query
+
+path = Path(sys.argv[1])
+error = TimeoutError("unit timed out")
+committed = []
+with CrawlWriter(path, FakeClock(), on_commit=committed.append) as writer:
+    first = writer.submit(positioned_insert(1))
+    try:
+        writer.run(raising_insert(2, error))
+    except TimeoutError as received:
+        assert received is error
+    else:
+        raise AssertionError("run returned success")
+    assert first.result(timeout=0) == 1
+    assert query(path, SEEDS) == [(1, "https://example.com/1")]
+    assert committed == [1]
+    writer.run(positioned_insert(3))
+    writer.flush()
+assert committed == [1, 1]
+"""
+
+
+def test_run_raises_the_units_timeout_after_replaying_the_batch(
+    temp_workspace: TempWorkspace,
+) -> None:
+    crawl = crawl_without_seeds(temp_workspace)
+    # A regression can keep run() spinning even after the Writer thread closes.
+    command = python_command("-c", _RUN_TIMED_OUT_UNIT, str(crawl.path))
+    completed = subprocess.run(
+        command.argv,
+        cwd=REPO_ROOT,
+        env=command.env,
+        capture_output=True,
+        text=True,
+        timeout=PROCESS_TIMEOUT,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert query(crawl.path, SEEDS) == [(1, "https://example.com/1"), (3, "https://example.com/3")]
 
 
 def test_other_units_survive_a_failing_unit(temp_workspace: TempWorkspace) -> None:
@@ -998,6 +1050,126 @@ def test_a_unit_that_rolls_back_fails_as_a_failing_unit(
         None,
         [(1,), (3,)],
     )
+
+
+def _sqlite_rollback(connection: Connection) -> None:
+    connection.exec_driver_sql("ROLLBACK")
+
+
+def _constraint_rollback(connection: Connection) -> None:
+    with pytest.raises(IntegrityError, match="UNIQUE constraint failed"):
+        connection.execute(
+            insert(seeds).prefix_with("OR ROLLBACK").values(position=2, url="https://example.com/b")
+        )
+
+
+def _sqlite_rollback_then_reuses_connection(connection: Connection) -> None:
+    _sqlite_rollback(connection)
+    # A fresh transaction must never stand in for the one that lost the batch.
+    with suppress(RuntimeError):
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
+@pytest.mark.parametrize(
+    "end_transaction",
+    [_sqlite_rollback, _constraint_rollback, _sqlite_rollback_then_reuses_connection],
+)
+def test_a_transaction_lost_by_sqlite_never_confirms_the_batch(
+    temp_workspace: TempWorkspace, end_transaction: Callable[[Connection], None]
+) -> None:
+    crawl = crawl_without_seeds(temp_workspace)
+    committed: list[int] = []
+
+    def loses_transaction(connection: Connection) -> None:
+        insert_seed(3, "https://example.com/c")(connection)
+        end_transaction(connection)
+
+    writer = CrawlWriter(crawl.path, FakeClock(), on_commit=committed.append)
+    try:
+        prior = writer.submit(positioned_insert(1))
+        writer.flush()
+        first = writer.submit(positioned_insert(2))
+        with pytest.raises(RuntimeError, match=r"loses_transaction.*ended.*SQLite") as failed:
+            writer.run(loses_transaction)
+        with pytest.raises(CrawlWriterClosedError):
+            writer.flush()
+        with pytest.raises(CrawlWriterClosedError):
+            writer.run(positioned_insert(4))
+        assert first.exception(timeout=0) is failed.value
+    finally:
+        with suppress(CrawlWriterClosedError):
+            writer.close()
+
+    assert prior.result(timeout=0) == 1
+    assert committed == [1]
+    assert query(crawl.path, SEEDS) == [(1, "https://example.com/1")]
+
+
+def test_an_unobserved_commit_is_never_replayed_or_confirmed(temp_workspace: TempWorkspace) -> None:
+    crawl = crawl_without_seeds(temp_workspace)
+    committed: list[int] = []
+
+    def append_seed(connection: Connection) -> None:
+        position = connection.execute(select(func.coalesce(func.max(seeds.c.position), 0) + 1))
+        insert_seed(position.scalar_one(), "https://example.com/a")(connection)
+
+    def commits_behind_the_writer(connection: Connection) -> None:
+        insert_seed(2, "https://example.com/b")(connection)
+        connection.exec_driver_sql("COMMIT")
+        # A later SQLAlchemy rollback does not establish what happened to the original batch.
+        connection.rollback()
+
+    writer = CrawlWriter(crawl.path, FakeClock(), on_commit=committed.append)
+    try:
+        first = writer.submit(append_seed)
+        with pytest.raises(
+            RuntimeError, match=r"commits_behind_the_writer.*ended.*SQLite"
+        ) as failed:
+            writer.run(commits_behind_the_writer)
+        assert first.exception(timeout=0) is failed.value
+        with pytest.raises(CrawlWriterClosedError):
+            writer.run(positioned_insert(3))
+    finally:
+        with suppress(CrawlWriterClosedError):
+            writer.close()
+
+    assert committed == []
+    assert query(crawl.path, SEEDS) == [(1, "https://example.com/a"), (2, "https://example.com/b")]
+
+
+def test_losing_the_replay_transaction_stops_before_the_next_unit(
+    temp_workspace: TempWorkspace,
+) -> None:
+    crawl = crawl_without_seeds(temp_workspace)
+    has_run = False
+    committed: list[int] = []
+
+    def rolls_back_on_replay(connection: Connection) -> None:
+        nonlocal has_run
+        insert_seed(1, "https://example.com/a")(connection)
+        if has_run:
+            connection.exec_driver_sql("ROLLBACK")
+        has_run = True
+
+    writer = CrawlWriter(crawl.path, FakeClock(), on_commit=committed.append)
+    try:
+        first = writer.submit(rolls_back_on_replay)
+        second = writer.submit(positioned_insert(2))
+        error = ValueError("triggers replay")
+        with pytest.raises(ValueError, match="triggers replay") as original:
+            writer.run(raising_insert(3, error))
+        assert original.value is error
+        with pytest.raises(CrawlWriterReplayError, match=r"rolls_back_on_replay.*ended") as failed:
+            first.result(timeout=0)
+        assert second.exception(timeout=0) is failed.value
+        with pytest.raises(CrawlWriterClosedError):
+            writer.run(positioned_insert(4))
+    finally:
+        with suppress(CrawlWriterClosedError):
+            writer.close()
+
+    assert committed == []
+    assert query(crawl.path, SEEDS) == []
 
 
 def _commits_a_broken_reference(connection: Connection) -> None:

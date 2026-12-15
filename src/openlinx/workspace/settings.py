@@ -4,13 +4,14 @@ import difflib
 import re
 import sys
 import tomllib
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from stat import S_ISREG
 from typing import Any
 
-from pydantic import AfterValidator, BaseModel, ValidationError, create_model
+from pydantic import AfterValidator, BaseModel, TypeAdapter, ValidationError, create_model
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticCustomError
 from pydantic_settings import (
@@ -24,7 +25,12 @@ from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import INVALID_VALUE, SETTINGS_INVALID
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.workspace.discovery import Workspace
-from openlinx.workspace.tables import SettingsTables, Table, keyed_entry
+from openlinx.workspace.tables import (
+    NonNegativeUnboundedInteger,
+    SettingsTables,
+    Table,
+    keyed_entry,
+)
 from openlinx.workspace.toml_order import (
     Key,
     decimal_digits,
@@ -68,6 +74,32 @@ class Settings:
         )
 
 
+@dataclass(frozen=True, kw_only=True)
+class _FileProblem:
+    key: Key
+    source_key: Key
+    message: str
+    suggestion: Key | None = None
+
+
+@dataclass(frozen=True)
+class _UnrestoredInteger:
+    source_key: Key
+    may_override: bool
+
+
+def _needs_original_integer(
+    integer: _UnrestoredInteger,
+    canonical_roots: Mapping[str, str],
+    overrides: Mapping[str, Any],
+) -> bool:
+    if not integer.may_override:
+        return True
+    root, name = integer.source_key
+    override = overrides.get(canonical_roots.get(str(root), ""))
+    return not isinstance(override, Mapping) or name not in override
+
+
 def load_settings(
     workspace: Workspace,
     tables: SettingsTables,
@@ -78,96 +110,170 @@ def load_settings(
         for name, table in tables.items()
     }
     settings_file = workspace.settings_file
-    if settings_file.exists() and not settings_file.is_file():
-        raise _invalid(settings_file, "is not a file", [{"key": None, "message": "Not a file."}])
-    values: dict[str, Any] = dict(flags or {})
     try:
         # Validate and order diagnostics from the same bytes even if the file is replaced.
-        source = settings_file.read_bytes().decode("utf-8") if settings_file.is_file() else ""
-        file_values, positions, unrecovered = _read_toml(source, fields)
+        source = _read_settings_source(settings_file)
+        file_values, positions, unrecovered = _read_toml(source, fields, settings_file)
     except UnicodeDecodeError as error:
         problem: dict[str, Any] = {"key": None, "message": "The file is not UTF-8.", "line": None}
         raise _invalid(settings_file, "is not UTF-8", [problem]) from error
     except tomllib.TOMLDecodeError as error:
         problem = {"key": None, "message": str(error), "line": _line(error)}
         raise _invalid(settings_file, "is not valid TOML", [problem]) from error
-    root_model = create_model("OpenLinxSettings", __base__=_sources(file_values), **fields)
-    problems: list[tuple[Key, str]] = []
-    validation_error = None
-    hint = None
-    try:
-        settings = Settings(root_model(**values))
-    except ValidationError as error:
-        refused = refused_given_value(error, values)
-        if refused is not None:
-            raise refused from error
-        settings = None
-        validation_error = error
-        problems.extend((detail["loc"], detail["msg"]) for detail in error.errors())
-        hint = _suggestion(error, root_model)
-    if len(problems) > 1 or unrecovered:
-        # Use the same normalization and table choice as the settings source.
-        source_roots = InitSettingsSource(root_model, {key: key for key in file_values})()
-        if unrecovered:
-            overrides = InitSettingsSource(root_model, values)()
-            diagnosed = tuple(key for key, _ in problems)
-            problems.extend(
-                (key, "The decimal integer exceeds this Python process's conversion limit.")
-                for key in _selected_file_paths(unrecovered, source_roots, overrides)
-                if not any(key[: len(location)] == location for location in diagnosed)
-            )
-        if len(problems) > 1:
-            if positions is None:
-                positions = file_positions(declarations(source))
-            problems.sort(key=lambda problem: _position(problem[0], positions, source_roots))
-    if problems:
-        raise _invalid(
-            settings_file,
-            "is invalid",
-            [{"key": format_toml_key(key), "message": message} for key, message in problems],
-            hint=hint,
-        ) from validation_error
-    if settings is None:
-        raise RuntimeError("settings validation must return settings or report an error")
-    return settings
-
-
-def _selected_file_paths(
-    keys: Iterable[Key], source_roots: Mapping[str, str], overrides: dict[str, Any]
-) -> Iterator[Key]:
+    root_model = _settings_model(fields, file_values)
+    # Use the same root keys when validating the overrides and attributing an error.
+    overrides = InitSettingsSource(root_model, dict(flags))() if flags else {}
+    source_roots = InitSettingsSource(root_model, {key: key for key in file_values})()
+    problems = _conflicting_file_tables(file_values, source_roots, fields)
     canonical_roots = {original: canonical for canonical, original in source_roots.items()}
-    for root, *children in keys:
-        if not isinstance(root, str) or root not in canonical_roots:
+    if unrecovered and overrides:
+        # A proven valid integer needs no exact conversion if the caller replaces it.
+        unrecovered = tuple(
+            integer
+            for integer in unrecovered
+            if _needs_original_integer(integer, canonical_roots, overrides)
+        )
+
+    # Validate the file before a flag can replace an invalid value or an entire table.
+    validation_error: ValidationError | None = None
+    try:
+        file_settings = Settings(root_model())
+    except ValidationError as error:
+        validation_error = error
+    else:
+        if not problems and not unrecovered:
+            if not overrides:
+                return file_settings
+            try:
+                return Settings(_settings_model(fields, overrides, file_values)())
+            except ValidationError as error:
+                refused = refused_given_value(error, overrides)
+                if refused is not None:
+                    raise refused from error
+                validation_error = error
+
+    if overrides:
+        # A refused explicit value still comes first, even when the file is invalid.
+        try:
+            _settings_model(fields, overrides)()
+        except ValidationError as error:
+            refused = refused_given_value(error, overrides)
+            if refused is None:
+                raise RuntimeError("Could not attribute a refused explicit setting") from error
+            raise refused from error
+
+    if validation_error is not None:
+        problems.extend(_validation_problems(validation_error, root_model, source_roots))
+    if unrecovered:
+        diagnosed = tuple(problem.source_key for problem in problems)
+        problems.extend(
+            _FileProblem(
+                key=_source_path(integer.source_key, canonical_roots),
+                source_key=integer.source_key,
+                message="The decimal integer exceeds this Python process's conversion limit.",
+            )
+            for integer in unrecovered
+            if not any(integer.source_key[: len(location)] == location for location in diagnosed)
+        )
+    if len(problems) > 1:
+        if positions is None:
+            positions = file_positions(declarations(source))
+        problems.sort(key=lambda problem: _position(problem.source_key, positions))
+    raise _invalid(
+        settings_file,
+        "is invalid",
+        [{"key": format_toml_key(problem.key), "message": problem.message} for problem in problems],
+        hint=_file_hint(problems),
+    ) from validation_error
+
+
+def _read_settings_source(path: Path) -> str:
+    # Path.is_file() can suppress access errors. Only a missing file permits defaults.
+    try:
+        try:
+            mode = path.stat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            return ""
+        if not S_ISREG(mode):
+            raise _invalid(path, "is not a file", [{"key": None, "message": "Not a file."}])
+        data = path.read_bytes()
+    except OSError as error:
+        problem = {"key": None, "message": error.strerror or "Cannot read the file."}
+        raise _invalid(path, "could not be read", [problem]) from error
+    return data.decode("utf-8")
+
+
+def _conflicting_file_tables(
+    file_values: dict[str, Any],
+    source_roots: Mapping[str, str],
+    fields: Mapping[str, tuple[Table, Any]],
+) -> list[_FileProblem]:
+    selected = {
+        name.lower(): (name, original) for name, original in source_roots.items() if name in fields
+    }
+    problems: list[_FileProblem] = []
+    for spelling, value in file_values.items():
+        match = selected.get(spelling.lower())
+        if match is None or spelling == match[1]:
             continue
-        key = (canonical_roots[root], *children)
-        # The sources merge dictionaries. An explicit scalar or collection replaces its subtree.
-        override: object = overrides
-        for part in key:
-            if not isinstance(override, dict):
-                break
-            if part not in override:
-                yield key
-                break
-            override = override[part]
+        name, first = match
+        key = (spelling,)
+        message = f"Settings tables [{first}] and [{spelling}] differ only in letter case."
+        problems.append(_FileProblem(key=key, source_key=key, message=message))
+        # The settings source would discard this table. Report its own bad keys too.
+        table = fields[name][0]
+        try:
+            TypeAdapter(table).validate_python(value)
+        except ValidationError as error:
+            problems.extend(_validation_problems(error, table, {}, prefix=key))
+    return problems
+
+
+def _validation_problems(
+    error: ValidationError,
+    model: Table,
+    source_roots: Mapping[str, str],
+    *,
+    prefix: Key = (),
+) -> Iterator[_FileProblem]:
+    for detail in error.errors(include_input=False):
+        location = detail["loc"]
+        key = (*prefix, *location)
+        match = _closest_field(location, model) if detail["type"] == "extra_forbidden" else None
+        yield _FileProblem(
+            key=key,
+            source_key=_source_path(key, source_roots),
+            message=detail["msg"],
+            suggestion=(*key[:-1], match) if match is not None else None,
+        )
+
+
+def _parse_toml(source: str, path: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads(source)
+    except RecursionError as error:
+        # tomllib recurses through containers and supplies no source position in this case.
+        problem = {"key": None, "message": "The TOML document is nested too deeply.", "line": None}
+        raise _invalid(path, "has excessive TOML nesting", [problem]) from error
 
 
 def _read_toml(
-    source: str, fields: Mapping[str, tuple[Table, Any]]
-) -> tuple[dict[str, Any], dict[Key, int] | None, tuple[Key, ...]]:
+    source: str, fields: Mapping[str, tuple[Table, Any]], path: Path
+) -> tuple[dict[str, Any], dict[Key, int] | None, tuple[_UnrestoredInteger, ...]]:
     try:
-        return tomllib.loads(source), None, ()
+        return _parse_toml(source, path), None, ()
     except tomllib.TOMLDecodeError:
         raise
     except ValueError:
-        recovered = _recover_decimal_overflow(source, fields)
+        recovered = _recover_decimal_overflow(source, fields, path)
         if recovered is None:
             raise
         return recovered
 
 
 def _recover_decimal_overflow(
-    source: str, fields: Mapping[str, tuple[Table, Any]]
-) -> tuple[dict[str, Any], dict[Key, int], tuple[Key, ...]] | None:
+    source: str, fields: Mapping[str, tuple[Table, Any]], path: Path
+) -> tuple[dict[str, Any], dict[Key, int], tuple[_UnrestoredInteger, ...]] | None:
     # Check syntax with neutral values before walking declarations. The walker assumes valid
     # TOML, while a conversion error can stop tomllib before it reaches malformed syntax.
     overflows = {
@@ -178,7 +284,7 @@ def _recover_decimal_overflow(
         return None
     probe = replace_literals(source, ((literal, "0") for literal in overflows.values()))
     try:
-        decoded = tomllib.loads(probe)
+        decoded = _parse_toml(probe, path)
     except tomllib.TOMLDecodeError:
         raise
     except ValueError:
@@ -187,23 +293,36 @@ def _recover_decimal_overflow(
     # Restore each confirmed integer in the parsed document. Keeping the original shape lets
     # the same model reject unknown keys and wrong types, including integers inside collections.
     located = list(declarations(probe))
-    unrecovered: list[Key] = []
+    unrecovered: list[_UnrestoredInteger] = []
     for key, token in located:
         if token is None or (literal := overflows.pop(token.start(), None)) is None:
             continue
-        limit = _decimal_limit(key, fields)
+        field = _decimal_field(key, fields)
+        metadata = () if field is None else field.metadata
+        limit = next(
+            (
+                validator.func.maximum
+                for validator in metadata
+                if isinstance(validator, AfterValidator)
+                and isinstance(validator.func, NonNegativeDecimalDigits)
+            ),
+            None,
+        )
         maximum = _DECIMAL_RECOVERY_LIMIT if limit is None else limit
         if decimal_digits(literal[0]) <= maximum:
             number = int(Decimal(literal[0]))
         elif limit is not None:
             number = -1 if literal[0].startswith("-") else 10**limit
         else:
-            # Preserve the integer type, sign and large magnitude for validation. If the model
-            # accepts the placeholder, refuse only a value that survives source precedence.
-            number = 10**maximum
-            if literal[0].startswith("-"):
-                number = -number
-            unrecovered.append(key)
+            # Keep the sign and large magnitude so the model can still check its bounds.
+            negative = literal[0].startswith("-")
+            number = -(10**maximum) if negative else 10**maximum
+            may_override = (
+                not negative
+                and len(key) == 2
+                and any(isinstance(marker, NonNegativeUnboundedInteger) for marker in metadata)
+            )
+            unrecovered.append(_UnrestoredInteger(key, may_override))
         container: Any = decoded
         for part in key[:-1]:
             container = container[part]
@@ -213,7 +332,7 @@ def _recover_decimal_overflow(
     return decoded, file_positions(located), tuple(unrecovered)
 
 
-def _decimal_limit(key: Key, fields: Mapping[str, tuple[Table, Any]]) -> int | None:
+def _decimal_field(key: Key, fields: Mapping[str, tuple[Table, Any]]) -> FieldInfo | None:
     root, *children = key
     if not isinstance(root, str) or root.lower() not in fields:
         return None
@@ -231,17 +350,7 @@ def _decimal_limit(key: Key, fields: Mapping[str, tuple[Table, Any]]) -> int | N
         if field is None:
             return None
         model = field.annotation
-    if field is None:
-        return None
-    return next(
-        (
-            validator.func.maximum
-            for validator in field.metadata
-            if isinstance(validator, AfterValidator)
-            and isinstance(validator.func, NonNegativeDecimalDigits)
-        ),
-        None,
-    )
+    return field
 
 
 def refused_given_value(
@@ -252,14 +361,16 @@ def refused_given_value(
     (023-fix-code-audit D9). `table` names the table of an error from one table's model."""
     keys, tables = _given_paths(given)
     for problem in error.errors():
-        parts = ([] if table is None else [table]) + [str(part) for part in problem["loc"]]
-        # A list's item is located below its key, as crawl.exclude.1.
-        prefixes = (".".join(parts[:size]) for size in range(len(parts), 0, -1))
-        key = next((prefix for prefix in prefixes if prefix in keys), None)
-        located = ".".join(parts)
-        if key is None and located in tables:
-            key = located
-        if key is not None:
+        located: Key = problem["loc"]
+        if table is not None:
+            located = (table, *located)
+        # Match a list item to its setting without flattening literal dots in key parts.
+        prefixes = (located[:size] for size in range(len(located), 0, -1))
+        path = next((prefix for prefix in prefixes if prefix in keys), None)
+        if path is None and located in tables:
+            path = located
+        if path is not None:
+            key = format_toml_key(path)
             # pydantic words a validator's ValueError as "Value error, <its text>".
             reason = problem["msg"].removeprefix("Value error, ")
             return OpenLinxError(
@@ -272,15 +383,15 @@ def refused_given_value(
     return None
 
 
-def _given_paths(given: Mapping[str, Any], prefix: str = "") -> tuple[set[str], set[str]]:
+def _given_paths(given: Mapping[str, Any], prefix: Key = ()) -> tuple[set[Key], set[Key]]:
     # Empty tables have no leaf keys; keep their paths for exact table-error attribution.
-    keys: set[str] = set()
-    tables: set[str] = set()
+    keys: set[Key] = set()
+    tables: set[Key] = set()
     for name, value in given.items():
-        key = f"{prefix}{name}"
+        key = (*prefix, name)
         if isinstance(value, Mapping):
             tables.add(key)
-            child_keys, child_tables = _given_paths(value, f"{key}.")
+            child_keys, child_tables = _given_paths(value, key)
             keys.update(child_keys)
             tables.update(child_tables)
         else:
@@ -299,9 +410,13 @@ def _invalid(
     )
 
 
-def _position(key: Key, positions: Mapping[Key, int], source_roots: Mapping[str, str]) -> int:
+def _source_path(key: Key, roots: Mapping[str, str]) -> Key:
     if key and isinstance(key[0], str):
-        key = (source_roots.get(key[0], key[0]), *key[1:])
+        return (roots.get(key[0], key[0]), *key[1:])
+    return key
+
+
+def _position(key: Key, positions: Mapping[Key, int]) -> int:
     # Validators can report a child of a value assigned as a whole.
     while key and key not in positions:
         key = key[:-1]
@@ -317,27 +432,36 @@ def _line(error: tomllib.TOMLDecodeError) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _suggestion(error: ValidationError, root_model: type[BaseModel]) -> str | None:
-    for problem in error.errors():
-        if problem["type"] != "extra_forbidden":
+def _file_hint(problems: list[_FileProblem]) -> str | None:
+    hints = []
+    for problem in problems:
+        if problem.suggestion is None:
             continue
-        *parents, unknown = (str(part) for part in problem["loc"])
-        model: Any = root_model
-        for part in parents:
-            # A keyed table's part is an entry's name: the next level is the entry model.
-            entry = keyed_entry(model)
-            model = entry if entry is not None else _toml_fields(model)[part].annotation
-        matches = difflib.get_close_matches(unknown, list(_toml_fields(model)), n=1)
-        if matches:
-            return f"Did you mean {'.'.join([*parents, matches[0]])}?"
-    return None
+        replacement = format_toml_key(problem.suggestion)
+        if len(problems) == 1:
+            return f"Did you mean {replacement}?"
+        hints.append(f"For {format_toml_key(problem.key)}, did you mean {replacement}?")
+    return " ".join(hints) or None
+
+
+def _closest_field(path: Key, root_model: Table) -> str | None:
+    *parents, unknown = path
+    model: Any = root_model
+    for part in parents:
+        # A keyed table's part is an entry's name: the next level is the entry model.
+        entry = keyed_entry(model)
+        model = entry if entry is not None else _toml_fields(model)[str(part)].annotation
+    matches = difflib.get_close_matches(str(unknown), list(_toml_fields(model)), n=1)
+    return matches[0] if matches else None
 
 
 def _toml_fields(model: type[BaseModel]) -> dict[str, FieldInfo]:
     return {field.alias or key: field for key, field in model.model_fields.items()}
 
 
-def _sources(file_values: dict[str, Any]) -> type[BaseSettings]:
+def _settings_model(fields: dict[str, Any], *layers: dict[str, Any]) -> type[BaseSettings]:
+    """Build a root model with explicit sources in descending priority."""
+
     class Root(BaseSettings):
         model_config = SettingsConfigDict(extra="forbid")
 
@@ -350,7 +474,7 @@ def _sources(file_values: dict[str, Any]) -> type[BaseSettings]:
             dotenv_settings: PydanticBaseSettingsSource,
             file_secret_settings: PydanticBaseSettingsSource,
         ) -> tuple[PydanticBaseSettingsSource, ...]:
-            # No env, .env or secrets source: settings come only from flags and the settings file.
-            return (init_settings, InitSettingsSource(settings_cls, file_values))
+            # Caller keys belong to these sources so BaseSettings cannot use them as options.
+            return tuple(InitSettingsSource(settings_cls, layer) for layer in layers)
 
-    return Root
+    return create_model("OpenLinxSettings", __base__=Root, **fields)

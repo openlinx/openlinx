@@ -20,7 +20,8 @@ jobs:
   checks:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The full coverage run can take over 50 minutes on Windows.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +66,12 @@ jobs:
         run: uv run mypy
 
       - name: Tests and coverage
-        run: uv run pytest
+        id: pytest
+        run: uv run pytest -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pytest-ci.xml"
+
+      - name: Native Windows repeat-interrupt acceptance (026 4.2c)
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.pytest.outcome != 'skipped' }}
+        run: uv run --locked python scripts/check_windows_owner_death.py "$RUNNER_TEMP/pytest-ci.xml"
 
       - name: Build
         run: uv build

@@ -103,7 +103,7 @@ def extract_page_data(tree: LexborHTMLParser, page: PageInput, config: ContentAr
         h2_2=h2_2,
         h2_2_length=h2_2_length,
         h2_count=h2_count,
-        meta_refresh=meta_refresh(metas),
+        meta_refresh=meta_refresh(tree),
         word_count=words,
         sentence_count=sentences,
         average_words_per_sentence=average_words_per_sentence(words, sentences),

@@ -108,8 +108,8 @@ With `--list` (`024-add-list-and-sitemap-modes`) and `--detach`, the detaching C
 The background process SHALL survive the end of the process and terminal that started it:
 - **On Windows:**
   - It SHALL be created in a new process group with CREATE_NO_WINDOW, so that it shows no console window. The parse worker processes of `026-add-parse-pool` SHALL show none either.
-  - It SHALL be created outside the caller's job object when that job allows breakaway.
-  - When the caller's job object kills its processes on close and does not allow breakaway, the output SHALL hold a `job_may_end_crawl` warning whose hint suggests running the Command from a normal terminal.
+  - It SHALL request breakaway at creation, which can leave the Crawl in an ancestor Job that forbids it.
+  - When the background process remains in a Job or Windows cannot confirm that it is outside every Job, the output SHALL hold a `job_may_end_crawl` warning whose hint suggests running the Command from a normal terminal. The warning SHALL describe termination as a possibility because the Job's settings determine whether closing it ends the Crawl. When Windows confirms the process is outside every Job, the output SHALL have no `job_may_end_crawl` warning.
 - **On macOS and Linux:** it SHALL run in a new session, with standard input from the null device.
 
 > **v0.1.**
@@ -650,7 +650,9 @@ Every run of a Crawl SHALL add one row to the table `crawl_runs`: the first `lin
 | `processed_count` | INTEGER | no | nonnegative count | The Crawl's distinct URLs with `ever_processed` = 1, seeded from the Store at the start of the run and updated from committed outcomes at each heartbeat |
 | `status_2xx_count`, `status_3xx_count`, `status_4xx_count`, `status_5xx_count`, `status_other_count` | INTEGER | no | | The Crawl's responses by status class, counted the same way |
 | `urls_per_second` | REAL | yes | | URLs requested per second over the last 60 seconds at the last heartbeat; NULL before the first heartbeat |
+| `requested_count` | INTEGER | yes | nonnegative count | Requests charged to the Crawl's URL limit, including those in flight, captured with the other counters |
 | `paused_since` | TEXT | yes | timestamp | When the run's Crawl paused to wait for the network (`020-add-crawl-core`), as the last heartbeat recorded it; NULL when it was not paused |
+| `stop_after` | INTEGER | yes | nonnegative id | Most recent Stop request at run admission, or 0 when there were none. A greater id belongs to the current run while it is active |
 | `end_state` | TEXT | yes | `completed`, `stopped`, `failed`, `interrupted` | The Crawl State the run ended in; NULL while it runs. An explicit exception to ADR-0005 rule 7: it lists the Crawl States without `running`, because a run never ends as `running` |
 | `stop_reason` | TEXT | yes | `max_urls`, `interrupt`, `requested`, `seed_unreachable`, `site_unreachable`, `write_failed` | Why a stopped or failed run ended: the value set of `crawl.stop_reason` (`020-add-crawl-core`) |
 | `error` | TEXT | yes | json | The error diagnostic of a failed run, in the full shape of `010-add-workspace-and-cli-contract`. An explicit exception to ADR-0005 rule 10: it is a recorded diagnostic, like `crawl.warnings`, not an error code with a message |

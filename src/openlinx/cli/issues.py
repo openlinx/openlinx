@@ -6,7 +6,16 @@ from typing import Annotated
 import typer
 
 from openlinx.cli.meta import Example, command_meta
-from openlinx.cli.options import CrawlOpt, CursorOpt, FieldsOpt, FormatOpt, LimitOpt, WorkspaceOpt
+from openlinx.cli.options import (
+    CrawlOpt,
+    CursorOpt,
+    FieldsOpt,
+    FormatOpt,
+    LimitOpt,
+    SortOpt,
+    WorkspaceOpt,
+    sort_keys,
+)
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import INVALID_VALUE
 from openlinx.output.diagnostics import OpenLinxError
@@ -69,6 +78,10 @@ def issues(
     limit: LimitOpt = 50,
     cursor: CursorOpt = None,
     fields: FieldsOpt = None,
+    where: Annotated[
+        str | None, typer.Option(help="Only matching Affected URLs of a Rule.")
+    ] = None,
+    sort: SortOpt = None,
     rule_id: Annotated[
         str | None, typer.Argument(metavar="RULE-ID", help="Show this Rule and its Affected URLs.")
     ] = None,
@@ -88,7 +101,23 @@ def issues(
                     hint="Omit the Rule id to filter the Issue list.",
                     details={"flag": flag},
                 )
-        return issue_detail(request, rule_id, limit=limit, cursor=cursor, fields=fields)
+        return issue_detail(
+            request,
+            rule_id,
+            limit=limit,
+            cursor=cursor,
+            fields=fields,
+            where=where,
+            sort=sort_keys(sort),
+        )
+    for flag, value in (("--where", where), ("--sort", sort)):
+        if value is not None:
+            raise OpenLinxError(
+                INVALID_VALUE,
+                f"{flag} applies to a Rule's Affected URLs and requires a Rule id.",
+                hint=f"Supply a Rule id, as in {COMMAND_NAME} {ISSUES} title-missing.",
+                details={"flag": flag},
+            )
     return issue_list(
         request,
         issue_types=issue_types or (),

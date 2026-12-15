@@ -1,8 +1,20 @@
 """Verify Link attributes and source pairs match their declarations."""
 
+from datetime import UTC, datetime
+
+import pytest
+
+from openlinx.crawl.fetch.fetcher import FetchResult
+from openlinx.crawl.pages.parse_wire import decode_outcome, encode_outcome
+from openlinx.crawl.pages.preparation import PageSettings, PreparedPage, prepare_page
+from openlinx.crawl.scope import scope_rules
+from openlinx.crawl.urls import NormalizedUrl
+from openlinx.extract.link_handler import link_rows
+from openlinx.extract.page_handler import page_rows
+from openlinx.extract.page_links import PAGE_LINKS
 from openlinx.store.records import LINK_TYPES, LinkAttribute, LinkElement, LinkType
 from openlinx.store.schema import literal_values
-from tests.support.page_data import page_link_rows, response_link_rows
+from tests.support.page_data import page_link_rows, page_result, response_link_rows
 
 
 def test_header_and_repeated_html_links_keep_their_ordinals_and_positions() -> None:
@@ -16,6 +28,20 @@ def test_header_and_repeated_html_links_keep_their_ordinals_and_positions() -> N
         (2, "Nav", "navigation"),
         (3, "Main", "content"),
     ]
+
+
+def test_relative_and_root_relative_links_share_the_target_with_an_empty_segment() -> None:
+    result = page_result(
+        '<a href="dir//page">a</a><a href="/p/dir//page">b</a>',
+        url="http://127.0.0.1/p/index?x",
+    )
+
+    assert [(row.ordinal, row.target) for row in link_rows(result)] == [
+        (1, "http://127.0.0.1/p/dir//page"),
+        (2, "http://127.0.0.1/p/dir//page"),
+    ]
+    (page,) = page_rows(result)
+    assert (page.outlinks, page.unique_outlinks) == (2, 1)
 
 
 def test_hyperlink_with_rel_flags() -> None:
@@ -73,6 +99,64 @@ def test_image_alt_attribute_absent_or_empty() -> None:
         ("image", "https://site.test/a.png", "img", "src", None),
         ("image", "https://site.test/b.png", "img", "src", ""),
     ]
+
+
+@pytest.mark.parametrize("serialized", [False, True], ids=["prepared", "worker-wire"])
+def test_each_image_shares_its_alt_across_srcset_candidates(serialized: bool) -> None:
+    url = NormalizedUrl("https://site.test/")
+    body = """<nav>
+    <img src="/a.png" srcset="/a2.png 2x, /a3.png 3x" alt="  Réseau   météo ">
+    <img src="/a.png" srcset="/a2.png 2x" alt="  Réseau   météo ">
+    <picture><source srcset="/b.webp 2x" alt="Ignored">
+    <img src="/b.png" srcset="/b2.png 2x" alt></picture>
+    <img src="/c.png" srcset="/c2.png 2x">
+    </nav>"""
+    response = FetchResult(
+        status_code=200,
+        reason="OK",
+        headers=(("Content-Type", "text/html; charset=utf-8"), ("Link", '</c>; rel="canonical"')),
+        body=body.encode("utf-8"),
+        fetched_at=datetime(2026, 1, 2, tzinfo=UTC),
+        response_time_ms=1,
+    )
+    settings = PageSettings(scope=scope_rules(url), extractors=(PAGE_LINKS,), strip_params=None)
+    prepared = prepare_page(url, response, settings)
+    result = decode_outcome(encode_outcome(prepared)) if serialized else prepared
+
+    assert isinstance(result, PreparedPage)
+    assert result.parse_error is None
+    attributes = PAGE_LINKS.output(dict(result.outputs))
+    assert attributes is not None
+    assert [
+        (link.ordinal, link.target, link.element, link.attribute) for link in result.html_links
+    ] == [
+        (2, "https://site.test/a.png", "img", "src"),
+        (3, "https://site.test/a2.png", "img", "srcset"),
+        (4, "https://site.test/a3.png", "img", "srcset"),
+        (5, "https://site.test/a.png", "img", "src"),
+        (6, "https://site.test/a2.png", "img", "srcset"),
+        (7, "https://site.test/b.webp", "source", "srcset"),
+        (8, "https://site.test/b.png", "img", "src"),
+        (9, "https://site.test/b2.png", "img", "srcset"),
+        (10, "https://site.test/c.png", "img", "src"),
+        (11, "https://site.test/c2.png", "img", "srcset"),
+    ]
+    assert [(link.ordinal, link.alt_text, link.link_position) for link in attributes.links] == [
+        (2, "Réseau météo", "navigation"),
+        (3, "Réseau météo", "navigation"),
+        (4, "Réseau météo", "navigation"),
+        (5, "Réseau météo", "navigation"),
+        (6, "Réseau météo", "navigation"),
+        (7, None, "navigation"),
+        (8, "", "navigation"),
+        (9, "", "navigation"),
+        (10, None, "navigation"),
+        (11, None, "navigation"),
+    ]
+    first, first_2x, first_3x, second, second_2x, *_ = attributes.links
+    assert first.alt_text is first_2x.alt_text is first_3x.alt_text
+    assert second.alt_text is second_2x.alt_text
+    assert first.alt_text is not second.alt_text
 
 
 def test_image_only_anchor_takes_the_alt_text() -> None:

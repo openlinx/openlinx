@@ -187,9 +187,9 @@ class Requester:
                 return NotStarted()
             start = self._rate.started()
             report_attempt = partial(on_attempt, start)
-            outcome = await self._send(request)
+            outcome, wait = await self._send(request)
             report_attempt(outcome)
-        retried = await self._retried(request, outcome, report_attempt, ends_at_gate=True)
+        retried = await self._retried(request, outcome, wait, report_attempt, ends_at_gate=True)
         if isinstance(retried, NotStarted):
             # Given back unrecorded, so a continue requests it.
             self.give_back(start)
@@ -212,8 +212,8 @@ class Requester:
         async with self._gated_slots(url, self._new_requests) as passed:
             if not passed:
                 return NotStarted()
-            outcome = await self._send(request)
-        retried = await self._retried(request, outcome, _unheard, ends_at_gate=False)
+            outcome, wait = await self._send(request)
+        retried = await self._retried(request, outcome, wait, _unheard, ends_at_gate=False)
         return retried if isinstance(retried, NotStarted) else retried.outcome
 
     async def request_probe(self, url: NormalizedUrl, *, is_internal: bool) -> ProbeResult:
@@ -224,7 +224,7 @@ class Requester:
             if not passed:
                 raise RuntimeError("A probe cannot be refused by its never-set stop")
             started = self._clock.monotonic()
-            outcome = await self._send(request)
+            outcome, _ = await self._send(request)
             return ProbeResult(outcome, self._clock.monotonic() - started)
 
     async def measure_http_version(
@@ -241,6 +241,7 @@ class Requester:
         self,
         request: Request,
         outcome: FetchResult | FetchFailure,
+        wait: float,
         on_attempt: Callable[[FetchResult | FetchFailure], None],
         *,
         ends_at_gate: bool,
@@ -249,16 +250,28 @@ class Requester:
         any other stop ends a due retry, and the URL is not recorded (022-add-fetch-policy D4)."""
         url = request.url
         attempts = 1
-        while True:
-            wait, pause = retry_wait(outcome, attempts, self._clock.now())
-            # Politeness toward the host, whether or not the URL has a retry left.
-            if pause is not None:
-                self._gate.pause(host_key(url), pause)
-            if attempts > self._retries or not is_retried(outcome):
-                break
-            # Outside the slots: a waiting retry holds none of the host's --concurrency.
+        while attempts <= self._retries and is_retried(outcome):
+            released = (
+                ends_at_gate
+                and isinstance(outcome, FetchFailure)
+                and self._limits.release_retry_host(url)
+            )
+            # Outside the request slots: backoff holds none of the host's --concurrency.
             if not await self._before(self._under_way, wait):
                 return NotStarted()
+            if released:
+                if not self._pause_gate.is_open:
+                    return Attempted(outcome, attempts, gated=True)
+                reserved = await first_of(
+                    self._limits.reserve_retry_host(url),
+                    self._under_way.wait(),
+                    self._pause_gate.wait_closed(),
+                )
+                if self._under_way.is_set:
+                    return NotStarted()
+                if reserved.cancelled():
+                    return Attempted(outcome, attempts, gated=True)
+                reserved.result()
             # A closed gate ends a URL's retries: an outage spends none, and the network pause
             # decides on the URL from its last outcome.
             async with self._gated_slots(url, self._under_way, ends_at_gate=ends_at_gate) as passed:
@@ -266,9 +279,9 @@ class Requester:
                     return NotStarted()
                 if not passed:
                     return Attempted(outcome, attempts, gated=True)
-                outcome = await self._send(request)
+                attempts += 1
+                outcome, wait = await self._send(request, attempt=attempts)
                 on_attempt(outcome)
-            attempts += 1
         return Attempted(outcome, attempts)
 
     @asynccontextmanager
@@ -291,8 +304,8 @@ class Requester:
         """Whether the request may start before `cutoff`; any host slot and global permit
         held are released on exit from the context."""
         # The host's slot and reserved turn precede the global permit, so their initial waits
-        # leave room for other hosts. After waiting for the permit, started() may still wait
-        # out the remaining --rate interval with the permit held.
+        # leave room for other hosts. Each time the permit is acquired, recheck both limits:
+        # another request may have started or extended the host's pause during either wait.
         host = host_key(url)
         async with self._host(host):
             if not await self._before(cutoff, self._gate.reserve_turn(host)):
@@ -300,14 +313,14 @@ class Requester:
                 return
             while True:
                 async with self._requests:
-                    paused = self._gate.pause_left(host)
-                    if not paused:
-                        await self._gate.started(host)
-                        yield not cutoff.is_set
+                    wait = self._gate.start_wait(host)
+                    if not wait:
+                        passed = not cutoff.is_set
+                        if passed:
+                            self._gate.started(host)
+                        yield passed
                         return
-                # A host pause that began while it waited for the permit is waited out without
-                # it, so a Retry-After holds no global permit and a stop ends that wait.
-                if not await self._before(cutoff, paused):
+                if not await self._before(cutoff, wait):
                     yield False
                     return
 
@@ -327,7 +340,9 @@ class Requester:
             semaphore = self._hosts[host] = asyncio.Semaphore(self._concurrency)
         return semaphore
 
-    async def _send(self, request: Request) -> FetchResult | FetchFailure:
+    async def _send(
+        self, request: Request, *, attempt: int = 1
+    ) -> tuple[FetchResult | FetchFailure, float]:
         # Only admitted hops count, including the actual target of a robots.txt redirect.
         await self._on_request_start(request.url)
         # Each attempt races its own watchdog on the Crawl's Clock, from when it started, which
@@ -341,13 +356,18 @@ class Requester:
             outcome = fetch.result()
             # Both URL and robots consumers may retain or quote the transport's error text.
             if isinstance(outcome, FetchFailure):
-                return replace(outcome, message=self._secrets.redact(outcome.message))
-            return outcome
-        return FetchFailure(
-            fetch_error="watchdog",
-            message=f"No response within {self._watchdog_seconds:g} seconds",
-            fetched_at=started_at,
-        )
+                outcome = replace(outcome, message=self._secrets.redact(outcome.message))
+        else:
+            outcome = FetchFailure(
+                fetch_error="watchdog",
+                message=f"No response within {self._watchdog_seconds:g} seconds",
+                fetched_at=started_at,
+            )
+        # Publish a host pause before giving back the permits or opening the network gate.
+        wait, pause = retry_wait(outcome, attempt, self._clock.now())
+        if pause is not None:
+            self._gate.pause(host_key(request.url), pause)
+        return outcome, wait
 
 
 def _unheard(outcome: FetchResult | FetchFailure) -> None:

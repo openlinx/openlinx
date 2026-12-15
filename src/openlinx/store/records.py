@@ -8,6 +8,8 @@ from types import MappingProxyType
 from typing import Any, Literal, TypedDict
 
 from openlinx.crawl.urls import NormalizedUrl
+from openlinx.output.diagnostics import Diagnostic
+from openlinx.store.ids import crawl_log_path
 from openlinx.store.rows import HandlerRows
 from openlinx.workspace.discovery import Workspace
 from openlinx.workspace.tables import SecretPolicy, SecretSettings
@@ -188,14 +190,16 @@ type ParseError = Literal[
 
 # The --crawl value that selects the Crawl that started last.
 LATEST = "latest"
+DEFAULT_STOP_WAIT_SECONDS = 60
 
 
 @dataclass(frozen=True)
 class SecretNames:
-    """Policies by flag or settings path; flat settings also take a dotted key."""
+    """Policies by flag or settings path and argv arities from the Command adapter."""
 
     flags: Mapping[str, SecretPolicy] = field(default_factory=dict)
     settings: SecretSettings = field(default_factory=dict)
+    option_arities: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -273,6 +277,12 @@ class CrawlFile:
     id: str
     path: Path
     identity: CrawlFileIdentity | None = field(default=None, compare=False, kw_only=True)
+
+    @property
+    def log_path(self) -> Path:
+        """Locate the log next to the file verified at selection."""
+        file = self.identity.path if self.identity is not None else self.path
+        return crawl_log_path(file, self.id)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -400,16 +410,25 @@ class UrlCounts:
     processed: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class RunLaunch:
+    """Metadata the admitting process publishes for the run it owns."""
+
+    command_argv: tuple[str, ...] = ()
+    detached: bool = False
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RecordedCrawl:
     """What a continue builds its run from: the file alone."""
 
     state: CrawlState
+    command_argv: tuple[str, ...]
     crawl_mode: CrawlMode
     config: dict[str, Any]
     scope: RecordedScope
     seeds: tuple[str, ...]
-    warnings: tuple[dict[str, Any], ...]
+    warnings: tuple[Diagnostic, ...]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

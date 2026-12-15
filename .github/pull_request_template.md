@@ -2,6 +2,10 @@
 
 <!-- One paragraph. For an OpenSpec change: its id and the task group. For a small fix: the scenario or doc it violated. -->
 
+## Evidence
+
+<!-- Link the issue, task or contract. Include a small reproduction, the failure before the fix, the checks you ran and their results. Flag any outstanding platform checks or impact on existing Crawl files. Omit private data. -->
+
 ## Checklist
 
 - [ ] `uv run scripts/check.py` ends with "All checks passed." locally, and CI is green on every OS

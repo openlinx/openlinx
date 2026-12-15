@@ -355,6 +355,23 @@ def test_sql_reads_a_relative_utf8_query_file(
     assert result.json()["rows"] == [["Привет"]]
 
 
+@pytest.mark.parametrize("bom", [b"", BOM_UTF8], ids=["utf8", "utf8-bom"])
+def test_query_file_preserves_line_endings_in_literals(
+    sql_crawl: Path, tmp_path: Path, bom: bytes
+) -> None:
+    statement = "SELECT hex('a\r\nb'), hex('x\ry'), hex('m\nn'), 'a\r\nb' = char(97,13,10,98)"
+    file = tmp_path / "query.sql"
+    file.write_bytes(bom + statement.encode("utf-8"))
+    args = ("sql", "--crawl", str(sql_crawl))
+
+    inline = run_cli(*args, statement)
+    loaded = run_cli(*args, "--file", str(file))
+
+    assert (inline.exit_code, loaded.exit_code) == (0, 0), (inline.stderr, loaded.stderr)
+    assert inline.json()["rows"] == [["610D0A62", "780D79", "6D0A6E", 1]]
+    assert loaded.json() == inline.json()
+
+
 @pytest.mark.parametrize("kind", ["missing", "directory", "not-utf8"])
 def test_sql_reports_query_file_errors(tmp_path: Path, kind: str) -> None:
     path = tmp_path / "query.sql"

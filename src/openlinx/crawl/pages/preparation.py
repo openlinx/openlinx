@@ -54,7 +54,7 @@ class PageInput(msgspec.Struct, frozen=True, kw_only=True):
 class Extractor[C: msgspec.Struct | None, O: msgspec.Struct]:
     """Pure and module-level so a parse worker can import it by name; its config, a struct
     with frozen fields resolved where the hooks are built, travels with it in the settings
-    snapshot (020-add-crawl-core D9)."""
+    snapshot (020-add-crawl-core D9). The declared output is a frozen struct."""
 
     name: str
     extract: Callable[[LexborHTMLParser, PageInput, C], O]
@@ -90,6 +90,11 @@ def _output_type(name: str, extract: Callable[..., object]) -> type[Any]:
     returned = get_type_hints(extract).get("return")
     if not (isinstance(returned, type) and issubclass(returned, msgspec.Struct)):
         raise TypeError(f"the function of the extractor {name} returns no msgspec struct")
+    if not returned.__struct_config__.frozen:
+        raise TypeError(
+            f"the function of the extractor {name} returns a mutable msgspec struct. "
+            "Declare the result with frozen=True."
+        )
     return returned
 
 
@@ -168,10 +173,12 @@ def prepare_page(url: NormalizedUrl, response: FetchResult, settings: PageSettin
     for extractor in settings.extractors:
         try:
             output = extractor.extract(tree, page, extractor.config)
-            # As declared: a handler reads it by its type, and only a msgspec struct crosses
-            # a parse worker's process boundary as it is.
-            if not isinstance(output, extractor.output_type):
-                raise TypeError(f"{extractor.name} returned {type(output).__name__}")
+            actual_type = type(output)
+            # Registration checked the declared type. A Struct subclass may opt out of freezing.
+            if actual_type is not extractor.output_type and not (
+                isinstance(output, extractor.output_type) and actual_type.__struct_config__.frozen
+            ):
+                raise TypeError(f"{extractor.name} returned {actual_type.__name__}")
             outputs.append((extractor.name, output))
         # Extractor failures discard only that extractor's output (020-add-crawl-core D16).
         except Exception as error:
@@ -229,7 +236,7 @@ class PageExecutor(Protocol):
 
 
 class InProcessExecutor:
-    """Prepare Pages on the event loop; 026-add-parse-pool owns the planned process pool."""
+    """Prepare Pages on the Crawl's event loop for reference runs with `--in-process`."""
 
     backlog = 0
     workers = 0

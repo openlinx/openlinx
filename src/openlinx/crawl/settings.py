@@ -1,5 +1,7 @@
 """Define the crawl settings table and its validation bounds."""
 
+from typing import Annotated
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from openlinx.crawl.setting_rules import (
@@ -13,6 +15,7 @@ from openlinx.crawl.setting_rules import (
 from openlinx.naming import DEFAULT_ROBOTS_TOKEN
 from openlinx.proxy_urls import proxy_url
 from openlinx.store.records import ScopeKind
+from openlinx.workspace.tables import NonNegativeUnboundedInteger
 
 
 class CrawlSettings(BaseModel):
@@ -36,7 +39,7 @@ class CrawlSettings(BaseModel):
         description="Request URLs that robots.txt disallows; they are still recorded with "
         "blocked_by_robots_txt = 1.",
     )
-    max_depth: int | None = Field(
+    max_depth: Annotated[int | None, NonNegativeUnboundedInteger()] = Field(
         None,
         ge=0,
         description="The deepest Crawl Depth whose URLs are requested, the Seed's being 0; "

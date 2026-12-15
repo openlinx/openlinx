@@ -31,6 +31,15 @@ def rule_items(request: RulesRequest, tables: SettingsTables) -> tuple[Path, lis
     return settings_file, [_item(rule, configured[rule.id]) for rule in RULES]
 
 
+def default_rule_items() -> list[dict[str, Any]]:
+    """Describe the catalogue using its defaults, without resolving a Workspace."""
+    from openlinx.rules.registry import RULES
+    from openlinx.rules.settings import RulesSettings
+
+    configured = RulesSettings().model_dump()
+    return [_item(rule, configured[rule.id]) for rule in RULES]
+
+
 def rule_item(request: RulesRequest, tables: SettingsTables, rule_id: str) -> dict[str, Any]:
     from openlinx.rules.registry import RULES
 

@@ -2,6 +2,61 @@
 
 ## Release checkpoint
 
+**14 December 2026 · v0.1.0rc1 is unpublished.** The verified source is
+`bd084559` (tree `2cc47c08934e3e130f7b71ba7aa43dbb901679a2`). The CI-only
+commit `e21526d` supplied the workflow that checked out and tested that
+source. [Source commit](https://github.com/openlinx/openlinx/commit/bd084559a5f3ce02dd54fcdd5a71dbfa5794d6e6) ·
+[CI commit](https://github.com/openlinx/openlinx/commit/e21526d57bc40f3fadcaebdc296c5eed6e6bcf99)
+
+All 15 jobs passed, including the nine Linux, macOS and Windows combinations
+with Python 3.12–3.14 and the installed-wheel checks on all three systems.
+The full project check reported 4,238 passed, 42 skipped and 93.49% coverage.
+The hosted wheel and sdist matched two independent builds byte for byte.
+[Run 49034419794, attempt 1](https://github.com/openlinx/openlinx/actions/runs/49034419794/attempts/1) ·
+[Full project check](https://github.com/openlinx/openlinx/actions/runs/49034419794/job/150825768193)
+
+The run verified when to reject or keep an Issue cursor (050.1.16) and
+programmatic Ctrl+Break during Windows bootstrap and shutdown
+(026.4.2a and 026.4.2c). Their task entries remain open in this snapshot.
+Later changes require evidence for their own revision.
+[Query tasks](../openspec/changes/050-add-query-and-segments/tasks.md) ·
+[Page preparation tasks](../openspec/changes/026-add-parse-pool/tasks.md)
+
+### Work remaining for v0.1
+
+- Exercise Ctrl+C and Ctrl+Break on a physical Windows keyboard during
+  worker bootstrap and Page preparation (026.4.2b).
+  [Page preparation tasks](../openspec/changes/026-add-parse-pool/tasks.md)
+- Run the installed Skill's Quick check in an authorized Claude Code client
+  and repeat the Codex walkthrough with the final Skill (080.12.1a).
+  [Skill tasks](../openspec/changes/080-add-agent-skill/tasks.md)
+- Resolve whether the release can rely on trusted control of the crawl file
+  and its sidecars after read-only selection. SQLite may apply a journal when
+  it opens for writing. The recovery procedure copies a known database and
+  journal pair to a private directory outside the Workspace.
+  [Crawl recovery](crawl-control.md#recover-a-crawl-whose-process-ended)
+- Qualify the final revision and verify tag protection, trusted publishing
+  and prerelease settings with the release owner.
+  [Release tasks](../openspec/changes/085-add-release/tasks.md) ·
+  [Release checklist](releasing.md)
+
+The D6 comparison (026.5.1) is deferred. The 500,000-URL runs are scoped
+to after v0.1. [Benchmark results by revision](benchmarks.md)
+
+## Where to start
+
+Confirm your checkout's revision and task status, and make changes in a
+separate checkout. Start with the [repository instructions](../AGENTS.md),
+[first contribution guide](../CONTRIBUTING.md#first-contribution),
+[release notes](releases/v0.1.0rc1.md) and [Roadmap](../ROADMAP.md).
+
+## Historical checkpoints
+
+The 022 checkpoint was verified on 2026-11-18. Other stream checkpoints date
+from 2026-11-15. The records below describe those checkpoints.
+
+### Public main on 6 December 2026
+
 [PR #83](https://github.com/openlinx/openlinx/pull/83) merged at `457a6d14`
 on 2026-11-28. The foreground Crawl records the catalogue of 42 built-in
 Rules and evaluates the enabled Rules. `linx issues` lists Issues by Rule with
@@ -28,30 +83,13 @@ contains 24 requirements and 140 scenarios.
 | Change | Status at this checkpoint |
 |---|---|
 | [024 Crawl Modes](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md) | List (`--list`) and Sitemap (`--sitemap`) are v0.2 drafts. In v0.1, `linx crawl <url>` runs a foreground Crawl in Follow links mode from one URL Seed. |
-| [026 parse pool](../openspec/changes/026-add-parse-pool/tasks.md) | Page preparation runs in-process. The process pool, bounded worker shutdown and the approximately 500k-URL benchmark remain v0.1 work. |
+| [026 parse pool](../openspec/changes/026-add-parse-pool/tasks.md) | Page preparation runs in-process. Integrate the pool and qualify bounded shutdown and the 10k HTTP fixture for v0.1. The 500k-URL baseline and pool sweep follow publication. |
 | [030 Page data](../openspec/changes/030-add-page-data/tasks.md) | Page data used by the 42 Rules is in main. Task 6.14 covers meta refresh at this checkpoint. The Links layout and writer-capacity benchmarks and whole-change review remain open. |
 | [040 Rules](../openspec/changes/archive/2026-11-28-040-add-rules/tasks.md) | The 42 Rules, their settings, catalogue Commands, saved and live Issue readers, and Health Score are in main. All 122 tasks are complete and the change is archived. |
-| [050 queries](../openspec/changes/050-add-query-and-segments/tasks.md) | Both Issues forms are in main. Tasks 1.13–1.15 and the remaining query Commands, including `summary`, `pages`, `page` and read-only `sql`, remain open. |
-| [060 Crawl control](../openspec/changes/060-add-crawl-control/tasks.md) | Writer ownership tasks 0.1–0.10 merged in [PR #82](https://github.com/openlinx/openlinx/pull/82). Task 0.11 and `crawl --detach`, `status`, `stop` and `resume` remain open. |
+| [050 queries](../openspec/changes/050-add-query-and-segments/tasks.md) | Both Issues forms, read-only `sql`, `summary`, `page` and filtered and sorted `pages` are in main. Affected URL filters and sorting and formal acceptance remain open. |
+| [060 Crawl control](../openspec/changes/060-add-crawl-control/tasks.md) | Writer ownership tasks 0.1–0.10 merged in [PR #82](https://github.com/openlinx/openlinx/pull/82). Foreground `stop` and heartbeat-backed `status` are in main. Interrupted recovery, public `resume`, `crawl --detach` and group acceptance remain open. |
 | [080 Agent Skill](../openspec/changes/080-add-agent-skill/tasks.md) | The v0.1 Skill installation and `doctor` Commands are planned. |
 | [085 release](../ROADMAP.md#what-each-change-owns) | The v0.1 packaging and publication workflow is planned. |
-
-## Where to verify progress
-
-Use [README](../README.md) and `linx commands` for available behaviour, the
-[Roadmap](../ROADMAP.md) for release scope, and the OpenSpec task files for
-outstanding work. Check [public main](https://github.com/openlinx/openlinx/tree/main)
-and [pull requests](https://github.com/openlinx/openlinx/pulls) for merged work,
-[Actions](https://github.com/openlinx/openlinx/actions) for the checks on the
-specific revision, and [Releases](https://github.com/openlinx/openlinx/releases)
-for published releases. Before continuing a stream, read
-[AGENTS.md](../AGENTS.md), [CONTRIBUTING.md](../CONTRIBUTING.md) and
-[CONTEXT.md](../CONTEXT.md), then confirm its actual HEAD, diff and tasks.
-
-## Historical checkpoints
-
-The 022 checkpoint was verified on 2026-11-18. Other stream checkpoints date
-from 2026-11-15. The records below describe those checkpoints.
 
 ### Main and active streams
 

@@ -19,7 +19,7 @@ from openlinx.output.codes import (
 )
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.output.reporter import Collected
-from tests.fixture_site.hosts import StartHosts, StartNamedHosts
+from tests.fixture_site.hosts import FixtureResolver, StartHosts, StartNamedHosts
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Redirect, Robots, Site, Status
 from tests.support.cli import run_cli
@@ -233,6 +233,72 @@ def test_warnings_are_stored_as_diagnostics(
         for warning in stored
         if warning["code"] == "robots_unreachable"
     ] == [(["code", "details", "hint", "level", "message"], "warning")]
+
+
+def test_robots_warnings_share_a_host_but_robots_verdicts_keep_each_origin(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    seed = fixture_site(
+        Site(
+            {
+                "/": Page(
+                    body='<a href="http://site.test.:8080/a">A</a>'
+                    '<a href="http://site.test:8081/b">B</a>'
+                    '<a href="http://www.site.test/c">C</a>'
+                ),
+            }
+        )
+    )
+    resolver = FixtureResolver(
+        {
+            ("site.test", 80): seed,
+            ("site.test.", 8080): fixture_site(Site({"/robots.txt": Status(503)})),
+            ("site.test", 8081): fixture_site(Site({"/robots.txt": Status(502)})),
+            ("www.site.test", 80): fixture_site(Site({"/robots.txt": Status(500)})),
+        }
+    )
+    reporter = Collected()
+
+    result = crawl_result("http://site.test/", resolver=resolver, reporter=reporter, retries=0)
+
+    assert result.summary.state == "completed"
+    assert query(
+        result.crawl_file,
+        "SELECT origin, robots_state, robots_status_code FROM origins ORDER BY origin",
+    ) == [
+        ("http://site.test", "missing", 404),
+        ("http://site.test.:8080", "unreachable", 503),
+        ("http://site.test:8081", "unreachable", 502),
+        ("http://www.site.test", "unreachable", 500),
+    ]
+    assert query(
+        result.crawl_file, "SELECT url, fetch_state, skip_reason FROM urls ORDER BY url"
+    ) == [
+        ("http://site.test.:8080/a", "skipped", "robots_unreachable"),
+        ("http://site.test/", "fetched", None),
+        ("http://site.test:8081/b", "skipped", "robots_unreachable"),
+        ("http://www.site.test/c", "skipped", "robots_unreachable"),
+    ]
+    stored = json.loads(crawl_row(result.crawl_file)["warnings"])
+    assert stored == [warning.to_json() for warning in result.warnings]
+    assert reporter.warnings == list(result.warnings)
+    assert [warning.code for warning in result.warnings] == [
+        "robots_unreachable",
+        "robots_unreachable",
+    ]
+    actual = {warning.details["origin"]: warning.details for warning in result.warnings}
+    peer_origin = "http://www.site.test"
+    assert actual.pop(peer_origin) == {
+        "origin": peer_origin,
+        "host": "www.site.test",
+        "status_code": 500,
+    }
+    [(origin, detail)] = actual.items()
+    assert detail == {
+        "origin": origin,
+        "host": "site.test." if origin == "http://site.test.:8080" else "site.test",
+        "status_code": {"http://site.test.:8080": 503, "http://site.test:8081": 502}[origin],
+    }
 
 
 def test_the_crawl_file_keeps_every_warning_of_the_result(

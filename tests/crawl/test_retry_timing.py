@@ -271,6 +271,52 @@ def test_a_request_waiting_for_the_global_cap_when_its_host_pauses_starts_after_
     assert _starts(fetcher, "/b") == [61.0]
 
 
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_a_pause_extended_during_the_rate_wait_delays_the_next_request(
+    temp_workspace: TempWorkspace, interrupt: bool
+) -> None:
+    clock, stop = FakeClock(), StopSignal()
+    other = "http://other.test"
+    throttled = FakePage("", status=429, headers=(("Retry-After", "6"),), delay=0.1)
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": FakePage(
+                '<a href="/a">A</a><a href="/b">B</a><a href="/c">C</a>'
+                f'<a href="{other}/free">Other</a>'
+            ),
+            "/a": throttled,
+            "/b": throttled,
+            "/c": FakePage("<title>C</title>"),
+            f"{other}/robots.txt": FakePage("", status=404, delay=8),
+        },
+        on_answer={f"{other}/free": lambda: stop.set("interrupt")} if interrupt else None,
+    )
+
+    result = crawl_result(
+        "http://site.test/",
+        clock=clock,
+        fetcher=fetcher,
+        stop=stop,
+        rate=1,
+        concurrency=3,
+        retries=0,
+    )
+
+    assert _starts(fetcher, "/a") == [2]
+    assert _starts(fetcher, "/b") == pytest.approx([8.1])
+    assert _starts(fetcher, "/free") == [9]
+    if interrupt:
+        assert _starts(fetcher, "/c") == []
+        assert result.summary.stop_reason == "interrupt"
+        assert clock.monotonic() == 9
+        assert query(
+            result.crawl_file, "SELECT fetch_state FROM urls WHERE url = 'http://site.test/c'"
+        ) == [("queued",)]
+    else:
+        assert _starts(fetcher, "/c") == pytest.approx([14.2])
+
+
 def test_a_stop_ends_the_wait_for_a_host_pause(temp_workspace: TempWorkspace) -> None:
     clock, stop = FakeClock(), StopSignal()
     # The stop comes at 6 seconds, as the robots.txt request that took /a's permit answers.
@@ -305,8 +351,10 @@ class _Timeline(Collected):
         super().event(name, **data)
 
 
+@pytest.mark.parametrize("backlog", [0, 2, 4, 8])
 def test_a_network_that_goes_down_pauses_the_crawl_before_the_retries(
     temp_workspace: TempWorkspace,
+    backlog: int,
 ) -> None:
     clock = FakeClock()
     timeline: list[str] = []
@@ -324,15 +372,19 @@ def test_a_network_that_goes_down_pauses_the_crawl_before_the_retries(
         fetcher=fetcher,
         reporter=_Timeline(timeline),
         concurrency=1,
+        pages=lambda: BackloggedPool(backlog),
     )
 
     # --concurrency 1 pauses at 8 URLs in a row: their first attempts, no retry among them.
     before = timeline[: timeline.index("crawl_paused")]
     assert [entry for entry in before if entry.startswith("/")] == [f"/p{n}" for n in range(1, 9)]
+    assert fetcher.most_in_flight == 1
 
 
+@pytest.mark.parametrize("backlog", [0, 2, 4, 8])
 def test_a_request_that_fails_during_a_network_pause_is_not_retried(
     temp_workspace: TempWorkspace,
+    backlog: int,
 ) -> None:
     clock = FakeClock()
     # / answers at 12 seconds, and from then on nothing does: /p1 to /p8 fail at once, each
@@ -344,7 +396,12 @@ def test_a_request_that_fails_during_a_network_pause_is_not_retried(
     fetcher = FakeFetcher(clock, pages, outages=[(12, float("inf"))])
 
     result = crawl_result(
-        "http://site.test/", clock=clock, fetcher=fetcher, concurrency=1, network_wait=30
+        "http://site.test/",
+        clock=clock,
+        fetcher=fetcher,
+        concurrency=1,
+        network_wait=30,
+        pages=lambda: BackloggedPool(backlog),
     )
     starts = [(path, at) for path, at in fetcher.path_starts if path.startswith("/p")]
     states = query(

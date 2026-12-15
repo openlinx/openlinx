@@ -4,11 +4,16 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 
+import pytest
+
+from openlinx.output.diagnostics import OpenLinxError
 from openlinx.services.status import StatusResult, show_status
+from openlinx.store.claim import claim_writer
 from openlinx.store.connections import connect
 from openlinx.store.records import CrawlState
+from openlinx.store.status import read_status
 from tests.support.clock import FakeClock
-from tests.support.crawls import create_crawl_at
+from tests.support.crawls import create_any_crawl, create_crawl_at
 from tests.support.workspace import TempWorkspace
 
 
@@ -25,6 +30,30 @@ def _at(time: str) -> str:
     return f"2026-01-01T{time}.000Z"
 
 
+@pytest.mark.parametrize(
+    "update",
+    [
+        "UPDATE crawl_runs SET started_at = '2026-09-27T14:03:12.345'",
+        "UPDATE crawl_runs SET ended_at = '2026-09-27T14:04:12.345'",
+        "UPDATE crawl_runs SET heartbeat_at = '2026-09-27T14:04:12.345'",
+    ],
+)
+def test_store_rejects_run_timestamps_without_a_timezone(
+    temp_workspace: TempWorkspace, update: str
+) -> None:
+    crawl = create_any_crawl(temp_workspace)
+    with closing(connect(crawl.path)) as db, db:
+        db.execute(update)
+
+    with pytest.raises(OpenLinxError) as caught:
+        read_status(crawl)
+
+    assert (caught.value.code, caught.value.diagnostic.details) == (
+        "crawl_file_invalid",
+        {"file": str(crawl.path)},
+    )
+
+
 def _status(
     workspace: TempWorkspace,
     *runs: _Run,
@@ -32,7 +61,8 @@ def _status(
     processed: int,
     now: str = "12:00:00",
 ) -> StatusResult:
-    file = create_crawl_at(workspace, _at(runs[0].start), "k3f9").path
+    crawl = create_crawl_at(workspace, _at(runs[0].start), "k3f9")
+    file = crawl.path
     with closing(connect(file)) as db, db:
         db.execute("DELETE FROM crawl_runs")
         db.executemany(
@@ -69,13 +99,14 @@ def _status(
             [(f"https://example.com/p{index}",) for index in range(processed)],
         )
 
-    return show_status(
-        workspace.root,
-        workspace.home,
-        workspace_dir=None,
-        crawl=str(file),
-        clock=FakeClock(start=datetime.fromisoformat(_at(now))),
-    )
+    with claim_writer(crawl):
+        return show_status(
+            workspace.root,
+            workspace.home,
+            workspace_dir=None,
+            crawl=str(file),
+            clock=FakeClock(start=datetime.fromisoformat(_at(now))),
+        )
 
 
 def _timings(
@@ -127,6 +158,19 @@ def test_a_resumed_crawl_keeps_its_approximate_timings(temp_workspace: TempWorks
     assert _timings(status) == (600, 1.5, True, True)
 
 
+def test_a_stale_heartbeat_is_reported_as_a_warning(temp_workspace: TempWorkspace) -> None:
+    status = _status(
+        temp_workspace,
+        _Run(start="10:00:00", heartbeat="10:00:05"),
+        state="running",
+        processed=0,
+        now="10:01:35",
+    )
+
+    assert status.state == "running"
+    assert [warning["code"] for warning in status.warnings] == ["heartbeat_stale"]
+
+
 def test_an_interruption_before_the_first_heartbeat_contributes_zero_time(
     temp_workspace: TempWorkspace,
 ) -> None:
@@ -152,3 +196,39 @@ def test_a_completed_continuation_keeps_its_approximate_timings(
     )
 
     assert _timings(status) == (720, 2.0, True, True)
+
+
+_BEFORE_RETRY = _Run(start="10:00:00", end="10:00:20", end_state="stopped", processed=100)
+
+
+@pytest.mark.parametrize(
+    ("runs", "state", "elapsed", "rate"),
+    [
+        ((_BEFORE_RETRY,), "stopped", 20, 5.0),
+        (
+            (_BEFORE_RETRY, _Run(start="11:00:00", heartbeat="11:00:05", processed=100)),
+            "running",
+            25,
+            4.0,
+        ),
+        (
+            (
+                _BEFORE_RETRY,
+                _Run(start="11:00:00", end="11:00:30", end_state="completed", processed=100),
+            ),
+            "completed",
+            50,
+            2.0,
+        ),
+    ],
+)
+def test_distinct_rate_at_each_resume_stage(
+    temp_workspace: TempWorkspace,
+    runs: tuple[_Run, ...],
+    state: CrawlState,
+    elapsed: int,
+    rate: float,
+) -> None:
+    status = _status(temp_workspace, *runs, state=state, processed=100, now="11:00:05")
+
+    assert _timings(status) == (elapsed, rate, False, False)

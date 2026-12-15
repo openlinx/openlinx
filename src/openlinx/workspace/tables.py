@@ -3,6 +3,7 @@
 import importlib
 import math
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast, get_args, get_origin
 
 if TYPE_CHECKING:
@@ -16,6 +17,11 @@ type SecretSettings = Mapping[str, SecretPolicy | SecretSettings]
 
 # A table model, or a keyed table: dict[str, V] whose V is a table model.
 type Table = type[BaseModel] | type[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class NonNegativeUnboundedInteger:
+    """Mark a setting whose only constraint on integer values is non-negativity."""
 
 
 class SettingsTables:

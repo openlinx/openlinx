@@ -146,6 +146,9 @@ SQL_ERROR = _declare(
 SQL_TIMEOUT = _declare(
     "sql_timeout", "error", ExitCode.FAILED, "A SQL read exceeded its execution time limit."
 )
+DOCTOR_CHECKS_FAILED = _declare(
+    "doctor_checks_failed", "error", ExitCode.FAILED, "One or more Doctor checks failed."
+)
 SETTINGS_INVALID = _declare(
     "settings_invalid",
     "error",
@@ -195,6 +198,30 @@ CRAWL_BUSY = _declare(
     ExitCode.BUSY,
     "Another connection held the crawl file for longer than a reader or the writer waits; "
     "details.file names it.",
+)
+CRAWL_COMPLETED = _declare(
+    "crawl_completed", "error", ExitCode.FAILED, "The selected Crawl has already completed."
+)
+LIMIT_REACHED = _declare(
+    "limit_reached", "error", ExitCode.USAGE, "The Crawl has already reached the URL limit."
+)
+OVERRIDE_NOT_ALLOWED = _declare(
+    "override_not_allowed", "error", ExitCode.USAGE, "A setting cannot be changed on resume."
+)
+CRAWL_ID_TAKEN = _declare(
+    "crawl_id_taken", "error", ExitCode.BUSY, "The reserved Crawl id already has a crawl file."
+)
+DETACH_FAILED = _declare(
+    "detach_failed", "error", ExitCode.FAILED, "The background process did not start a Crawl."
+)
+DETACH_UNCONFIRMED = _declare(
+    "detach_unconfirmed", "warning", None, "The background Crawl did not confirm its start in time."
+)
+JOB_MAY_END_CRAWL = _declare(
+    "job_may_end_crawl", "warning", None, "A Windows job object may terminate the background Crawl."
+)
+HEARTBEAT_STALE = _declare(
+    "heartbeat_stale", "warning", None, "A live Crawl's last heartbeat is over 60 seconds old."
 )
 CRAWL_LOCKED = _declare(
     "crawl_locked",
@@ -409,3 +436,39 @@ MORE_ITEMS = _declare(
     None,
     "More items exist than were printed; details.next_cursor gives the next page.",
 )
+
+
+SKILL_WRITE_FAILED = _declare(
+    "skill_write_failed",
+    "error",
+    ExitCode.IO,
+    "The Skill could not be written to one target.",
+)
+SKILL_INSTALL_INCOMPLETE = _declare(
+    "skill_install_incomplete",
+    "error",
+    ExitCode.FAILED,
+    "At least one selected Skill target was skipped or failed.",
+)
+SKILL_CLEANUP_FAILED = _declare(
+    "skill_cleanup_failed",
+    "warning",
+    None,
+    "The Skill was written, but cleanup could not remove the staging folder named in details.path.",
+)
+
+
+SKILL_OUTDATED = _declare(
+    "skill_outdated",
+    "warning",
+    None,
+    "An installed Skill is older than the running CLI.",
+)
+
+
+_WARNING_POLICIES = {code.code: code for code in DECLARED if code.kept != "each"}
+
+
+def warning_policy_for(code: str) -> DiagnosticCode | None:
+    """Find the retention rule, or None to keep each occurrence of this code."""
+    return _WARNING_POLICIES.get(code)

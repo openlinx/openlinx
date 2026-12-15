@@ -590,6 +590,44 @@ def test_a_first_probe_held_back_by_its_host_s_retry_after_still_finds_a_dead_se
     ) == [("error", 8)]
 
 
+@pytest.mark.parametrize(("retry_after", "next_start"), [("6", 11), (None, 15)])
+def test_a_probe_that_answers_429_pauses_its_host_before_resuming(
+    temp_workspace: TempWorkspace, retry_after: str | None, next_start: int
+) -> None:
+    clock, reporter = FakeClock(), Collected()
+    links = "".join(f'<a href="/p{n}">P{n}</a>' for n in range(1, 10))
+    headers = (("Retry-After", retry_after),) if retry_after is not None else ()
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": [FakePage(links), FakePage("", status=429, headers=headers)],
+            **{f"/p{n}": FakePage("", fails="connection_error") for n in range(1, 9)},
+            "/p9": FakePage("<title>Last</title>"),
+        },
+    )
+
+    result = crawl_result(
+        "http://site.test/",
+        clock=clock,
+        fetcher=fetcher,
+        reporter=reporter,
+        concurrency=1,
+        retries=0,
+        max_urls=10,
+    )
+
+    assert _seed_starts(fetcher) == [0, 5]
+    assert [data["outcome"] for name, data in reporter.events if name == "crawl_resumed"] == [
+        "dead_section"
+    ]
+    assert [at for path, at in fetcher.path_starts if path == "/p9"] == [next_start]
+    assert result.summary.state == "completed"
+    assert query(
+        result.crawl_file,
+        "SELECT fetch_state, attempt_count, count(*) FROM urls GROUP BY 1, 2",
+    ) == [("error", 1, 8), ("fetched", 1, 2)]
+
+
 def test_urls_whose_robots_txt_failed_wait_out_the_pause(temp_workspace: TempWorkspace) -> None:
     clock, reporter = FakeClock(), Collected()
     posts = range(1, 31)
@@ -804,6 +842,43 @@ def test_a_url_refused_at_the_limit_before_a_pause_is_requested_once_the_count_c
         result.crawl_file,
         "SELECT fetch_state, count(*) FROM urls WHERE fetch_state != 'queued' GROUP BY 1",
     ) == [("fetched", 19)]
+
+
+def test_the_url_limit_starts_its_grace_while_waiting_for_checked_urls(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock, stop, stopped_at = FakeClock(), StopSignal(), []
+    stop.on_first_set(lambda _: stopped_at.append(clock.monotonic()))
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": FakePage('<img src="/x"><img src="/y">'),
+            "/x": FakePage("image", content_type="image/png", delay=50),
+        },
+    )
+
+    result = crawl_result(
+        "http://site.test/",
+        clock=clock,
+        fetcher=fetcher,
+        stop=stop,
+        concurrency=2,
+        rate=1,
+        max_urls=2,
+        retries=0,
+        timeout=60,
+    )
+
+    assert result.summary.stop_reason == "max_urls"
+    assert (stopped_at, clock.monotonic()) == ([3], 13)
+    assert fetcher.path_starts == [("/robots.txt", 0), ("/", 1), ("/x", 2)]
+    assert query(
+        result.crawl_file, "SELECT url, fetch_state, attempt_count FROM urls ORDER BY id"
+    ) == [
+        ("http://site.test/", "fetched", 1),
+        ("http://site.test/x", "queued", 0),
+        ("http://site.test/y", "queued", 0),
+    ]
 
 
 def test_a_crawl_that_reaches_its_url_limit_during_a_network_pause_waits_for_the_pause_to_end(

@@ -3,25 +3,37 @@
 import sys
 import traceback
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, replace
-from typing import Any, NoReturn
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import typer
-from typer.core import TyperGroup
+from typer.core import TyperCommand, TyperGroup, TyperOption
 
-from openlinx.cli.click_compat import Command, MissingParameter
+from openlinx.cli.click_compat import Command, MissingParameter, NoSuchOption, Parameter
 from openlinx.cli.click_compat import Context as ClickContext
 from openlinx.cli.click_compat import UsageError as ClickUsageError
 from openlinx.cli.meta import formats_hint, meta_of
 from openlinx.cli.options import FORMAT_PARAMETER, OptionMeta, options_with_meta
-from openlinx.clock import SystemClock
+from openlinx.clock import Clock, SystemClock
 from openlinx.naming import COMMAND_NAME, PRODUCT_NAME, invoked_command
-from openlinx.output.codes import INTERNAL_ERROR, INTERRUPTED, INVALID_VALUE, USAGE_ERROR, ExitCode
+from openlinx.output.codes import (
+    INTERNAL_ERROR,
+    INTERRUPTED,
+    INVALID_VALUE,
+    OVERRIDE_NOT_ALLOWED,
+    USAGE_ERROR,
+    ExitCode,
+)
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.reporter import CliReporter, Reporter
 from openlinx.output.writer import Document, Output, Rows
 from openlinx.query.sql import SQL_LIMIT_HINT, SQL_TIMEOUT_HINT
 from openlinx.workspace.tables import SettingsTables
+
+if TYPE_CHECKING:
+    from openlinx.services.detach import DetachedChild
+
 
 _PAGE_QUERY_COMMANDS = frozenset({"page", "summary"})
 
@@ -31,15 +43,69 @@ class Invocation:
     output: Output
     reporter: Reporter
     settings_tables: SettingsTables
+    clock: Clock = field(default_factory=SystemClock)
     # The command line after the program name, which a Crawl records.
     argv: tuple[str, ...] = ()
     # The console script that ran, which the usage line names and a Crawl records first.
     command: str = COMMAND_NAME
+    background: "DetachedChild | None" = None
+
+
+def utf8_help_option(option: TyperOption | None) -> TyperOption | None:
+    """Keep Typer's generated help option and use the CLI's binary writer."""
+    if option is not None:
+        option.callback = _write_help
+    return option
+
+
+def _write_help(ctx: ClickContext, _param: Parameter, value: bool) -> None:
+    if value and not ctx.resilient_parsing:
+        invocation: Invocation = ctx.obj
+        # Flush while Click can still handle a closed output pipe.
+        invocation.output.text(ctx.get_help() + "\n", flush=True)
+        ctx.exit()
+
+
+class OpenLinxCommand(TyperCommand):
+    def __init__(self, name: str | None, **kwargs: Any) -> None:
+        super().__init__(name, **kwargs)
+        meta = meta_of(self.callback) if self.callback is not None else None
+        if meta is not None:
+            for param in self.params:
+                if isinstance(param, TyperOption) and param.name == FORMAT_PARAMETER:
+                    # The parser knows every format. Help lists the choices of this Command.
+                    param.metavar = f"<{'|'.join(meta.formats)}>"
+
+    def get_help_option(self, ctx: ClickContext) -> TyperOption | None:
+        return utf8_help_option(super().get_help_option(ctx))
+
+    def invoke(self, ctx: ClickContext) -> Any:
+        # This runs only after Click selects and parses a leaf Command.
+        meta = meta_of(self.callback) if self.callback is not None else None
+        invocation: Invocation = ctx.obj
+        if (
+            invocation.background is None
+            and meta is not None
+            and meta.name not in {"skill install", "doctor"}
+        ):
+            from openlinx.skill.notice import outdated_skill_notice
+
+            try:
+                notice = outdated_skill_notice(Path.cwd(), Path.home())
+            except (OSError, RuntimeError):
+                # A missing current directory or home must not block a Command.
+                notice = None
+            if notice is not None:
+                invocation.output.diagnostic(notice)
+        return super().invoke(ctx)
 
 
 class OpenLinxGroup(TyperGroup):
     # Set by build_app on a subclass per app, so tests never share a registry.
     settings_tables: SettingsTables
+
+    def get_help_option(self, ctx: ClickContext) -> TyperOption | None:
+        return utf8_help_option(super().get_help_option(ctx))
 
     def main(
         self,
@@ -48,6 +114,8 @@ class OpenLinxGroup(TyperGroup):
         complete_var: str | None = None,
         standalone_mode: bool = True,
         windows_expand_args: bool = True,
+        background: "DetachedChild | None" = None,
+        clock: Clock | None = None,
         **extra: Any,
     ) -> NoReturn:
         # Not no_args_is_help: from Click 8.2 on it raises a usage error, which exits 2.
@@ -57,6 +125,7 @@ class OpenLinxGroup(TyperGroup):
         prog_name = invoked_command(sys.argv[0]) if prog_name is None else prog_name
         # The one place the process streams are read; openlinx.output only takes them.
         output = Output(sys.stdout.buffer, sys.stderr.buffer)  # noqa: TID251
+        command_clock = clock if clock is not None else SystemClock()
         try:
             _check_global_flags_follow_the_command(args, _global_flags(self))
             returned = super().main(
@@ -67,10 +136,12 @@ class OpenLinxGroup(TyperGroup):
                 windows_expand_args=windows_expand_args,
                 obj=Invocation(
                     output=output,
-                    reporter=CliReporter(output, SystemClock()),
+                    reporter=CliReporter(output, command_clock),
                     settings_tables=self.settings_tables,
+                    clock=command_clock,
                     argv=tuple(args),
                     command=prog_name,
+                    background=background,
                 ),
                 **extra,
             )
@@ -95,6 +166,18 @@ class OpenLinxGroup(TyperGroup):
             # MissingParameter is a BadParameter subclass that reports a usage error.
             if isinstance(error, typer.BadParameter) and not isinstance(error, MissingParameter):
                 failure = _invalid_value(error, command)
+            elif (
+                command == "resume"
+                and isinstance(error, NoSuchOption)
+                and (option := _option_by_flag(self.commands["crawl"], error.option_name))
+                is not None
+            ):
+                key = option.diagnostic_key or option.setting
+                failure = OpenLinxError(
+                    OVERRIDE_NOT_ALLOWED,
+                    f"{error.option_name} cannot be changed on resume.",
+                    details={"key": key} if key is not None else None,
+                )
             else:
                 failure = OpenLinxError(
                     USAGE_ERROR, error.format_message(), hint=_usage_hint(error, command)
@@ -117,6 +200,19 @@ class OpenLinxGroup(TyperGroup):
             output.diagnostic(internal.diagnostic)
             sys.exit(internal.exit_code)
         sys.exit(returned)
+
+    def resolve_command(
+        self, ctx: ClickContext, args: list[str]
+    ) -> tuple[str | None, Command | None, list[str]]:
+        resolved = super().resolve_command(ctx, args)
+        invocation = ctx.obj
+        if (
+            isinstance(invocation, Invocation)
+            and invocation.background is not None
+            and resolved[0] != invocation.background.leaf
+        ):
+            raise RuntimeError("The background Crawl handover does not match the Command.")
+        return resolved
 
     def invoke(self, ctx: ClickContext) -> Any:
         # Typer turns KeyboardInterrupt into Exit(130), which comes back as a bare exit code.
@@ -186,22 +282,32 @@ def _internal_error() -> OpenLinxError:
 
 def _invalid_value(error: typer.BadParameter, command: str | None) -> OpenLinxError:
     extra = _option_of_error(error)
+    if extra is not None and extra.diagnostic_key is not None:
+        # Click's conversion error can contain the supplied token verbatim.
+        return OpenLinxError(
+            INVALID_VALUE,
+            f"Invalid value for {extra.diagnostic_key}.",
+            hint=_command_help_hint(command) if command is not None else None,
+            details={"key": extra.diagnostic_key},
+        )
     # The shape of a value refused when given to a service: its setting's key.
     details: dict[str, Any] = (
         {} if extra is None or extra.setting is None else {"key": extra.setting}
     )
-    hint = None
     if error.param is not None and error.param.name == FORMAT_PARAMETER and error.ctx is not None:
         callback = error.ctx.command.callback
         meta = meta_of(callback) if callback is not None else None
         if meta is not None:
-            hint = formats_hint(meta)
+            # The parser's message would list all formats, including ones this Command refuses.
             details["accepted"] = list(meta.formats)
+            return OpenLinxError(
+                INVALID_VALUE, "Unknown --format value.", hint=formats_hint(meta), details=details
+            )
     option_hint = extra.invalid_hint if extra is not None else None
     return OpenLinxError(
         INVALID_VALUE,
         error.format_message(),
-        hint=hint or option_hint or _usage_hint(error, command),
+        hint=option_hint or _usage_hint(error, command),
         details=details,
     )
 
@@ -233,6 +339,17 @@ def _option_of_error(error: typer.BadParameter) -> OptionMeta | None:
             extra
             for param, extra in options_with_meta(error.ctx.command)
             if param.name == error.param.name
+        ),
+        None,
+    )
+
+
+def _option_by_flag(command: Command, flag: str) -> OptionMeta | None:
+    return next(
+        (
+            extra
+            for param, extra in options_with_meta(command)
+            if flag in (*param.opts, *param.secondary_opts)
         ),
         None,
     )

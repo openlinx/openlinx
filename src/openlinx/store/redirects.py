@@ -43,10 +43,10 @@ def chain_via(
     return _chain_back(connection, via, found_on, limit)[1]
 
 
-def past_the_hop_limit(connection: Connection, url_id: int, limit: int) -> bool:
-    """Whether a redirect from the URL would be more than `limit` consecutive redirects."""
+def redirect_chain(connection: Connection, url_id: int, limit: int) -> tuple[int, DiscoveredVia]:
+    """Return the bounded hop count and how the first URL in the chain was found."""
     via, found_on = connection.execute(_FOUND_ON, {"url_id": url_id}).one()
-    return _chain_back(connection, via, found_on, limit)[0] >= limit
+    return _chain_back(connection, via, found_on, limit)
 
 
 def link_redirect(connection: Connection, url_id: int, target_id: int) -> None:

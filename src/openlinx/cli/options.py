@@ -1,6 +1,7 @@
-"""Define global CLI options once for all Commands."""
+"""Define shared CLI options, callbacks and metadata."""
 
 import inspect
+import re
 import typing
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -12,20 +13,26 @@ from typer.core import TyperOption
 from typer.models import OptionInfo
 
 from openlinx.cli.click_compat import Command, Context, ParameterSource
+from openlinx.crawl.setting_rules import as_rate
 from openlinx.naming import DATA_DIR_NAME, GLOBAL_DATA_DIR, SETTINGS_FILE_NAME
+from openlinx.output.codes import INVALID_SORT
+from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.writer import Format
+from openlinx.query.sort import SortKey
 from openlinx.store.records import LATEST
 from openlinx.workspace.tables import SecretPolicy, SettingsTables
 
 
 @dataclass(frozen=True, kw_only=True)
 class OptionMeta:
-    """What `linx commands` says about an option beyond what Click knows."""
+    """Describe the option's settings, diagnostics and public metadata."""
 
     is_global: bool = False
     setting: str | None = None
     secret: SecretPolicy = False
     invalid_hint: str | None = None
+    # An alias or recorded override can name a setting without binding to the settings file.
+    diagnostic_key: str | None = None
 
 
 GLOBAL = OptionMeta(is_global=True)
@@ -61,6 +68,38 @@ CursorOpt = Annotated[
 FieldsOpt = Annotated[
     str | None, typer.Option("--fields", help="Comma-separated fields of each item.")
 ]
+SortOpt = Annotated[
+    list[str] | None,
+    typer.Option(
+        help="Sort columns in order. Comma-separated or repeated. Prefix - for descending."
+    ),
+]
+_SORT_COLUMN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def validate_rate(rate: float | None) -> float | None:
+    """Apply the shared rate rule to a parsed flag and preserve an omitted value."""
+    try:
+        return None if rate is None else as_rate(rate)
+    except ValueError as refusal:
+        raise typer.BadParameter(f"{rate}: {refusal}.") from None
+
+
+def sort_keys(values: list[str] | None) -> tuple[SortKey, ...]:
+    """Parse sort keys in flag order, leaving column validation to the Query Service."""
+    keys = []
+    for value in values or ():
+        for part in value.split(","):
+            token = part.strip()
+            column = token.removeprefix("-")
+            if not _SORT_COLUMN_NAME.fullmatch(column):
+                raise OpenLinxError(
+                    INVALID_SORT,
+                    f"Malformed --sort key {token!r}.",
+                    hint="Use comma-separated column names such as crawl_depth,-word_count.",
+                )
+            keys.append(SortKey(column, descending=token.startswith("-")))
+    return tuple(keys)
 
 
 def option_meta(callback: Callable[..., Any], name: str) -> OptionMeta:
@@ -102,6 +141,16 @@ def secret_flags(command: Command, tables: SettingsTables) -> dict[str, SecretPo
         for param, extra in options_with_meta(command)
         if (policy := _secret_policy(extra, tables))
         for name in param.opts
+    }
+
+
+def option_arities(command: Command) -> dict[str, int]:
+    """Record how many argv values each declared option consumes, including toggles."""
+    return {
+        name: 0 if param.is_flag or param.count else param.nargs
+        for param in command.params
+        if isinstance(param, TyperOption)
+        for name in (*param.opts, *param.secondary_opts)
     }
 
 

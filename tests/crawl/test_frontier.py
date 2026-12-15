@@ -2,14 +2,19 @@
 
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
+from openlinx.output.reporter import Collected
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.support.cli import await_event, start_cli_process
-from tests.support.crawling import crawled
+from tests.support.clock import FakeClock
+from tests.support.crawling import crawl_result, crawled
 from tests.support.crawls import crawl_row, query
+from tests.support.fetcher import FakeFetcher, FakePage
+from tests.support.pages import BackloggedPool
 from tests.support.workspace import TempWorkspace
 
 
@@ -68,6 +73,135 @@ def test_followed_urls_start_in_discovery_order(
         "/a",
         "/b",
     ]
+
+
+_SEED_CHILDREN = ("/a", "/b", "/c", "/d", "/e0", "/e1", "/e2", "/f")
+_SEED_HOST_ORDER = ("/a", "/b", "/c", "/d", "/f")
+
+
+def _links(paths: tuple[str, ...]) -> str:
+    return "".join(
+        f'<a href="{path if path in _SEED_HOST_ORDER else f"http://{path[1:]}.site.test{path}"}">'
+        "Page</a>"
+        for path in paths
+    )
+
+
+@pytest.mark.parametrize("max_urls", [None, 25], ids=["unlimited", "url-limit"])
+def test_a_deferred_url_keeps_its_place_on_its_host(
+    temp_workspace: TempWorkspace, max_urls: int | None
+) -> None:
+    clock = FakeClock()
+    others = tuple(f"/e{i}" for i in range(20))
+    children = ("/a", "/b", "/c", "/d", *others, "/f")
+    # The other hosts fill the task window after /d is deferred. /a frees the first
+    # slot while the dispatcher is waiting for global room on one of those hosts.
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": FakePage(_links(children)),
+            **dict.fromkeys(_SEED_HOST_ORDER, FakePage("<p>Page</p>")),
+            "/a": FakePage("<p>Page</p>", delay=1),
+            **dict.fromkeys(others, FakePage("<p>Page</p>", delay=10)),
+        },
+    )
+
+    result = crawl_result(
+        "http://site.test/",
+        clock=clock,
+        fetcher=fetcher,
+        pages=lambda: BackloggedPool(2),
+        scope="subdomains",
+        concurrency=1,
+        max_urls=max_urls,
+    )
+
+    recorded = query(
+        result.crawl_file, "SELECT url, fetch_state FROM urls WHERE crawl_depth = 1 ORDER BY id"
+    )
+    assert tuple(urlsplit(url).path for url, _ in recorded) == children
+    requested = [url for url, _ in fetcher.starts if urlsplit(url).path in children]
+    same_host = tuple(
+        urlsplit(url).path for url in requested if urlsplit(url).hostname == "site.test"
+    )
+    assert same_host == _SEED_HOST_ORDER[: len(same_host)]
+    assert len(requested) == (25 if max_urls is None else max_urls - 1)
+    assert len(set(requested)) == len(requested)
+    assert set(requested) == {url for url, state in recorded if state == "fetched"}
+    assert result.summary.state == ("completed" if max_urls is None else "stopped")
+    assert result.summary.stop_reason == (None if max_urls is None else "max_urls")
+
+
+@pytest.mark.parametrize(
+    "fresh",
+    [(), ("/next0", "/next1", "/next2", "/next3", "/next4")],
+    ids=["recovery", "frontier-competition"],
+)
+def test_a_deferred_url_keeps_its_place_when_an_outage_puts_it_back(
+    temp_workspace: TempWorkspace, fresh: tuple[str, ...]
+) -> None:
+    clock, reporter = FakeClock(), Collected()
+    # These requests fail in flight after the pause starts. On recovery they take room
+    # before the eight counted URLs are dispatched again.
+    others = tuple(f"/hold{i}" for i in range(17))
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": [
+                FakePage(
+                    _links((*_SEED_CHILDREN, *others))
+                    + "".join(f'<a href="{path}">Page</a>' for path in fresh)
+                ),
+                FakePage("", fails="dns_error", until=24),
+            ],
+            **{
+                path: [
+                    FakePage("", fails="dns_error", delay=delay),
+                    FakePage("<p>Page</p>", delay=4 if fresh else 0),
+                ]
+                for path, delay in zip(_SEED_CHILDREN, (1, 1, 1, 1, 4, 8, 9, 10), strict=True)
+            },
+            **dict.fromkeys(
+                others,
+                (FakePage("", fails="dns_error", delay=18), FakePage("<p>Page</p>", delay=5)),
+            ),
+            **dict.fromkeys(fresh, FakePage("<p>Page</p>", delay=1)),
+        },
+    )
+
+    result = crawl_result(
+        "http://site.test/",
+        clock=clock,
+        fetcher=fetcher,
+        reporter=reporter,
+        pages=lambda: BackloggedPool(2),
+        scope="subdomains",
+        concurrency=1,
+    )
+
+    (paused,) = [data for name, data in reporter.events if name == "crawl_paused"]
+    counts = tuple(urlsplit(url).path for url in paused["urls"])
+    starts = [(path, at) for path, at in fetcher.path_starts if path in (*_SEED_CHILDREN, "/")]
+    assert counts == ("/a", "/b", "/c", "/e0", "/d", "/e1", "/e2", "/f"), " ".join(
+        f"{path}:{at:g}" for path, at in starts
+    )
+    assert [data["outcome"] for name, data in reporter.events if name == "crawl_resumed"] == [
+        "outage"
+    ]
+    last_probe = [at for path, at in fetcher.path_starts if path == "/"][-1]
+    requested = tuple(
+        path
+        for path, at in fetcher.path_starts
+        if path in (*_SEED_HOST_ORDER, *fresh) and at >= last_probe
+    )
+    # The first three requests may already be waiting at the gate. The others never had
+    # room on the host and must wait for the URLs returned by the outage.
+    assert requested == (*fresh[:3], *_SEED_HOST_ORDER, *fresh[3:])
+    assert query(
+        result.crawl_file,
+        "SELECT fetch_state, count(*) FROM urls WHERE crawl_depth = 1 GROUP BY fetch_state",
+    ) == [("fetched", 25 + len(fresh))]
+    assert result.summary.state == "completed"
 
 
 # What each Page links to: every /pN to two URLs that no other Page links to, so a Page

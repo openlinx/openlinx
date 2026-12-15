@@ -70,6 +70,71 @@ def test_an_extractor_s_config_must_be_frozen() -> None:
         extractor("mutable", _mutable, Mutable("hi"))
 
 
+def _mutable_output(tree: LexborHTMLParser, page: PageInput, config: Greeting) -> Mutable:
+    return Mutable(config.text)
+
+
+def test_an_extractor_s_declared_output_must_be_frozen() -> None:
+    with pytest.raises(TypeError, match="mutable-output returns a mutable msgspec struct"):
+        extractor("mutable-output", _mutable_output, Greeting("hi"))
+
+
+class GreetingList(msgspec.Struct, frozen=True):
+    messages: list[str]
+
+
+def _greet_many(tree: LexborHTMLParser, page: PageInput, config: Greeting) -> GreetingList:
+    return GreetingList([config.text])
+
+
+def test_a_frozen_extractor_output_may_contain_a_list() -> None:
+    settings = PageSettings(
+        scope=scope_rules(SITE),
+        extractors=(extractor("greetings", _greet_many, Greeting("hi")),),
+        strip_params=None,
+    )
+
+    assert prepare_page(SITE, _PAGE, settings).outputs == (("greetings", GreetingList(["hi"])),)
+
+
+def _wrong_output(tree: LexborHTMLParser, page: PageInput, config: Greeting) -> Greeted:
+    return cast(Greeted, Greeting(config.text))
+
+
+def _unfrozen_output(tree: LexborHTMLParser, page: PageInput, config: Greeting) -> Greeted:
+    output_type = msgspec.defstruct("UnfrozenGreeted", (), bases=(Greeted,), frozen=False)
+    return cast(Greeted, output_type(config.text))
+
+
+@pytest.mark.parametrize(
+    ("extract", "returned"),
+    [
+        pytest.param(_wrong_output, "Greeting", id="unrelated-struct"),
+        pytest.param(_unfrozen_output, "UnfrozenGreeted", id="mutable-subclass"),
+    ],
+)
+def test_a_mismatched_extractor_output_keeps_the_other_extractor_s_output(
+    extract: Callable[[LexborHTMLParser, PageInput, Greeting], Greeted], returned: str
+) -> None:
+    settings = PageSettings(
+        scope=scope_rules(SITE),
+        extractors=(
+            extractor("wrong", extract, Greeting("bad")),
+            extractor("greeting", _greet, Greeting("hi")),
+        ),
+        strip_params=None,
+    )
+
+    prepared = prepare_page(SITE, _PAGE, settings)
+
+    assert prepared.parsed
+    assert prepared.parse_error == "extractor_error"
+    assert prepared.parse_error_message == "wrong: TypeError"
+    assert prepared.outputs == (("greeting", Greeted("hi")),)
+    (failure,) = prepared.extractor_failures
+    assert (failure.hook, failure.text, failure.at) == ("wrong", f"wrong returned {returned}", None)
+
+
 def _from_a_dict(tree: LexborHTMLParser, page: PageInput, config: dict[str, str]) -> Greeted:
     return Greeted(config["text"])
 
@@ -132,6 +197,22 @@ def test_the_default_page_settings_pickle() -> None:
         "the page settings of default_hooks() unpickle unequal: give each extractor's config "
         "struct value equality"
     )
+
+
+def test_the_registered_builtin_extractors_produce_frozen_outputs() -> None:
+    settings = PageSettings(
+        scope=scope_rules(SITE), extractors=default_hooks().extractors, strip_params=None
+    )
+
+    prepared = prepare_page(SITE, _PAGE, settings)
+
+    assert prepared.parse_error is None
+    assert tuple(name for name, _ in prepared.outputs) == ("page_data", "page_links")
+    outputs = dict(prepared.outputs)
+    for registered in settings.extractors:
+        actual = type(outputs[registered.name])
+        assert actual is registered.output_type
+        assert actual.__struct_config__.frozen
 
 
 def _settings_from_the_body(tree: LexborHTMLParser, page: PageInput, config: None) -> Greeted:

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from tests.fixture_site.routes import Page, Site
 from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli_process
 from tests.support.crawling import crawl_result, crawled
 from tests.support.crawls import crawl_row, query
+from tests.support.settings import assert_setting_problem
 from tests.support.sites import LATE_SHORTER_PATH
 from tests.support.workspace import TempWorkspace
 
@@ -190,36 +192,23 @@ def test_links_beyond_the_limit_are_not_requested(
     ]
 
 
-@pytest.mark.parametrize(
-    ("source", "flags"),
-    [
-        pytest.param("[Crawl]\nmax_depth = {decimal}", ("--max-depth", "0"), id="decimal"),
-        pytest.param("[Crawl]\nmax_depth = {hexadecimal}", ("--max-depth", "0"), id="hex"),
-        pytest.param(
-            "[Crawl]\nmax_depth = 0\nconcurrency = {decimal}",
-            ("--concurrency", "5"),
-            id="explicit-default",
-        ),
-        pytest.param(
-            "[Crawl]\nmax_depth = 0\n[crawl]\nmax_depth = {decimal}", (), id="shadowed-table"
-        ),
-    ],
-)
-def test_a_discarded_wide_decimal_does_not_block_the_crawl(
-    temp_workspace: TempWorkspace, fixture_site: StartSite, source: str, flags: tuple[str, ...]
+@pytest.mark.parametrize("notation", ["decimal", "hex"])
+def test_a_valid_wide_depth_can_be_overridden(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, notation: str
 ) -> None:
     server = fixture_site(
         Site(routes={"/": Page(body='<a href="/child">Child</a>'), "/child": Page(body="Child")})
     )
+    wide_depth = "9" * 4301 if notation == "decimal" else f"{10**4301 - 1:#x}"
     (temp_workspace.root / "openlinx.toml").write_text(
-        source.format(decimal="9" * 4301, hexadecimal=f"{10**4301 - 1:#x}") + "\n",
-        encoding="utf-8",
+        f"[Crawl]\nmax_depth = {wide_depth}\n", encoding="utf-8"
     )
 
     result = run_cli_process(
         "crawl",
         server.url("/"),
-        *flags,
+        "--max-depth",
+        "0",
         env={**os.environ, "PYTHONINTMAXSTRDIGITS": "640"},
         timeout=CRAWL_PROCESS_TIMEOUT,
     )
@@ -234,6 +223,59 @@ def test_a_discarded_wide_decimal_does_not_block_the_crawl(
         ("max_depth",)
     ]
     assert [request.path for request in server.requests] == ["/robots.txt", "/"]
+
+
+@pytest.mark.parametrize(
+    ("source", "flags", "key", "reason"),
+    [
+        pytest.param(
+            "[Crawl]\nmax_depth = 0\nconcurrency = {decimal}\n",
+            ("--concurrency", "5"),
+            "crawl.concurrency",
+            r"(?:Input should be less than or equal to|Must be at most) 50[.!]?",
+            id="explicit-default",
+        ),
+        pytest.param(
+            "[Crawl]\nmax_depth = {decimal}\nconcurrency = 0\n",
+            ("--max-depth", "0"),
+            "crawl.concurrency",
+            r"(?:Input should be greater than or equal to|Must be at least) 1[.!]?",
+            id="valid-depth-override-keeps-other-errors",
+        ),
+        pytest.param(
+            "[Crawl]\nmax_depth = 0\n[crawl]\nmax_depth = {decimal}\n",
+            (),
+            "crawl",
+            r"Settings tables \[Crawl\] and \[crawl\] differ only in letter case\.",
+            id="shadowed-table",
+        ),
+    ],
+)
+def test_a_wide_decimal_cannot_hide_invalid_settings(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    source: str,
+    flags: tuple[str, ...],
+    key: str,
+    reason: str,
+) -> None:
+    settings = temp_workspace.root / "openlinx.toml"
+    settings.write_text(source.format(decimal="9" * 4301), encoding="utf-8")
+    server = fixture_site(Site(routes={"/": Page(body="<p>A Page.</p>")}))
+    env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "640"}
+
+    result = run_cli_process("crawl", server.url("/"), *flags, env=env)
+
+    assert result.exit_code == 3
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert error["level"] == "error"
+    assert error["code"] == "settings_invalid"
+    assert error["details"]["file"] == str(settings.resolve())
+    (problem,) = error["details"]["errors"]
+    assert_setting_problem(problem, key, re.compile(reason))
+    assert list(temp_workspace.root.iterdir()) == [settings]
+    assert server.requests == ()
 
 
 @pytest.mark.slow

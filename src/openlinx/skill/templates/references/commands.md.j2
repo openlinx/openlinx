@@ -1,0 +1,17 @@
+# Commands
+
+{% for entry in commands %}
+## {{ command }} {{ entry.name }}
+
+{{ entry.description }}
+
+Output `{{ entry.output }}`. Formats `{{ entry.formats | join("`, `") }}`.
+
+{% for argument in entry.arguments %}
+- Argument `{{ argument.name }}` ({{ argument.type }}, {{ "required" if argument.required else "optional" }}{% if argument.variadic %}, repeatable{% endif %}). {{ argument.description or "" }}
+{% endfor %}
+{% for option in entry.options %}
+- `{{ option.name }}`{% if option.short %} (`{{ option.short }}`){% endif %} ({{ option.type }}{% if option.multiple %}, repeatable{% endif %}). Default `{{ option.default | tojson }}`. {% if option.choices %}Accepted values `{{ option.choices | join("`, `") }}`. {% endif %}{% if option.min is not none %}Minimum `{{ option.min }}`. {% endif %}{% if option.max is not none %}Maximum `{{ option.max }}`. {% endif %}{{ option.description or "" }}
+{% endfor %}
+
+{% endfor %}

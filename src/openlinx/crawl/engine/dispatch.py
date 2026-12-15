@@ -12,13 +12,13 @@ from openlinx.crawl.engine.crawl_warnings import url_limit_reached
 from openlinx.crawl.engine.http_versions import HttpVersions
 from openlinx.crawl.engine.outcomes import Outcomes
 from openlinx.crawl.engine.pause import CountedUrl, NetworkPause, PauseEnd, Redispatch
-from openlinx.crawl.engine.progress import UrlCounters, report_progress
+from openlinx.crawl.engine.progress import RunActivity, UrlCounters, report_progress
 from openlinx.crawl.engine.seed_chain import SeedChain, end_seed_chain
 from openlinx.crawl.engine.stop import StopGrace
 from openlinx.crawl.engine.tasks import Run, TaskFailure
 from openlinx.crawl.engine.units import unit_of, via_resource
 from openlinx.crawl.fetch.fetcher import ProbesHttpVersion
-from openlinx.crawl.fetch.politeness import RateGate, RequestLimits, global_cap
+from openlinx.crawl.fetch.politeness import RateGate, global_cap
 from openlinx.crawl.fetch.requester import Requester, RequestRate, watchdog_seconds
 from openlinx.crawl.robots.loader import RobotsLoader
 from openlinx.crawl.scope import ScopeDecision
@@ -40,6 +40,8 @@ _ABOVE_NO_DEPTH = -1
 # Clock seconds that the requests in flight at a stop may still take.
 STOP_GRACE_SECONDS = 10
 
+type _Started = Literal["go_on", "stopped", "limit", "host_full"]
+
 
 async def run_crawl(
     context: CrawlContext,
@@ -47,14 +49,12 @@ async def run_crawl(
     counters: UrlCounters,
     request_rate: RequestRate,
     started: float,
+    activity: RunActivity,
 ) -> None:
     seed_chain = SeedChain(context.planned_scope, seed)
     concurrency = context.settings.concurrency
     cap = global_cap(concurrency)
-    # The URLs a continued Crawl fetched before count toward its limit.
-    limits = RequestLimits(
-        cap, context.pages.backlog, context.settings.max_urls, started=counters.tally.fetched
-    )
+    limits = activity.limits
     gate = RateGate(context.clock, context.settings.rate)
 
     fetcher = context.fetcher
@@ -114,10 +114,13 @@ async def run_crawl(
         warnings=context.warnings,
         resumed=resumed,
         track=lambda task: task_failure.track(side_tasks, task),
+        report_pause=activity.report_pause,
     )
     run = Run(
         context=context,
-        outcomes=Outcomes(context.writer, context.warnings, context.stop, counters),
+        outcomes=Outcomes(
+            context.writer, context.warnings, context.stop, counters, secrets=context.secrets
+        ),
         limits=limits,
         requester=requester,
         robots=robots,
@@ -165,6 +168,8 @@ async def run_crawl(
                 # to them, at a depth the frontier has passed: once every checked URL has ended,
                 # and every outcome, so that no URL whose unit failed is still queued, the queue
                 # is read from the top.
+                while not await _ended_or_refused(run, run.task_failure.checked_urls):
+                    await _stop_at_url_limit(run, set())
                 await _wait_out(run, run.task_failure.checked_urls)
                 if _stopping(run):
                     break
@@ -213,13 +218,8 @@ async def _crawl_depth(run: Run, depth: int) -> None:
         while True:
             dispatched = await _start_depth(run, depth, running, checked_in_flight)
             if run.limits.limit_reached() is not None:
-                await _wait_for_the_pause_count(run, running)
-                # Read again: counts given back meanwhile take the refusal back.
-                if run.limits.limit_reached() is not None:
-                    # The URL limit is a stop: what has started gets the grace, and nothing more
-                    # starts.
-                    run.context.stop.set("max_urls")
-                else:
+                await _stop_at_url_limit(run, running)
+                if run.limits.limit_reached() is None:
                     # The URLs it refused are queued at this depth: another pass reads them.
                     dispatched = True
             if not _stopping(run) and not await _ended_or_refused(run, running):
@@ -242,28 +242,73 @@ async def _start_depth(
     # The cursor of this pass: a URL in flight is never read twice.
     after = 0
     while limits.limit_reached() is None:
-        started = await _start_again(run, running, checked_in_flight)
-        if started == "stopped":
+        task_ended = limits.watch_host_room()
+        started, _ = await _start_again(run, running, checked_in_flight)
+        if started in {"stopped", "limit"}:
             return dispatched
         batch = await context.writer.run_async(
             queued_batch(depth, after, _FRONTIER_BATCH, context.settings.max_redirects)
         )
-        if started == "limit" or not batch:
+        if not batch:
+            if started == "host_full" and await _wait_for_task_end(run, task_ended):
+                continue
             return dispatched
+        after = batch[-1].id
+        started, attempted = await _start_batch(run, batch, running, checked_in_flight)
+        dispatched |= attempted
+        if started != "go_on":
+            return dispatched
+    return dispatched
+
+
+async def _start_batch(
+    run: Run,
+    batch: Sequence[QueuedUrl],
+    running: set[asyncio.Task[None]],
+    checked_in_flight: set[int],
+) -> tuple[_Started, bool]:
+    dispatched = False
+    while batch:
+        task_ended = run.limits.watch_host_room()
+        deferred: list[QueuedUrl] = []
+        deferred_hosts: set[str | None] = set()
         for queued in batch:
             # A URL whose unit failed is still queued until its fallback is in.
             if queued.id in checked_in_flight or run.outcomes.is_pending(queued.id):
                 continue
             if not run.redispatch.claim(queued.id):
                 continue
-            started = await _start_again(run, running, checked_in_flight)
-            if started == "go_on":
-                started = await _start(run, queued, running, checked_in_flight)
-                dispatched = True
+            started, recovery_hosts = await _start_again(run, running, checked_in_flight)
+            if started in {"stopped", "limit"}:
+                return started, dispatched
+            # Host room can open while recovery is dispatching another host. Keep it
+            # for the older URL on the next pass, as with URLs deferred within this batch.
+            deferred_hosts.update(recovery_hosts)
+            started = await _start(run, queued, running, checked_in_flight, deferred_hosts)
+            if started == "host_full":
+                # Keep only this batch in memory. A saturated host leaves room for
+                # other hosts in the batch to start before the dispatcher waits.
+                deferred.append(queued)
+                continue
+            dispatched = True
             if started != "go_on":
-                return dispatched
-        after = batch[-1].id
-    return dispatched
+                return started, dispatched
+        if deferred and not await _wait_for_task_end(run, task_ended):
+            return "stopped", dispatched
+        batch = deferred
+    return "go_on", dispatched
+
+
+async def _wait_for_task_end(run: Run, task_ended: asyncio.Event) -> bool:
+    await first_of(task_ended.wait(), run.context.stop.wait(), run.limits.refused())
+    return not _stopping(run) and run.limits.limit_reached() is None
+
+
+async def _stop_at_url_limit(run: Run, running: set[asyncio.Task[None]]) -> None:
+    await _wait_for_the_pause_count(run, running)
+    # Counts given back meanwhile take the refusal back. Otherwise the stop starts the grace.
+    if run.limits.limit_reached() is not None:
+        run.context.stop.set("max_urls")
 
 
 async def _wait_for_the_pause_count(run: Run, running: set[asyncio.Task[None]]) -> None:
@@ -291,9 +336,11 @@ async def _ended_or_refused(run: Run, tasks: set[asyncio.Task[None]]) -> bool:
     refuses a URL inside one of them, so the depth's loop decides the refusal at once, wherever
     it was waiting."""
     limits, stop, failure = run.limits, run.context.stop, run.task_failure
-    while tasks and not stop.is_set and not failure.is_set:
+    while not stop.is_set and not failure.is_set:
         if limits.limit_reached() is not None:
             return False
+        if not tasks:
+            break
         await first_of(stop.wait(), limits.refused(), wake_on=tasks)
     return True
 
@@ -313,38 +360,59 @@ async def _wait_out(run: Run, tasks: set[asyncio.Task[None]]) -> None:
             break
 
 
-type _Started = Literal["go_on", "stopped", "limit"]
-
-
 async def _start_again(
     run: Run, running: set[asyncio.Task[None]], checked_in_flight: set[int]
-) -> _Started:
-    """Dispatches what a network pause re-queued or left queued, ahead of the frontier read,
-    each at the depth it was found at."""
+) -> tuple[_Started, set[str | None]]:
+    """Dispatches what a network pause re-queued or left queued at its original depth.
+    Returns the hosts whose URLs stay on the redispatch list so they keep their place."""
     urls = run.redispatch.take()
+    result: _Started = "go_on"
+    deferred_hosts: set[str | None] = set()
     for index, queued in enumerate(urls):
-        started = await _start(run, queued, running, checked_in_flight)
-        if started != "go_on":
+        started = await _start(run, queued, running, checked_in_flight, deferred_hosts)
+        if started == "host_full":
+            run.redispatch.put_back((queued,))
+            result = started
+        elif started != "go_on":
             run.redispatch.put_back(urls[index:])
-            return started
-    return "go_on"
+            return started, deferred_hosts
+    return result, deferred_hosts
 
 
 async def _start(
-    run: Run, queued: QueuedUrl, running: set[asyncio.Task[None]], checked_in_flight: set[int]
+    run: Run,
+    queued: QueuedUrl,
+    running: set[asyncio.Task[None]],
+    checked_in_flight: set[int],
+    deferred_hosts: set[str | None],
 ) -> _Started:
-    context, limits = run.context, run.limits
-    if not await _reserve_task(run):
+    limits = run.limits
+    if _stopping(run):
         return "stopped"
-    if context.stop.is_set or run.task_failure.is_set:
-        limits.task_ended()
+    host = limits.task_host(queued.url)
+    # Room can open while another host is dispatched. Give it to the earlier URL on the
+    # next pass instead of letting a later URL on the same host take it in this pass.
+    if host in deferred_hosts or limits.host_full(host):
+        deferred_hosts.add(host)
+        return "host_full"
+    # A full task window may contain hanging requests; stop waiting for room when a stop starts.
+    reserved = await first_of(limits.reserve_task(queued.url), run.context.stop.wait())
+    if reserved.cancelled():
+        return "stopped"
+    if not reserved.result():
+        deferred_hosts.add(host)
+        return "host_full"
+    if _stopping(run):
+        limits.task_ended(queued.url)
         return "stopped"
     if limits.limit_reached() is not None:
-        limits.task_ended()
+        limits.task_ended(queued.url)
         return "limit"
     in_chain = run.seed_chain.holds(queued)
     decision = run.seed_chain.decide(queued.url, in_chain=in_chain)
     task = asyncio.create_task(_crawl_url(run, queued, decision))
+    # A cancellation before the coroutine first runs must also return its capacity.
+    task.add_done_callback(lambda _: limits.task_ended(queued.url))
     # A checked URL never holds the barrier; the sweep in run_crawl reads what one
     # finds after its depth has closed. The chain's last URL closes it before depth 0 ends,
     # even a checked one, such as a URL off the Seed's site or its folder.
@@ -357,13 +425,6 @@ async def _start(
     else:
         run.task_failure.track(running, task)
     return "go_on"
-
-
-async def _reserve_task(run: Run) -> bool:
-    """Room for a URL's task, or False once the Crawl stops: the tasks that fill the bound may
-    wait for a host's slot that a hanging request holds, and the grace must not wait for it."""
-    reserved = await first_of(run.limits.reserve_task(), run.context.stop.wait())
-    return not reserved.cancelled()
 
 
 async def _cancel_all(tasks: set[asyncio.Task[None]]) -> None:
@@ -394,14 +455,11 @@ def _discard(ids: set[int], url_id: int, _: object) -> None:
 
 
 async def _crawl_url(run: Run, queued: QueuedUrl, decision: ScopeDecision) -> None:
-    try:
-        recorded = await unit_of(run, queued, decision)
-        # The task ends at submit; its outcome arrives at commit (020-add-crawl-core D2).
-        if recorded is not None:
-            await run.outcomes.submit(recorded)
-        else:
-            # Still queued: one the re-dispatch list owns waits there, since no frontier read
-            # dispatches it again.
-            run.redispatch.put_back([queued])
-    finally:
-        run.limits.task_ended()
+    recorded = await unit_of(run, queued, decision)
+    # The task ends at submit; its outcome arrives at commit (020-add-crawl-core D2).
+    if recorded is not None:
+        await run.outcomes.submit(recorded)
+    else:
+        # Still queued: one the re-dispatch list owns waits there, since no frontier read
+        # dispatches it again.
+        run.redispatch.put_back([queued])

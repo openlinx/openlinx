@@ -13,19 +13,43 @@ from tests.support.workspace import TempWorkspace
 
 # 1e-310 is above 0, but its interval 1/rate is not finite.
 _NOT_RATES = ["0", "-1", "nan", "inf", "1e-310"]
-_RATES = ["0.5", "2"]
+_RATES = ["0.5", "2", "50"]
 
 
-@pytest.mark.parametrize("rate", _NOT_RATES)
+@pytest.mark.parametrize(("command", "setting"), [("crawl", "crawl.rate"), ("resume", None)])
+def test_rate_option_is_described_in_help_and_commands(command: str, setting: str | None) -> None:
+    help_reply = run_cli(command, "--help")
+    assert (help_reply.exit_code, help_reply.stderr) == (0, b"")
+    assert b"--rate" in help_reply.stdout
+
+    commands = run_cli("commands")
+    assert commands.exit_code == 0, commands.stderr
+    entry = next(entry for entry in commands.json()["commands"] if entry["name"] == command)
+    rate = next(option for option in entry["options"] if option["name"] == "--rate")
+    assert tuple(rate[key] for key in ("type", "default", "min", "max", "setting")) == (
+        "number",
+        None,
+        None,
+        None,
+        setting,
+    )
+
+
+@pytest.mark.parametrize(
+    ("args", "subject"),
+    [(("crawl", "http://127.0.0.1:1/"), "--rate"), (("resume",), "crawl.rate")],
+    ids=["crawl", "resume"],
+)
+@pytest.mark.parametrize("rate", [*_NOT_RATES, "not-a-number"])
 def test_a_rate_that_is_not_a_finite_number_above_zero_is_rejected(
-    temp_workspace: TempWorkspace, rate: str
+    temp_workspace: TempWorkspace, rate: str, args: tuple[str, ...], subject: str
 ) -> None:
-    result = run_cli("crawl", "http://site.test/", f"--rate={rate}")
+    result = run_cli(*args, f"--rate={rate}")
 
-    assert (
-        result.exit_code,
-        [(error["code"], "--rate" in error["message"]) for error in result.errors()],
-    ) == (2, [("invalid_value", True)])
+    assert (result.exit_code, result.stdout) == (2, b"")
+    [error] = result.errors()
+    assert (error["code"], error["details"]) == ("invalid_value", {"key": "crawl.rate"})
+    assert subject in error["message"]
 
 
 @pytest.mark.parametrize("rate", [*_NOT_RATES, "true"])

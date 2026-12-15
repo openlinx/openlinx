@@ -62,7 +62,10 @@ async def test_the_fetcher_never_holds_a_cookie_value(fixture_site: StartSite) -
             {
                 "/": Page(
                     body="<title>Your basket</title>",
-                    headers=[("Set-Cookie", "sid=abc123; Path=/; HttpOnly")],
+                    headers=[
+                        ("Set-Cookie", "sid=abc123; Path=/; HttpOnly"),
+                        ("Set-Cookie", "a=first-witness; Path=/, b=second-witness; Secure"),
+                    ],
                 )
             }
         )
@@ -79,7 +82,8 @@ async def test_the_fetcher_never_holds_a_cookie_value(fixture_site: StartSite) -
 
     assert isinstance(result, FetchResult)
     assert [value for name, value in result.headers if name == "Set-Cookie"] == [
-        "sid=***; Path=/; HttpOnly"
+        "sid=***; Path=/; HttpOnly",
+        "a=***; Path=/, b=***; Secure",
     ]
 
 

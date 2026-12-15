@@ -3,12 +3,13 @@
 import re
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from string import ascii_lowercase, ascii_uppercase
 from typing import TypeGuard
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from openlinx.crawl.pages.decoding import query_codec
-from openlinx.crawl.pages.refresh import refresh_url
+from openlinx.crawl.pages.refresh import META_REFRESH_SELECTOR, refresh_url
 from openlinx.crawl.references import (
     C0_OR_SPACE,
     DiscoveredLink,
@@ -17,10 +18,18 @@ from openlinx.crawl.references import (
     resolve_reference,
 )
 from openlinx.crawl.urls import NormalizedUrl
-from openlinx.store.records import LINK_TYPES, DeclaredIn, LinkAttribute, LinkElement, LinkType
+from openlinx.store.records import (
+    LINK_TYPES,
+    RESOURCE_LINK_TYPES,
+    DeclaredIn,
+    LinkAttribute,
+    LinkElement,
+    LinkType,
+)
 
 type _Reference = tuple[LinkType, str, str]
 
+_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 _ASCII_TOKEN = re.compile(r"[^\t\n\x0c\r ]+")
 # Elements with one URL attribute; link, img, video, source and track have rules of their own.
 _SINGLE_REFERENCES: Mapping[str, tuple[LinkType, str]] = {
@@ -54,10 +63,11 @@ _ELEMENTS = (
     + ", ".join(
         [
             _NOSCRIPT_ELEMENTS,
+            META_REFRESH_SELECTOR,
             *(
                 f"{tag}[{attribute}]:not(noscript {tag})"
                 for tag, attribute in sorted(_SOURCE_PAIRS)
-                if tag in {"link", "meta"}
+                if tag == "link"
             ),
             "noscript",
         ]
@@ -95,8 +105,8 @@ def parse_html(text: str) -> LexborHTMLParser:
 
 
 def rel_tokens(rel: str) -> tuple[str, ...]:
-    """HTML and RFC 8288 compare them without ASCII case."""
-    return tuple(_ASCII_TOKEN.findall(rel.lower()))
+    """Split at ASCII whitespace and fold only ASCII letters."""
+    return tuple(_ASCII_TOKEN.findall(rel.translate(_ASCII_LOWER)))
 
 
 def base_url(tree: LexborHTMLParser, url: NormalizedUrl, encoding: str) -> str:
@@ -285,10 +295,9 @@ def _references(
 ) -> Iterator[_Reference]:
     match tag:
         case "meta":
-            if (attributes.get("http-equiv") or "").lower() == "refresh":
-                raw = refresh_url(attributes.get("content") or "")
-                if raw is not None:
-                    yield "meta_refresh", "content", raw
+            raw = refresh_url(attributes.get("content") or "")
+            if raw is not None:
+                yield "meta_refresh", "content", raw
         case "link":
             link_type = _link_type(rel, attributes)
             if link_type is not None:
@@ -322,8 +331,13 @@ def _from_attribute(
     link_type: LinkType, attribute: str, attributes: Mapping[str, str | None]
 ) -> Iterator[_Reference]:
     raw = attributes.get(attribute)
-    # An empty href links to the Page itself; an empty src, data or poster names no file.
-    if raw is not None and (link_type == "hyperlink" or raw.strip(C0_OR_SPACE)):
+    if raw is None:
+        if attribute not in attributes:
+            return
+        # Lexbor represents an attribute written without a value as None.
+        raw = ""
+    # Empty Resource references name no file, including stylesheets with href.
+    if (attribute == "href" and link_type not in RESOURCE_LINK_TYPES) or raw.strip(C0_OR_SPACE):
         yield link_type, attribute, raw
 
 

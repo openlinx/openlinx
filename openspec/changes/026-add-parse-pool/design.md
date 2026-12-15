@@ -19,7 +19,7 @@ See proposal.md (Why) for the motivation. The approach is shaped by these constr
 ## Goals / Non-Goals
 
 **Goals:**
-- Measure first: a baseline of the in-process executor at ~500k URLs, before any pool code.
+- Compare the in-process executor with the pool on the seeded 10k HTTP release fixture. Repeat both at ~500k URLs after v0.1.
 - The same page preparation and extractor code runs in workers, unchanged, and behaves identically on every OS.
 - Bounded memory, crash containment, and a clean shutdown.
 
@@ -31,9 +31,9 @@ See proposal.md (Why) for the motivation. The approach is shaped by these constr
 
 ### D1. Own `spawn` worker processes behind `020`'s seam
 - **The workers:** `n` processes started with `multiprocessing.get_context("spawn")`, each with its own pipe, that prepare one Page at a time.
-- **Their number:** `n = max(1, cores − 2)`, the verdict of the writer prototype of 2026-10-11 on the maintainer's laptop (8 physical cores, 6 workers). `cores` is `psutil.cpu_count(logical=False)`, or `os.cpu_count() // 2` when psutil cannot tell, capped by `os.process_cpu_count()` where Python has it (3.13 and later), so a container's CPU limit counts. `psutil` is a runtime dependency imported inside `openlinx.crawl.parse_pool`, never on the startup path (`tests/cli/test_startup.py`). The re-run after `080` sweeps smaller counts and may lower the default (D6).
+- **Their number:** `n = max(1, cores − 2)`, the verdict of the writer prototype of 2026-10-11 on the maintainer's laptop (8 physical cores, 6 workers). `cores` is `psutil.cpu_count(logical=False)`, or `os.cpu_count() // 2` when psutil cannot tell, capped by `os.process_cpu_count()` where Python has it (3.13 and later), so a container's CPU limit counts. `psutil` is a runtime dependency imported inside `openlinx.crawl.parse_pool`, never on the startup path (`tests/cli/test_startup.py`). The post-release re-run at ~500k URLs sweeps smaller counts and may lower the default (D6).
 - **The pool executor** implements `020`'s `PageExecutor.prepare(url, response)`: it hands the URL and its response to an idle worker, or queues it until one is idle, and awaits the page-preparation record. One thread of the crawl process waits on every worker's pipe and process sentinel with `multiprocessing.connection.wait`, with a timeout at the nearest deadline (D8), and resolves the awaiting futures on the event loop. The engine and the extractors do not change.
-- **The settings snapshot (`PageSettings`) and the registered extractors** (by reference) are the arguments a worker starts with, so they reach each worker once. A work item is then only the fetched response, so the snapshot is never pickled once per response. The worker's loop keeps them in local variables for its life, so the worker module holds no state. Each worker sets SIGINT to ignored (SIGBREAK too, on Windows) when it starts.
+- **The settings snapshot (`PageSettings`) and the registered extractors** (by reference) are the arguments a worker starts with, so they reach each worker once. A work item is then only the fetched response, so the snapshot is never pickled once per response. The worker's loop keeps them in local variables for its life, so the worker module holds no state. POSIX workers ignore SIGINT. Windows children are isolated from the Crawl's console at creation (D5).
   - *Alternative:* `functools.partial(prepare, snapshot)` per submit. It pickles the snapshot, its compiled patterns and the extractor list with every response. Rejected.
 - **Why own workers rather than `concurrent.futures.ProcessPoolExecutor`:** the executor knows which worker holds which Page and since when, so it can end exactly the worker over its deadline (D8) and charge a crash to exactly one URL (D3).
   - *Alternative:* `ProcessPoolExecutor`, recreated after a crash or a deadline. It needs less code of ours, but it cannot end one worker (3.14's `kill_workers()` ends them all), so every timeout would end every worker and resubmit their Pages, paying about 1 second of `spawn` on Windows each time; it marks a future as running when the item enters its call queue, not when a worker takes it, so a deadline could not start at the take; and one dead worker fails every pending future, which needs a serial phase to find the culprit. Rejected: the code it saves moves into workarounds.
@@ -55,34 +55,33 @@ Each crash therefore costs one URL and one worker start.
 - *Alternative:* recording every Page in flight as `worker_crashed`, as a broken `ProcessPoolExecutor` would. That punishes innocent URLs. Rejected.
 
 ### D4. Shutdown
-- **Normal end and stop:** on a normal end, and on a stop (an interrupt, or `060`'s stop request), the engine stops submitting and waits for the Pages in flight, as part of the grace period `020`'s `StopSignal` gives requests in flight. The executor then sends each worker a stop message and joins it. A worker still preparing a Page when the grace period ends is killed, and that URL stays `queued`, as `020` leaves a request cancelled before its submit. Workers ignore SIGINT, so a console Ctrl+C reaches only the crawl process, which ends the workers in order.
-- **A second interrupt,** which calls `os._exit(130)` in `020`: the workers see their pipe close and exit. The spec gives them 10 seconds.
+- **Normal end and stop:** on a normal end, and on a stop (an interrupt, or `060`'s stop request), the engine stops submitting and waits for the Pages in flight, as part of the grace period `020`'s `StopSignal` gives requests in flight. The executor then closes the workers' work sockets and joins the workers. A worker still preparing a Page when the grace period ends is killed, and that URL stays `queued`, as `020` leaves a request cancelled before its submit. The Crawl handles the interrupt and ends the workers in order.
+- **A second interrupt** can end the Crawl process immediately. On POSIX the guardian observes the owner's exit independently of the work channels and ends the workers. On Windows the owner's Job handles close (D5). The spec gives the children 10 seconds after the Crawl exits.
 
 ### D5. Windows consoles
-`multiprocessing` creates its children with no creation flags, so they attach to their parent's console, and a console-less parent is the only way to get new windows.
-- **A console-less parent** is a DETACHED_PROCESS: each child would get a visible console window.
-- `060` therefore uses CREATE_NO_WINDOW, whose hidden console the workers inherit.
-- This change pins that behaviour with a Windows scenario, whose test starts the crawler under CREATE_NO_WINDOW itself.
+- **Window and interrupt isolation:** the guardian, initial workers and replacements start with `CREATE_NO_WINDOW`, outside the Crawl's console. A console-wide Ctrl+Break reaches every process group attached to that console, so a separate process group alone leaves children exposed to broadcasts during bootstrap. The foreground Crawl handles both targeted and broadcast Ctrl+Break. `060` also uses `CREATE_NO_WINDOW` for the background Crawl itself.
+- **Ownership from creation:** `CreateProcessW` assigns each child to a kill-on-close Job through `PROC_THREAD_ATTRIBUTE_JOB_LIST`. The owner holds the Job handle, so abrupt owner exit terminates the child even before Python reads the bootstrap data. The launcher passes only its selected bootstrap handles and standard streams. File and pipe streams stay usable, and missing or console-backed streams use the null device.
+- **Native checks:** enumerate visible child windows for a Crawl without a visible console. While bootstrapping the guardian, an initial worker or a replacement, verify console membership and redirected streams, exercise targeted and broadcast Ctrl+Break, and check child termination on abrupt owner exit as well as an orderly stop.
 
-### D6. The ~500k benchmark, first
-- **The script:** `scripts/crawl_500k.py`, next to `scripts/writer_throughput.py`, generates a synthetic site of 500,000 linked pages from a template served by the fixture harness, and crawls it with no `--max-urls` limit.
+### D6. The 10k HTTP release fixture and post-release scale measurements
+- **The script:** `scripts/crawl_500k.py`, next to `scripts/writer_throughput.py`, generates a synthetic site of a specified size (10,000 Pages for release qualification and 500,000 for the post-release run) from a template served by the fixture harness, and crawls it with no `--max-urls` limit.
 - **The site is seeded:** one seed gives the same pages, Links and faults on every run, and the script records how many Pages carry each injected fault and each Issue of `040`'s v0.1 Rules, so a run is checked by counts, not only timed. An option adds a response latency per request.
 - **A direct mode** writes the same site into a crawl file through the store's units, with no HTTP, so `040`'s Rule queries and `050`'s `summary` can be measured on 500k URLs in minutes instead of hours.
 - **A soak test too** (ROADMAP, Robustness rule): the site injects a share of the hostile fixtures' faults, including deeply nested `<div>` Pages over the deadline (D8) and Pages that end their worker, and a run passes only if it ends with no crash, flat memory, and every URL accounted for in `urls`.
 - **What it records:** URLs per second, peak memory of the crawl process and of each worker, machine-wide CPU and clock frequency, the crawl file's size with each table's share, the WAL peak, and the share of the crawl process's CPU time spent in page preparation.
 - **Where it runs:** by hand, on a stated machine, never in CI or `scripts/check.py` (`docs/benchmarks.md`).
 - **The runs:**
-  - the baseline, against `020`'s in-process executor, before any pool code (task 1.2); it leaves out the Pages over the deadline and those that end their worker, which the in-process executor cannot contain
+  - the v0.1 baseline, against `020`'s in-process executor on the 10k HTTP fixture (task 1.2); it leaves out the Pages over the deadline and those that end their worker, which the in-process executor cannot contain
   - the crawl-file layout variants the store benchmark of 2026-10-10 left out (task 1.3, ROADMAP 026): the `links` layout, unless `030`'s task 10.1 has chosen it already, by 10.1's four layouts and decision rule, so that whichever runs first settles it once; a 16 KB page size; a zstd dictionary for stored HTML; and the WAL size of a ~100k-Page run without a concurrent reader
   - with the pool, next to the baseline (task 5.1), with these variants, each against the same run without it (decided 2026-10-14: measured here, not built in `020`):
     - a bounded `url` → id LRU cache in the writer (for example 50,000 entries, cleared when a batch rolls back), which skips the `urls_url` lookup for the navigation and footer Links every Page repeats. If it wins, `030`'s group 10 builds it, sharing the writer's rollback hook of `030`'s task 10.2 (ruled 2026-10-14)
     - in the link extractor: a cheap `//` check before `urlsplit`, skipping `urljoin` for an absolute reference already in `020`'s `NORMAL_FORM`, and `gc=False` on `DiscoveredLink`
-  - **after `080`**, on the full v0.1 pipeline (ROADMAP, Build order), with the same script: it sweeps the worker count up to physical cores − 2 and keeps the count that gives the most Pages/s while the writer is never short of CPU; reports `response_headers`' share of the file, which over 10% limits that table to Internal URLs; and measures `040`'s live Issues during the Crawl (`040` D16: the full list under 30 s, `page <url>` under 1 s) and their effect on WAL checkpoints.
+  - **after publication**, repeat the in-process baseline and pool run at ~500k URLs on the full pipeline (ROADMAP, Build order), with the same script: it sweeps the worker count up to physical cores − 2 and keeps the count that gives the most Pages/s while the writer is never short of CPU; reports `response_headers`' share of the file, which over 10% limits that table to Internal URLs; and measures `040`'s live Issues during the Crawl (`040` D16: the full list under 30 s, `page <url>` under 1 s) and their effect on WAL checkpoints.
 - **Method:** runs of variants are interleaved and the minimum is kept, each stage starts from a fresh crawl file, counts are preferred to wall time, and the rows of retracted runs stay in `docs/benchmarks.md`. The maintainer's laptop varies by up to half between runs made at different times, and its absolute numbers by about six times with its CPU state, so the script records and pins that state (power plan, clock frequency) for every run.
 - **Results:** recorded in `docs/benchmarks.md`, with the machine and the commit, so later changes can compare.
 
 ### D7. The benchmark sizes the pool; it does not gate it
-- The pool is built in groups 2–4 whatever the baseline shows (the user's decision of 2026-10-11). The baseline is the number the pool is compared with, and the re-run after `080` sizes it (D6).
+- The pool is built in groups 2–4 whatever the baseline shows (the user's decision of 2026-10-11). The baseline is the number the pool is compared with, and the post-release worker-count sweep tunes it (D6).
 - *Alternative:* the earlier draft's gate, building the pool only if the baseline showed page preparation as the bottleneck. Rejected by the user's decision: in the writer prototype, preparing one Page in the loop took about 26 ms, which alone caps a Crawl at a few dozen Pages per second, and the pool must land before the slice's end-to-end test.
 
 ### D8. A deadline for preparing one Page
@@ -102,7 +101,7 @@ The benchmark (group 1) is a script, not a test seam.
   - the Windows `spawn` scenario
   - worker shutdown after completion and after SIGINT (CTRL_BREAK_EVENT to a new process group on Windows), with child processes listed through `psutil`
   - the Windows console scenario, under CREATE_NO_WINDOW, checked by listing visible top-level windows per process id
-- **New seams or doubles:** none.
+- **Concurrent preparation timeout:** `PoolExecutor` accepts a wait function for the deadline that starts when a worker takes a Page. A test can release one deadline after both workers enter their extractors, so the real pool handles the timeout while a second Page is held in its worker. Readiness, transport and shutdown still use real time. The ordinary timeout scenario also exercises the default real-time preparation deadline.
 
 ## Risks / Trade-offs
 

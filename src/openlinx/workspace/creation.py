@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from openlinx.file_open import create_file_no_follow
 from openlinx.naming import PRODUCT_NAME
 from openlinx.output.codes import WORKSPACE_NOT_WRITABLE
 from openlinx.output.diagnostics import OpenLinxError
@@ -56,6 +57,6 @@ def _folder(path: Path) -> list[Path]:
 def _file(path: Path, content: str) -> list[Path]:
     if path.is_file():
         return []
-    with path.open("xb") as file:
+    with create_file_no_follow(path) as file:
         file.write(content.encode())
     return [path]

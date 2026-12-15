@@ -72,6 +72,34 @@ def test_html_is_decoded_by_the_first_source_that_applies(
     assert (decoded.text, decoded.encoding) == expected
 
 
+@pytest.mark.parametrize(
+    "content_type",
+    ['text/html; charset=""', "text/html; charset=", 'text/html; charset="  "'],
+    ids=["empty-quoted", "empty-token", "blank-quoted"],
+)
+def test_empty_http_charset_falls_back_to_meta(content_type: str) -> None:
+    decoded = decode_html(b"<meta charset=windows-1251>\xe9", content_type)
+
+    assert (decoded.text, decoded.encoding) == ("<meta charset=windows-1251>й", "windows-1251")
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        'text/html; note="x; charset=windows-1251; y"; CHARSET = "utf-8"',
+        'text/html; charset=utf-8; note="x; charset=windows-1251; y"',
+        r'text/html; note="x\"; charset=windows-1251; y"; charset=utf-8',
+        'text/html; note="x; charset=windows-1251; y"',
+        'text/html; note="x; charset=windows-1251',
+    ],
+    ids=["note-first", "charset-first", "escaped-quote", "note-only", "unterminated-note"],
+)
+def test_http_charset_is_read_only_at_a_parameter_boundary(content_type: str) -> None:
+    decoded = decode_html(b"\xd0\xb9", content_type)
+
+    assert (decoded.text, decoded.encoding) == ("й", "utf-8")
+
+
 _CONTENT_TYPES = st.none() | st.text() | st.text().map("text/html; charset={}".format)
 
 

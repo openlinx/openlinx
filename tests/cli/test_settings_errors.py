@@ -1,11 +1,17 @@
 """Verify invalid settings name the offending key."""
 
+import errno
+import os
+import re
+import sys
 from pathlib import Path
 
 import pytest
 
+from tests.fixture_site.plugin import StartSite
+from tests.fixture_site.routes import Page, Site
 from tests.support.app import example_app
-from tests.support.cli import run_cli
+from tests.support.cli import CliResult, run_cli, run_cli_process
 from tests.support.settings import UNKNOWN_SETTING_REASON, assert_setting_problem
 from tests.support.workspace import TempWorkspace
 
@@ -55,6 +61,109 @@ def test_a_setting_suggestion_uses_the_aliased_table_name(shop: Path) -> None:
     assert (result.exit_code, error["code"]) == (3, "settings_invalid")
     assert error["details"]["errors"][0]["key"] == "rules.title-too-long.max_char"
     assert error["hint"] == "Did you mean rules.title-too-long.max_chars?"
+
+
+def _assert_setting_suggestions(hint: str, expected: list[tuple[str, str]]) -> None:
+    sentences = re.split(r"(?<=[.?])\s+", hint.strip())
+    assert len(sentences) == len(expected), hint
+    for sentence, (unknown, replacement) in zip(sentences, expected, strict=True):
+        unknown = rf"`?{re.escape(unknown)}`?"
+        replacement = rf"`?{re.escape(replacement)}`?"
+        assert re.fullmatch(
+            rf"(?:For {unknown}, did you mean {replacement}|Replace {unknown} with {replacement})"
+            r"[.?]",
+            sentence,
+        ), sentence
+
+
+def test_setting_suggestion_checks_accept_rewording_and_reject_wrong_advice() -> None:
+    expected = [("rules.title-to-long", "rules.title-too-long")]
+    _assert_setting_suggestions(
+        "Replace `rules.title-to-long` with `rules.title-too-long`.", expected
+    )
+    with pytest.raises(AssertionError):
+        _assert_setting_suggestions("For rules.title-to-long, keep rules.title-too-long.", expected)
+    with pytest.raises(AssertionError):
+        _assert_setting_suggestions(
+            "Replace rules.title-too-long with rules.title-to-long.", expected
+        )
+
+
+@pytest.mark.parametrize(
+    ("reverse", "format_name"), [(False, "json"), (True, "table")], ids=["forward", "reverse"]
+)
+def test_multiple_settings_suggestions_follow_file_order(
+    shop: Path, fixture_site: StartSite, format_name: str, *, reverse: bool
+) -> None:
+    declarations = [
+        (
+            "rules.title-too-long.max_char",
+            "'fixture-private-value'",
+            "rules.title-too-long.max_chars",
+        ),
+        ("rules.title-to-long", "{enabled = true}", "rules.title-too-long"),
+        ("rules.title-too-long.enable", "false", "rules.title-too-long.enabled"),
+        ("rules.title-too-long.xyz", "'fixture-private-value'", None),
+        ("crawl.concurrncy", "2", "crawl.concurrency"),
+    ]
+    if reverse:
+        declarations.reverse()
+    settings = shop / "openlinx.toml"
+    contents = "".join(f"{key} = {value}\n" for key, value, _ in declarations)
+    settings.write_text(contents, encoding="utf-8")
+    server = fixture_site(Site({"/": Page(body="<title>Home</title>")}))
+
+    result = run_cli_process(
+        "crawl", server.url("/"), "--concurrency", "5", "--format", format_name
+    )
+
+    assert result.stdout == b""
+    assert b"fixture-private-value" not in result.stderr
+    (error,) = result.stderr_json_lines()
+    assert set(error) == {"level", "code", "message", "hint", "details"}
+    assert (result.exit_code, error["level"], error["code"]) == (3, "error", "settings_invalid")
+    assert set(error["details"]) == {"file", "errors"}
+    assert error["details"]["file"] == str(settings)
+    for problem, (key, _, _) in zip(error["details"]["errors"], declarations, strict=True):
+        assert_setting_problem(problem, key, UNKNOWN_SETTING_REASON)
+    assert list(shop.iterdir()) == [settings]
+    assert settings.read_text(encoding="utf-8") == contents
+    assert server.requests == ()
+    _assert_setting_suggestions(
+        error["hint"],
+        [(key, replacement) for key, _, replacement in declarations if replacement is not None],
+    )
+
+
+def test_suggestions_also_cover_the_conflicting_root_table(shop: Path) -> None:
+    settings = shop / "openlinx.toml"
+    settings.write_bytes(
+        b"crawl.concurrncy = 2\nCRAWL.max_urs = 2\ncrawl.max_dept = 1\nCRAWL.timout = 1\n"
+    )
+
+    result = run_cli_process("init")
+
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (result.exit_code, error["code"]) == (3, "settings_invalid")
+    assert error["details"]["file"] == str(settings)
+    assert [problem["key"] for problem in error["details"]["errors"]] == [
+        "crawl.concurrncy",
+        "CRAWL",
+        "CRAWL.max_urs",
+        "crawl.max_dept",
+        "CRAWL.timout",
+    ]
+    assert list(shop.iterdir()) == [settings]
+    _assert_setting_suggestions(
+        error["hint"],
+        [
+            ("crawl.concurrncy", "crawl.concurrency"),
+            ("CRAWL.max_urs", "CRAWL.max_urls"),
+            ("crawl.max_dept", "crawl.max_depth"),
+            ("CRAWL.timout", "CRAWL.timeout"),
+        ],
+    )
 
 
 def test_output_flags_have_no_settings_key(shop: Path) -> None:
@@ -122,6 +231,106 @@ def test_a_settings_file_that_is_a_folder_is_invalid_and_nothing_is_created(shop
     result = run_cli("init", app=example_app())
 
     assert (result.exit_code, (shop / ".openlinx").exists()) == (3, False)
+
+
+_READ_DENIED = re.compile(
+    r"(?:permission denied|access (?:is )?denied|no permission to read the file)[.!]?",
+    re.IGNORECASE,
+)
+_EXCESSIVE_TOML_NESTING = re.compile(
+    r"(?:the TOML document is nested too deeply|TOML nesting exceeds the parser's limit)[.!]?",
+    re.IGNORECASE,
+)
+
+
+def _assert_unreadable_settings(result: CliResult, settings: Path) -> None:
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (result.exit_code, error["level"], error["code"]) == (3, "error", "settings_invalid")
+    assert set(error["details"]) == {"file", "errors"}
+    assert error["details"]["file"] == str(settings)
+    (problem,) = error["details"]["errors"]
+    assert set(problem) == {"key", "message"}
+    assert problem["key"] is None
+    assert _READ_DENIED.fullmatch(problem["message"]), problem
+    assert list(settings.parent.iterdir()) == [settings]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX read permissions")
+def test_an_unreadable_settings_file_stops_init(shop: Path) -> None:
+    if sys.platform != "win32" and os.geteuid() == 0:
+        pytest.skip("root ignores file permissions")
+    settings = shop / "openlinx.toml"
+    contents = b"crawl.max_depth = 0\n"
+    settings.write_bytes(contents)
+    mode = settings.stat().st_mode
+    settings.chmod(0)
+    try:
+        # Confirm that this test reaches a real read failure on the file, after a successful stat.
+        assert settings.is_file()
+        with pytest.raises(PermissionError):
+            settings.read_bytes()
+        result = run_cli_process("init", env={**os.environ, "LC_ALL": "C"})
+        _assert_unreadable_settings(result, settings)
+    finally:
+        settings.chmod(mode)
+    assert settings.read_bytes() == contents
+
+
+def test_a_failed_settings_stat_stops_init(shop: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = shop / "openlinx.toml"
+    settings.write_bytes(b"crawl.max_depth = 0\n")
+    stat = Path.stat
+
+    def deny_settings_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == settings:
+            raise PermissionError(errno.EACCES, "Access denied", str(path))
+        return stat(path, follow_symlinks=follow_symlinks)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", deny_settings_stat)
+        result = run_cli("init")
+
+    _assert_unreadable_settings(result, settings)
+
+
+@pytest.mark.parametrize("with_overflow", [False, True], ids=["direct", "decimal-recovery"])
+def test_a_too_deep_toml_array_stops_init(shop: Path, with_overflow: bool) -> None:
+    settings = shop / "openlinx.toml"
+    prefix = f"rules.title-too-long.max_chars = {'9' * 700}\n" if with_overflow else ""
+    depth = sys.getrecursionlimit()
+    contents = f"{prefix}crawl.max_depth = {'[' * depth}0{']' * depth}\n"
+    settings.write_text(contents, encoding="utf-8")
+
+    result = run_cli_process("init", env={**os.environ, "PYTHONINTMAXSTRDIGITS": "640"})
+
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (result.exit_code, error["level"], error["code"]) == (3, "error", "settings_invalid")
+    assert set(error["details"]) == {"file", "errors"}
+    assert error["details"]["file"] == str(settings)
+    (problem,) = error["details"]["errors"]
+    assert set(problem) == {"key", "line", "message"}
+    assert problem["key"] is problem["line"] is None
+    assert _EXCESSIVE_TOML_NESTING.fullmatch(problem["message"]), problem
+    assert list(shop.iterdir()) == [settings]
+    assert settings.read_text(encoding="utf-8") == contents
+
+
+def test_a_shallow_toml_array_reports_the_setting_in_file_order(shop: Path) -> None:
+    settings = shop / "openlinx.toml"
+    settings.write_text("crawl.max_depth = [[0]]\ncrawl.concurrency = 0\n", encoding="utf-8")
+
+    result = run_cli("init")
+
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (result.exit_code, error["code"]) == (3, "settings_invalid")
+    assert [problem["key"] for problem in error["details"]["errors"]] == [
+        "crawl.max_depth",
+        "crawl.concurrency",
+    ]
+    assert list(shop.iterdir()) == [settings]
 
 
 def test_interleaved_rule_settings_keep_their_file_order(shop: Path) -> None:
@@ -214,6 +423,7 @@ def test_error_positions_use_the_spelling_that_supplied_a_root_table(shop: Path)
         b"crawl.max_urls = 20\n"
         b"store.journal_mode = 'invalid'\n"
         b"CRAWL.max_urls = -1\n"
+        b"crawl.check_external = 'invalid'\n"
     )
 
     result = run_cli("init")
@@ -222,9 +432,96 @@ def test_error_positions_use_the_spelling_that_supplied_a_root_table(shop: Path)
     assert (result.exit_code, error["code"]) == (3, "settings_invalid")
     assert [problem["key"] for problem in error["details"]["errors"]] == [
         "crawl.concurrency",
+        "crawl",
         "store.journal_mode",
         "crawl.max_urls",
+        "crawl.check_external",
     ]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["upper-first", "lower-first"])
+def test_root_table_spellings_must_not_collide(shop: Path, reverse: bool) -> None:
+    settings = shop / "openlinx.toml"
+    lines = ["CRAWL.concurrency = 2", "crawl.max_urls = 1"]
+    if reverse:
+        lines.reverse()
+    settings.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    first, second = (line.split(".", 1)[0] for line in lines)
+
+    result = run_cli("init")
+
+    assert result.exit_code == 3, result.stdout
+    assert result.stdout == b""
+    (error,) = result.errors()
+    assert error["code"] == "settings_invalid"
+    assert error["details"] == {
+        "file": str(settings),
+        "errors": [
+            {
+                "key": second,
+                "message": f"Settings tables [{first}] and [{second}] differ only in letter case.",
+            }
+        ],
+    }
+    assert list(shop.iterdir()) == [settings]
+
+
+@pytest.mark.parametrize(
+    ("source", "keys"),
+    [
+        (b"crawl.concurrency = 0\n", ["crawl.concurrency"]),
+        (b"crawl = 4\n", ["crawl"]),
+        (
+            b"store.journal_mode = 'invalid'\ncrawl.concurrency = 0\ncrawl.max_urls = 0\n",
+            ["store.journal_mode", "crawl.concurrency", "crawl.max_urls"],
+        ),
+    ],
+    ids=["value", "table", "file-order"],
+)
+def test_a_flag_cannot_hide_invalid_settings_before_crawl(
+    shop: Path, fixture_site: StartSite, source: bytes, keys: list[str]
+) -> None:
+    settings = shop / "openlinx.toml"
+    settings.write_bytes(source)
+    server = fixture_site(Site({"/": Page(body="<title>Home</title>")}))
+
+    result = run_cli("crawl", server.url("/"), "--concurrency", "5", "--max-urls", "1")
+
+    assert result.exit_code == 3, result.stdout
+    assert result.stdout == b""
+    (error,) = result.errors()
+    assert error["code"] == "settings_invalid"
+    assert error["details"]["file"] == str(settings)
+    assert [problem["key"] for problem in error["details"]["errors"]] == keys
+    assert list(shop.iterdir()) == [settings]
+    assert server.requests == ()
+
+
+def test_a_literal_toml_key_with_a_matching_flag_stays_a_file_error(
+    shop: Path, fixture_site: StartSite
+) -> None:
+    settings = shop / "openlinx.toml"
+    settings.write_bytes(
+        b'crawl.max_urls = 0\n"crawl.concurrency" = 1\ncrawl.concurrency = 2\ncrawl.header = [42]\n'
+    )
+    server = fixture_site(Site({"/": Page(body="<title>Home</title>")}))
+
+    result = run_cli("crawl", server.url("/"), "--concurrency", "5")
+
+    assert result.exit_code == 3, result.stderr_json_lines()
+    assert result.stdout == b""
+    (error,) = result.errors()
+    assert error["code"] == "settings_invalid"
+    assert error["details"]["file"] == str(settings)
+    problems = error["details"]["errors"]
+    assert [problem["key"] for problem in problems] == [
+        "crawl.max_urls",
+        '"crawl.concurrency"',
+        "crawl.header.0",
+    ]
+    assert_setting_problem(problems[1], '"crawl.concurrency"', UNKNOWN_SETTING_REASON)
+    assert list(shop.iterdir()) == [settings]
+    assert server.requests == ()
 
 
 def test_threshold_overflow_is_listed_with_other_settings_errors(shop: Path) -> None:

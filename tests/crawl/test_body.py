@@ -7,6 +7,7 @@ import subprocess
 import tracemalloc
 import zlib
 from collections.abc import AsyncIterator
+from itertools import combinations_with_replacement
 from pathlib import Path
 
 import brotlicffi
@@ -392,6 +393,71 @@ def test_gzip_members_are_decoded_across_chunk_boundaries(chunking: str) -> None
     body = asyncio.run(read_body(_pieces(*pieces), "gzip"))
 
     assert (body.data, body.truncated, body.transferred_bytes) == (b"firstsecond", False, 51)
+
+
+@pytest.mark.parametrize("empty_members", [1, 3])
+async def test_empty_gzip_members_do_not_hide_the_rest_of_the_body(empty_members: int) -> None:
+    first = gzip.compress(b"A", mtime=0)
+    empty = gzip.compress(b"", mtime=0)
+    last = gzip.compress(b"B", mtime=0)
+    packed = first + empty * empty_members + last
+    expected = Body(b"AB", False, 42 + 20 * empty_members)
+
+    for left, right in combinations_with_replacement(range(len(packed) + 1), 2):
+        pieces = _pieces(packed[:left], packed[left:right], packed[right:])
+        assert await read_body(pieces, "gzip") == expected, (left, right)
+    assert await read_body(_chunks(packed, 1), "gzip") == expected
+
+
+async def test_an_incomplete_gzip_member_after_an_empty_one_is_refused() -> None:
+    packed = (
+        gzip.compress(b"A", mtime=0)
+        + gzip.compress(b"", mtime=0)
+        + gzip.compress(b"B", mtime=0)[:-1]
+    )
+
+    for split in range(len(packed) + 1):
+        with pytest.raises(BodyDecodingError):
+            await read_body(_pieces(packed[:split], packed[split:]), "gzip")
+
+
+@pytest.mark.parametrize(("last_size", "truncated"), [(79, False), (80, True)])
+async def test_gzip_counts_output_after_an_empty_member(last_size: int, truncated: bool) -> None:
+    packed = (
+        gzip.compress(b"A", mtime=0)
+        + gzip.compress(b"", mtime=0)
+        + gzip.compress(b"B" * last_size, mtime=0)
+    )
+
+    body = await read_body(_pieces(packed), "gzip", limit=80)
+
+    assert body == Body(b"A" + b"B" * 79, truncated, 65)
+
+
+async def test_empty_gzip_member_does_not_hide_an_intermediate_cap_overrun() -> None:
+    # The outer gzip's last member expands to padding after a small inner gzip body.
+    packed = (
+        gzip.compress(gzip.compress(b"AB", mtime=0), mtime=0)
+        + gzip.compress(b"", mtime=0)
+        + gzip.compress(bytes(128), mtime=0)
+    )
+
+    body = await read_body(_pieces(packed), "gzip, gzip", limit=96)
+
+    assert body == Body(b"AB", True, len(packed))
+
+
+@pytest.mark.parametrize("trailing", [b"\x00", b"\x1f"])
+async def test_gzip_counts_the_wire_even_when_its_trailing_byte_is_ignored(trailing: bytes) -> None:
+    packed = (
+        gzip.compress(b"A", mtime=0)
+        + gzip.compress(b"", mtime=0)
+        + gzip.compress(b"B", mtime=0)
+        + trailing
+    )
+
+    assert await read_body(_pieces(packed), "gzip", limit=62) == Body(b"AB", True, 63)
+    assert await read_body(_pieces(packed), "gzip", limit=63) == Body(b"AB", False, 63)
 
 
 def test_a_gzip_member_after_a_separate_prefix_is_bounded() -> None:

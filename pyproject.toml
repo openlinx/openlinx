@@ -1,7 +1,7 @@
 [project]
 name = "openlinx"
-version = "0.1.0.dev0"
-description = "Agent-first SEO crawler: a CLI and a local MCP server driven by AI agents."
+version = "0.1.0rc1"
+description = "Agent-first SEO crawler CLI."
 readme = "README.md"
 license = "Apache-2.0 AND OFL-1.1-RFN AND Unicode-3.0"
 license-files = ["LICENSE", "licenses/*.txt"]
@@ -12,9 +12,12 @@ dependencies = [
     "brotlicffi>=1.2.1.0",
     "certifi>=2026.10.23",
     "idna>=3.20",
+    "jinja2>=3.1.6",
     "msgspec>=0.22.0",
     "orjson>=3.12.0",
+    "packaging>=26.3",
     "protego>=0.7.0",
+    "psutil>=7.2.2",
     "publicsuffixlist>=1.1.0.20261010",
     "pydantic-settings>=2.15.0",
     "rich>=15.0.0",
@@ -30,7 +33,7 @@ linx = "openlinx.cli.app:main"
 openlinx = "openlinx.cli.app:main"
 
 [build-system]
-requires = ["uv_build>=0.12,<0.13"]
+requires = ["uv_build==0.12.24"]
 build-backend = "uv_build"
 
 [dependency-groups]
@@ -39,15 +42,16 @@ dev = [
     "cryptography>=50.0.2",
     "hypothesis>=6.168.3",
     "mypy>=2.3.1",
-    "packaging>=26.3",
-    "psutil>=7.2.2",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "pytest-cov>=7.1.0",
     "pytest-timeout>=2.4.0",
+    "pyyaml>=6.0.4",
     "ruff>=0.16.9",
     "trustme>=1.2.1",
     "types-psutil>=7.2.2.20260906",
+    "types-pyyaml>=6.0.12.20261206",
+    "uv-build==0.12.24",
 ]
 
 [tool.ruff]

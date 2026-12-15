@@ -141,6 +141,24 @@ def test_a_relative_link_is_resolved_against_the_base_href() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("base", "target"),
+    [
+        ("docs//", "http://site.test/shop/docs//guide"),
+        ("docs//..", "http://site.test/shop/docs/guide"),
+        ("docs//%2E%2e", "http://site.test/shop/docs/guide"),
+        ("https://other.test/docs/..", "https://other.test/guide"),
+    ],
+)
+def test_the_base_path_is_resolved_before_merging_an_html_link(base: str, target: str) -> None:
+    links = _links(
+        f'<base href="{base}"><a href="guide">Guide</a>',
+        NormalizedUrl("http://site.test/shop/page?q=1"),
+    )
+
+    assert [(link.ordinal, link.target) for link in links] == [(1, target)]
+
+
 def test_each_link_comes_with_its_element_and_the_element_that_places_it() -> None:
     # A responsive image, a reference that resolves to nothing, and a tracking pixel in a
     # footer's noscript, whose Link comes from the noscript's text.
@@ -291,6 +309,30 @@ def test_rel_tokens_are_lower_cased_and_nofollow_is_read_from_them() -> None:
     assert [(link.rel, link.nofollow) for link in links] == [
         (("nofollow", "ugc"), True),
         ((), False),
+    ]
+
+
+def test_rel_uses_ascii_case_and_whitespace_in_header_and_html_links() -> None:
+    links = _links_with_headers(
+        '<a href="/blocked" rel=" UGC\tÄBC\u00a0D\nNoFoLLoW  SPONSORED UGC ">Blocked</a>'
+        '<a href="/plain" rel="NoFoLLoW\u00a0X">Plain</a>',
+        (("Link", '</de>; REL="A\u212a\tAlTeRnAtE  NoFoLLoW \u0130"; hreflang="de"'),),
+    )
+
+    assert [
+        (link.ordinal, link.declared_in, link.type, link.rel, link.nofollow, link.requests_target)
+        for link in links
+    ] == [
+        (1, "http_header", "hreflang", ("a\u212a", "alternate", "nofollow", "\u0130"), True, True),
+        (
+            2,
+            "body",
+            "hyperlink",
+            ("ugc", "Äbc\u00a0d", "nofollow", "sponsored", "ugc"),
+            True,
+            False,
+        ),
+        (3, "body", "hyperlink", ("nofollow\u00a0x",), False, True),
     ]
 
 

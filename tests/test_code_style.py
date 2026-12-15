@@ -3,6 +3,7 @@
 import ast
 import re
 import tomllib
+from collections import deque
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,21 +15,13 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 ALLOWED_SUBCLASSES = {("AppGroup", "OpenLinxGroup")}
 
 
-def _is_dataclass(decorator: ast.expr) -> bool:
-    target = decorator.func if isinstance(decorator, ast.Call) else decorator
-    if isinstance(target, ast.Name):
-        return target.id == "dataclass"
-    return (
-        isinstance(target, ast.Attribute)
-        and target.attr == "dataclass"
-        and isinstance(target.value, ast.Name)
-        and target.value.id == "dataclasses"
-    )
+def _is_dataclass(decorator: ast.expr, names: Mapping[str, str]) -> bool:
+    return _decorator_name(decorator, names) == "dataclasses.dataclass"
 
 
-def _sets_frozen(keywords: list[ast.keyword]) -> bool:
+def _sets_true(keywords: list[ast.keyword], name: str) -> bool:
     return any(
-        keyword.arg == "frozen"
+        keyword.arg == name
         and isinstance(keyword.value, ast.Constant)
         and keyword.value.value is True
         for keyword in keywords
@@ -36,7 +29,7 @@ def _sets_frozen(keywords: list[ast.keyword]) -> bool:
 
 
 def _is_frozen(decorator: ast.expr) -> bool:
-    return isinstance(decorator, ast.Call) and _sets_frozen(decorator.keywords)
+    return isinstance(decorator, ast.Call) and _sets_true(decorator.keywords, "frozen")
 
 
 def _base_name(base: ast.expr) -> str | None:
@@ -49,16 +42,16 @@ def _base_name(base: ast.expr) -> str | None:
     return None
 
 
-def _decorator_name(decorator: ast.expr) -> str | None:
+def _decorator_name(decorator: ast.expr, names: Mapping[str, str]) -> str:
     target = decorator.func if isinstance(decorator, ast.Call) else decorator
-    return _base_name(target)
+    return _qualified_name(target, names)
 
 
-def _is_unbounded_memo(decorator: ast.expr) -> bool:
-    name = _decorator_name(decorator)
-    if name == "cache":
+def _is_unbounded_memo(decorator: ast.expr, names: Mapping[str, str]) -> bool:
+    name = _decorator_name(decorator, names)
+    if name == "functools.cache":
         return True
-    if name != "lru_cache":
+    if name != "functools.lru_cache":
         return False
     if not isinstance(decorator, ast.Call):
         return True
@@ -76,13 +69,18 @@ def violations(sources: Mapping[str, str]) -> list[str]:
     own_class_names = {node.name for nodes in classes.values() for node in nodes}
     found = []
     for module, nodes in classes.items():
+        names = _import_bindings(trees[module])
         for node in nodes:
             found += [
                 f"{module}: {node.name} is a dataclass that is not frozen"
                 for decorator in node.decorator_list
-                if _is_dataclass(decorator) and not _is_frozen(decorator)
+                if _is_dataclass(decorator, names) and not _is_frozen(decorator)
             ]
-            if "Struct" in map(_base_name, node.bases) and not _sets_frozen(node.keywords):
+            bases = (
+                _qualified_name(base.value if isinstance(base, ast.Subscript) else base, names)
+                for base in node.bases
+            )
+            if "msgspec.Struct" in bases and not _sets_true(node.keywords, "frozen"):
                 found.append(f"{module}: {node.name} is a Struct that is not frozen")
             found += [
                 f"{module}: {node.name} subclasses {name}"
@@ -93,21 +91,36 @@ def violations(sources: Mapping[str, str]) -> list[str]:
             f"{module}: {node.name} is a memo without an explicit bound"
             for node in ast.walk(trees[module])
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-            and any(map(_is_unbounded_memo, node.decorator_list))
+            and any(_is_unbounded_memo(decorator, names) for decorator in node.decorator_list)
         ]
     return found
 
 
 def test_the_decidable_rules_of_adr_0006_hold_over_src_openlinx() -> None:
-    sources = {
-        path.relative_to(SRC).as_posix(): path.read_text(encoding="utf-8")
-        for path in sorted((SRC / "openlinx").rglob("*.py"))
-    }
-
-    assert violations(sources) == [], (
+    assert violations(_src_sources()) == [], (
         "ADR-0006: give the dataclass or Struct frozen=True, compose instead of subclassing an "
         "own class, and give a memo an explicit maxsize"
     )
+
+
+@pytest.mark.parametrize("record_name", ["_Job", "_Ran"])
+def test_a_writer_batch_record_uses_slots_and_named_fields(record_name: str) -> None:
+    path = SRC / "openlinx/store/writer.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    record = next(
+        (node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == record_name),
+        None,
+    )
+    assert record is not None, f"{path.name}: missing Writer record {record_name}"
+    names = _import_bindings(tree)
+    decorator = next((deco for deco in record.decorator_list if _is_dataclass(deco, names)), None)
+    assert isinstance(decorator, ast.Call), f"{path.name}: configure {record_name}'s dataclass"
+    missing = [
+        f"{option}=True"
+        for option in ("slots", "kw_only")
+        if not _sets_true(decorator.keywords, option)
+    ]
+    assert missing == [], f"ADR-0006: {path.name} {record_name} requires {', '.join(missing)}"
 
 
 def test_a_dataclass_that_is_not_frozen_is_named() -> None:
@@ -160,6 +173,44 @@ class Other(Exception, frozen=False): ...
         "m.py: Keyworded is a Struct that is not frozen",
         "m.py: Thawed is a Struct that is not frozen",
     ]
+
+
+@pytest.mark.parametrize(
+    ("source", "violation"),
+    [
+        ("from dataclasses import dataclass as record\n@record\nclass Row: ...", "dataclass"),
+        ("import dataclasses as dc\n@dc.dataclass(frozen=False)\nclass Row: ...", "dataclass"),
+        ("from msgspec import Struct as S\nclass Row(S): ...", "Struct"),
+        ("import msgspec as ms\nclass Row(ms.Struct, frozen=False): ...", "Struct"),
+    ],
+)
+def test_an_aliased_record_that_is_not_frozen_is_named(source: str, violation: str) -> None:
+    assert violations({"m.py": source}) == [f"m.py: Row is a {violation} that is not frozen"]
+
+
+def test_an_alias_preserves_the_rules_for_its_imported_object() -> None:
+    source = """
+from dataclasses import dataclass as record
+from msgspec import Struct as S
+from functools import lru_cache as memo
+from another_library import Struct, cache, dataclass
+
+@record(frozen=True)
+class FrozenRecord: ...
+
+class FrozenStruct(S, frozen=True): ...
+
+@memo(maxsize=32)
+def bounded(x): ...
+
+@dataclass
+class LibraryRecord(Struct): ...
+
+@cache
+def library_cache(x): ...
+"""
+
+    assert violations({"m.py": source}) == []
 
 
 def test_a_subclass_of_an_own_class_is_named() -> None:
@@ -341,6 +392,23 @@ def test_no_service_imports_the_cli() -> None:
     )
 
 
+def test_cli_modules_import_only_public_names_from_the_cli() -> None:
+    cli = SRC / "openlinx" / "cli"
+    private_imports: list[str] = []
+    for path in sorted(cli.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom) or node.module is None:
+                continue
+            if node.module == "openlinx.cli" or node.module.startswith("openlinx.cli."):
+                private_imports.extend(
+                    f"{path.relative_to(SRC)}:{node.lineno} imports {node.module}.{alias.name}"
+                    for alias in node.names
+                    if alias.name.startswith("_")
+                )
+    assert private_imports == []
+
+
 def test_an_import_of_the_cli_under_it_is_named() -> None:
     sources = {
         "openlinx/services/crawling.py": "def late():\n    import typer\n",
@@ -422,6 +490,23 @@ def positional_bound(x): ...
     ]
 
 
+@pytest.mark.parametrize(
+    ("import_statement", "decorator"),
+    [
+        ("from functools import cache as memo", "@memo"),
+        ("import functools as ft", "@ft.cache"),
+        ("from functools import lru_cache as memo", "@memo(maxsize=None)"),
+        ("import functools as ft", "@ft.lru_cache(None)"),
+    ],
+)
+def test_a_memo_imported_under_an_alias_still_needs_a_bound(
+    import_statement: str, decorator: str
+) -> None:
+    source = f"{import_statement}\n{decorator}\ndef cached(x): ...\n"
+
+    assert violations({"m.py": source}) == ["m.py: cached is a memo without an explicit bound"]
+
+
 # The crawl core never imports the layers that wire it or plug into it (020-add-crawl-core D9).
 PLUGIN_LAYERS = ("openlinx.services", "openlinx.extract", "openlinx.rules", "openlinx.cli")
 
@@ -445,32 +530,46 @@ def _plugin_imports(module: str, tree: ast.AST) -> list[str]:
             found += (
                 [f"{base}.{alias.name}" for alias in node.names] if base == "openlinx" else [base]
             )
-    return [
-        name
-        for name in found
-        if any(name == layer or name.startswith(f"{layer}.") for layer in PLUGIN_LAYERS)
-    ]
+    return [name for name in found if _is_plugin_layer(name)]
+
+
+def _is_plugin_layer(name: str) -> bool:
+    return any(_within(name, layer) for layer in PLUGIN_LAYERS)
+
+
+def _imported_local_paths(path: str, tree: ast.AST, paths: Mapping[str, str]) -> Iterator[str]:
+    for imported in _imported(path, tree):
+        # A from-import can end in a member name, and a submodule also loads its package.
+        while imported:
+            if imported in paths and not _is_plugin_layer(imported):
+                yield paths[imported]
+            imported = imported.rpartition(".")[0]
 
 
 def plugin_import_violations(sources: Mapping[str, str]) -> list[str]:
-    """Modules of openlinx.crawl that import a plugin layer, given every module's source by path."""
-    return [
-        f"{module} imports {name}"
-        for module, source in sources.items()
-        if module.startswith("openlinx/crawl/")
-        for name in _plugin_imports(module, ast.parse(source))
-    ]
+    """Name explicit imports of a plugin layer reachable from the Crawl core."""
+    trees = {path: ast.parse(source) for path, source in sources.items()}
+    paths = {_module_name(path): path for path in trees}
+    roots = [path for path in trees if path.startswith("openlinx/crawl/")]
+    pending: deque[tuple[str, ...]] = deque((path,) for path in roots)
+    seen = set(roots)
+    found: list[str] = []
+    while pending:
+        route = pending.popleft()
+        path = route[-1]
+        chain = " -> ".join(route)
+        found.extend(f"{chain} imports {name}" for name in _plugin_imports(path, trees[path]))
+        for dependency in _imported_local_paths(path, trees[path], paths):
+            if dependency not in seen:
+                seen.add(dependency)
+                pending.append((*route, dependency))
+    return found
 
 
 def test_the_crawl_core_imports_no_plugin_layer() -> None:
-    sources = {
-        path.relative_to(SRC).as_posix(): path.read_text(encoding="utf-8")
-        for path in sorted((SRC / "openlinx").rglob("*.py"))
-    }
-
-    assert plugin_import_violations(sources) == [], (
-        "the crawl core imports no plugin layer: register the hook in default_hooks() in "
-        "openlinx.services.hooks, which the crawl core never imports"
+    assert plugin_import_violations(_src_sources()) == [], (
+        "the crawl core imports no plugin layer, including through another module: "
+        "register the hook in default_hooks() in openlinx.services.hooks"
     )
 
 
@@ -490,6 +589,35 @@ def test_an_import_of_a_plugin_layer_in_the_crawl_core_is_named() -> None:
         "openlinx/crawl/pages/preparation.py imports openlinx.extract.page",
         "openlinx/crawl/scope.py imports openlinx.rules",
         "openlinx/crawl/pages/links.py imports openlinx.cli",
+    ]
+
+
+def test_a_plugin_reached_from_the_crawl_through_another_module_is_named() -> None:
+    sources = {
+        "openlinx/crawl/engine/dispatch.py": "from openlinx.store import urls as frontier\n",
+        "openlinx/store/urls.py": "from . import bridge\n",
+        "openlinx/store/bridge.py": (
+            "import openlinx.store.urls\n"
+            "def late():\n    from openlinx.extract.page_data import page_data_extractor\n"
+        ),
+        "openlinx/store/query_page.py": "from openlinx.extract.addresses import display_address\n",
+    }
+
+    assert plugin_import_violations(sources) == [
+        "openlinx/crawl/engine/dispatch.py -> openlinx/store/urls.py -> openlinx/store/bridge.py "
+        "imports openlinx.extract.page_data",
+    ]
+
+
+def test_importing_a_submodule_can_reach_a_plugin_through_its_package() -> None:
+    sources = {
+        "openlinx/crawl/engine/dispatch.py": "from openlinx.store.records import CrawlFile\n",
+        "openlinx/store/records.py": "class CrawlFile: ...\n",
+        "openlinx/store/__init__.py": "from openlinx import rules\n",
+    }
+
+    assert plugin_import_violations(sources) == [
+        "openlinx/crawl/engine/dispatch.py -> openlinx/store/__init__.py imports openlinx.rules",
     ]
 
 
@@ -996,6 +1124,85 @@ def _imported_names(tree: ast.AST) -> dict[str, str]:
                 else:
                     names[alias.asname] = alias.name
     return names
+
+
+def _import_bindings(tree: ast.AST) -> dict[str, str]:
+    """Resolve explicit absolute imports to qualified names within one module."""
+    return _imported_names(tree) | {
+        alias.asname or alias.name: f"{node.module}.{alias.name}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module
+        for alias in node.names
+    }
+
+
+_ASYNCIO_ENTRY_POINTS = {
+    "asyncio.run",
+    "asyncio.Runner",
+    "asyncio.runners.run",
+    "asyncio.runners.Runner",
+}
+_LOOP_FACTORY = "openlinx.aio.loop_factory"
+
+
+def _qualified_name(expr: ast.expr, names: Mapping[str, str]) -> str:
+    if isinstance(expr, ast.Name):
+        return names.get(expr.id, expr.id)
+    if isinstance(expr, ast.Attribute):
+        return f"{_qualified_name(expr.value, names)}.{expr.attr}"
+    return ""
+
+
+def loop_factory_violations(sources: Mapping[str, str]) -> list[str]:
+    """Name production asyncio entry points that omit or replace the shared factory."""
+    found: list[str] = []
+    for module, source in sources.items():
+        tree = ast.parse(source)
+        names = _import_bindings(tree)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and _qualified_name(node.func, names) in _ASYNCIO_ENTRY_POINTS
+                and not any(
+                    keyword.arg == "loop_factory"
+                    and _qualified_name(keyword.value, names) == _LOOP_FACTORY
+                    for keyword in node.keywords
+                )
+            ):
+                found.append(
+                    f"{module}:{node.lineno} starts asyncio without {_LOOP_FACTORY}: "
+                    f"{ast.unparse(node)}"
+                )
+    return found
+
+
+def test_production_asyncio_starts_with_the_shared_loop_factory() -> None:
+    found = loop_factory_violations(_src_sources())
+    assert not found, "\n".join(found)
+
+
+def test_omitting_or_replacing_the_shared_loop_factory_is_named() -> None:
+    sources = {
+        "openlinx/example.py": (
+            "import asyncio as event_loop\n"
+            "from asyncio.runners import Runner as runner\n"
+            "from openlinx.aio import loop_factory as factory\n"
+            "event_loop.run(main())\n"
+            "runner(loop_factory=None)\n"
+            "runner(loop_factory=other_factory)\n"
+            "event_loop.run(main(), loop_factory=factory)\n"
+            "runner(loop_factory=factory)\n"
+            "writer.run(unit)\n"
+        ),
+    }
+    assert loop_factory_violations(sources) == [
+        "openlinx/example.py:4 starts asyncio without openlinx.aio.loop_factory: "
+        "event_loop.run(main())",
+        "openlinx/example.py:5 starts asyncio without openlinx.aio.loop_factory: "
+        "runner(loop_factory=None)",
+        "openlinx/example.py:6 starts asyncio without openlinx.aio.loop_factory: "
+        "runner(loop_factory=other_factory)",
+    ]
 
 
 def _has_timeout(call: ast.Call, position: int | None) -> bool:

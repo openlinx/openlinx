@@ -1,11 +1,14 @@
 """An OS claim outlives every writer of a Crawl (060-add-crawl-control D12)."""
 
 import errno
+import os
+import stat
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from openlinx.file_open import open_file_no_follow
 from openlinx.naming import COMMAND_NAME
 from openlinx.output.codes import CRAWL_LOCKED, CRAWL_NOT_WRITABLE
 from openlinx.output.diagnostics import OpenLinxError
@@ -24,7 +27,7 @@ _WINERROR_CANT_RESOLVE_FILENAME = 1921
 @contextmanager
 def claim_writer(crawl_file: CrawlFile, *, exclusive: bool = False) -> Iterator[Path]:
     crawl_path = crawl_file.path
-    try:
+    with _claim_access(crawl_file, exclusive):
         if not exclusive:
             # A claim probe can precede file creation.
             try:
@@ -46,19 +49,12 @@ def claim_writer(crawl_file: CrawlFile, *, exclusive: bool = False) -> Iterator[
             if crawl_file.identity is not None:
                 verify_file_identity(crawl_file.path, crawl_file.identity, at=crawl_path)
         lock_path = crawl_path.with_name(f"{crawl_file.id}.lock")
-        lock = lock_path.open("x+b" if exclusive else "a+b")
-    except OSError as error:
-        if exclusive:
-            raise
-        raise _unwritable_claim(crawl_file) from error
-    with _claim_cleanup(crawl_file, "close", lock.close):
-        try:
-            lock.seek(0)
-        except OSError as error:
-            if exclusive:
-                raise
-            raise _unwritable_claim(crawl_file, "position") from error
-        fd = lock.fileno()
+        fd, existing = _open_lock(lock_path, exclusive)
+    with _claim_cleanup(crawl_file, "close", lambda: os.close(fd)):
+        with _claim_access(crawl_file, exclusive):
+            _verify_lock(lock_path, fd, existing)
+        with _claim_access(crawl_file, exclusive, "position"):
+            os.lseek(fd, 0, os.SEEK_SET)
         try:
             if sys.platform == "win32":
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
@@ -76,7 +72,57 @@ def claim_writer(crawl_file: CrawlFile, *, exclusive: bool = False) -> Iterator[
                 details={"file": str(crawl_file.path)},
             ) from error
         with _claim_cleanup(crawl_file, "release", lambda: _unlock_claim(fd)):
+            # Taking a lock on an unlinked file does not protect the name a contender will open.
+            with _claim_access(crawl_file, exclusive):
+                _verify_lock(lock_path, fd, existing)
             yield crawl_path
+
+
+def _open_lock(path: Path, exclusive: bool) -> tuple[int, os.stat_result | None]:
+    existing = None
+    if not exclusive:
+        with suppress(FileNotFoundError):
+            existing = path.lstat()
+    if existing is None:
+        try:
+            return open_file_no_follow(path, os.O_RDWR | os.O_CREAT | os.O_EXCL), None
+        except FileExistsError:
+            if exclusive:
+                raise
+            # A contender created the name. Validate it as an existing file.
+            existing = path.lstat()
+    if not _regular_lock(existing):
+        raise OSError(errno.EINVAL, "Expected a regular writer claim file with one link", path)
+    return open_file_no_follow(path, os.O_RDWR), existing
+
+
+def _regular_lock(info: os.stat_result) -> bool:
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _verify_lock(path: Path, fd: int, existing: os.stat_result | None) -> None:
+    opened, current = os.fstat(fd), path.lstat()
+    if (
+        not _regular_lock(opened)
+        or not _regular_lock(current)
+        or not os.path.samestat(opened, current)
+        or (existing is not None and not os.path.samestat(opened, existing))
+    ):
+        raise OSError(errno.EINVAL, "Writer claim file changed while acquiring it", path)
+
+
+@contextmanager
+def _claim_access(crawl_file: CrawlFile, exclusive: bool, action: str = "open") -> Iterator[None]:
+    try:
+        yield
+    except OSError as error:
+        if exclusive:
+            raise
+        raise _unwritable_claim(crawl_file, action) from error
 
 
 def _unlock_claim(fd: int) -> None:

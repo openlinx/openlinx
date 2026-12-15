@@ -13,6 +13,7 @@ from openlinx.crawl.engine.warning_log import WarningLog
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.store.failures import is_one_urls_failure
 from openlinx.store.records import Provenance, Recording
+from openlinx.store.redaction import SecretValues
 from openlinx.store.urls import UrlUnit, record_unwritten
 from openlinx.store.writer import CrawlWriter, CrawlWriterClosedError
 
@@ -40,12 +41,19 @@ class Outcomes:
     """Every submitted unit's Future until its outcome has reached the engine."""
 
     def __init__(
-        self, writer: CrawlWriter, warnings: WarningLog, stop: StopSignal, counters: UrlCounters
+        self,
+        writer: CrawlWriter,
+        warnings: WarningLog,
+        stop: StopSignal,
+        counters: UrlCounters,
+        *,
+        secrets: SecretValues,
     ) -> None:
         self._writer = writer
         self._warnings = warnings
         self._stop = stop
         self._counters = counters
+        self._secrets = secrets
         self._pending: set[asyncio.Future[Any]] = set()
         self._pending_urls: set[int] = set()
         self._failed_in_a_row = 0
@@ -88,21 +96,21 @@ class Outcomes:
             self._stop.write_failed(error)
             return
         self._warnings.count(record_failure(result.url, error), result.url)
+        message = f"{type(error).__name__}: {self._secrets.redact(str(error))}"
         self._failed_in_a_row += 1
         if self._failed_in_a_row >= RECORD_FAILURE_LIMIT:
             failed = RecordingFailedError(
                 f"{RECORD_FAILURE_LIMIT} URLs in a row could not be recorded, the last with "
-                f"{type(error).__name__}: {error}"
+                f"{message}"
             )
             failed.__cause__ = error
             self._stop.write_failed(failed)
-        fallback = asyncio.ensure_future(self._fall_back(result, error))
+        fallback = asyncio.ensure_future(self._fall_back(result, message))
         self._pending.add(fallback)
         fallback.add_done_callback(self._pending.discard)
         fallback.add_done_callback(lambda _: self._pending_urls.discard(result.url_id))
 
-    async def _fall_back(self, result: UrlResult, error: BaseException) -> None:
-        message = f"{type(error).__name__}: {error}"
+    async def _fall_back(self, result: UrlResult, message: str) -> None:
         unit = record_unwritten(
             result.url_id,
             message,

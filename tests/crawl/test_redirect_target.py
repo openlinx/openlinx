@@ -3,7 +3,8 @@
 import pytest
 
 from openlinx.crawl.following import redirect_target
-from openlinx.crawl.urls import NormalizedUrl
+from openlinx.crawl.scope import scope_rules
+from openlinx.crawl.urls import NormalizedUrl, strip_params_pattern
 
 _URL = NormalizedUrl("http://site.test/dir/page")
 
@@ -31,3 +32,34 @@ def test_a_redirect_gives_the_http_url_its_location_names_or_no_target(
     status_code: int, location: str | None, target: str | None
 ) -> None:
     assert redirect_target(_URL, status_code, location, None) == target
+
+
+@pytest.mark.parametrize(
+    ("location", "target", "in_scope"),
+    [
+        ("a//b", "http://site.test/shop/a//b", True),
+        ("a/b", "http://site.test/shop/a/b", True),
+        ("a//../b", "http://site.test/shop/a/b", True),
+        ("x/%2e%2e/../m", "http://site.test/m", False),
+        ("x//%2E", "http://site.test/shop/x//", True),
+        ("..//q", "http://site.test//q", False),
+        ("?", "http://site.test/shop/page", True),
+        ("?#fragment", "http://site.test/shop/page", True),
+        ("#fragment", "http://site.test/shop/page?q=1", True),
+        ("", "http://site.test/shop/page?q=1", True),
+        ("?z=2&utm_id=42&q=%2f%3f%23", "http://site.test/shop/page?z=2&q=%2F%3F%23", True),
+        ("/shop/a%2Fb//c?z=2&a=1", "http://site.test/shop/a%2Fb//c?z=2&a=1", True),
+        ("//other.test/a//b?z=2&a=1", "http://other.test/a//b?z=2&a=1", False),
+        ("https://site.test/shop/a//b", "https://site.test/shop/a//b", True),
+    ],
+)
+def test_relative_location_preserves_path_and_query_before_scope(
+    location: str, target: str, in_scope: bool
+) -> None:
+    source = NormalizedUrl("http://site.test/shop/page?q=1")
+    scope = scope_rules(source, scope="subfolder")
+
+    resolved = redirect_target(source, 302, location, strip_params_pattern(["utm_*"]))
+
+    assert resolved is not None
+    assert (resolved, scope.decide(resolved).in_scope) == (target, in_scope)

@@ -12,7 +12,7 @@ from openlinx.clock import Clock, SystemClock
 from openlinx.crawl.engine.hooks import Hooks
 from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.fetch.fetcher import Fetcher, FetcherFactory, aiohttp_fetcher
-from openlinx.crawl.pages.preparation import PageExecutor
+from openlinx.crawl.pages.preparation import InProcessExecutor, PageExecutor
 from openlinx.output.reporter import Collected, Reporter
 from openlinx.services.crawling import (
     CrawlOverrides,
@@ -60,8 +60,8 @@ def crawl_result(
 
     `crawl` holds settings of the [crawl] table, as their flags would give them. Like the CLI, it
     crawls into the Workspace of the current folder, which `temp_workspace` sets, on the real
-    clock unless `clock` is given: a FakeClock is for timing scenarios with a fake Fetcher, and
-    its time jumps to each sleep's wake once the loop is quiet. `tables` are the settings
+    clock unless `clock` is given. A FakeClock and fake Fetcher drive timing scenarios, with
+    in-process preparation unless the caller supplies an executor. `tables` are the settings
     tables of another app, such as `example_app()`'s; their secret settings are redacted as the
     CLI redacts them.
     """
@@ -82,7 +82,7 @@ def crawl_result(
         clock or SystemClock(),
         reporter or Collected(),
         hooks or default_hooks(),
-        pages=pages,
+        pages=_pages_for_clock(clock, pages),
         fetchers=fetchers or _fetchers(resolver, trust_anchors, fetcher),
         stop=stop,
     )
@@ -95,22 +95,34 @@ def continued(
     *,
     resolver: AbstractResolver | None = None,
     trust_anchors: str | None = None,
+    pages: Callable[[], PageExecutor] | None = None,
     reporter: Reporter | None = None,
     clock: Clock | None = None,
     fetcher: Fetcher | None = None,
     fetchers: FetcherFactory | None = None,
     stop: StopSignal | None = None,
 ) -> CrawlResult:
-    """Continue the Crawl ended by `crawl` through the Crawl Service."""
+    """Continue the Crawl using the same clock and executor test seams as a new Crawl."""
     return continue_crawl(
         CrawlFile(crawl.crawl_id, crawl.crawl_file),
         overrides or CrawlOverrides(),
         clock or SystemClock(),
         reporter or Collected(),
         hooks or default_hooks(),
+        pages=_pages_for_clock(clock, pages),
         fetchers=fetchers or _fetchers(resolver, trust_anchors, fetcher),
         stop=stop,
     )
+
+
+def _pages_for_clock(
+    clock: Clock | None, pages: Callable[[], PageExecutor] | None
+) -> Callable[[], PageExecutor] | None:
+    # FakeClock advances when the loop is quiet. External worker startup and IPC give it no
+    # virtual deadline to observe, so timing scenarios prepare Pages within the loop.
+    if pages is None and isinstance(clock, FakeClock):
+        return InProcessExecutor
+    return pages
 
 
 def _fetchers(

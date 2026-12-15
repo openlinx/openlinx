@@ -5,9 +5,9 @@ from openlinx.crawl.engine.crawl_warnings import seed_redirected_out_of_scope
 from openlinx.crawl.pages.preparation import PageSettings
 from openlinx.crawl.scope import ScopeDecision, ScopeRules
 from openlinx.crawl.urls import NormalizedUrl
-from openlinx.store.crawls import record_scope
+from openlinx.store.crawls import settle_seed_chain
 from openlinx.store.records import QueuedUrl, Reclassified
-from openlinx.store.urls import SeedChainUrls, reclassify_urls, seed_chain_urls
+from openlinx.store.urls import SeedChainUrls, seed_chain_urls
 
 
 class SeedChain:
@@ -69,9 +69,11 @@ async def end_seed_chain(context: CrawlContext, chain: SeedChain, *, responded: 
     if chain.scope.is_out_of_scope(final_url):
         context.warnings.warn(seed_redirected_out_of_scope(chain.seed, final_url))
     widened, decisions = chain.settle(urls, responded=responded)
-    await context.writer.run_async(reclassify_urls(decisions))
-    if widened is not None:
-        await context.writer.run_async(record_scope(widened.to_json()))
+    await context.writer.run_async(
+        settle_seed_chain(
+            decisions, None if widened is None else widened.to_json(), can_resume=not responded
+        )
+    )
     await context.pages.start(
         PageSettings(
             scope=chain.scope,

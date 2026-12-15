@@ -1,15 +1,18 @@
 """Verify Crawl handlers, passes and extractors through the service API."""
 
+import asyncio
 import json
 import pickle
 import sqlite3
+import sys
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
+from importlib import import_module, reload
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 
 import msgspec
 import pytest
@@ -23,9 +26,12 @@ from openlinx.crawl.engine.hooks import (
     UrlResult,
     handler,
 )
+from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.fetch.fetcher import FetchResult
+from openlinx.crawl.hook_failures import hook_failure
 from openlinx.crawl.pages.preparation import (
     Extractor,
+    InProcessExecutor,
     PageInput,
     PageSettings,
     extractor,
@@ -35,13 +41,15 @@ from openlinx.crawl.scope import scope_rules
 from openlinx.crawl.urls import NormalizedUrl
 from openlinx.output.reporter import Collected
 from openlinx.services.crawling import CrawlResult
+from openlinx.services.hooks import default_hooks
 from openlinx.store.redaction import SecretValues
 from openlinx.store.writer import CrawlWriterReplayError
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Robots, Site, Status
 from tests.support.app import tables_with_example
+from tests.support.cli import PROCESS_TIMEOUT
 from tests.support.clock import FakeClock
-from tests.support.crawling import crawl_result
+from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import crawl_row, query
 from tests.support.fetcher import FakeFetcher, FakePage
 from tests.support.sites import LATE_SHORTER_PATH
@@ -163,6 +171,51 @@ def test_a_full_disk_in_a_post_crawl_pass_fails_the_crawl(
         "write_failed",
         "failed",
     )
+
+
+def test_a_rejected_inlink_publication_fails_the_crawl_and_can_be_retried(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site({"/": Page(body='<a href="/next">Next</a>'), "/next": Page(body="<p>Next</p>")})
+    )
+    hooks = default_hooks()
+    following_passes: list[str] = []
+
+    async def reject_publication(context: PassContext) -> None:
+        def install_trigger(connection: Connection) -> None:
+            connection.exec_driver_sql(
+                "CREATE TEMP TRIGGER reject_inlinks BEFORE UPDATE OF inlinks ON main.pages "
+                "BEGIN SELECT RAISE(ABORT, 'rejected inlink publication'); END"
+            ).close()
+
+        await context.writer.run_async(install_trigger)
+
+    async def after_publication(context: PassContext) -> None:
+        following_passes.append("after inlinks")
+
+    failed = crawl_result(
+        site.url("/"),
+        replace(
+            hooks,
+            passes=(
+                Pass("fault", reject_publication),
+                hooks.passes[0],
+                Pass("after inlinks", after_publication),
+            ),
+        ),
+    )
+    inlinks = "SELECT url_path, inlinks FROM pages ORDER BY url_path"
+    assert _end_of(failed) == ("failed", "write_failed")
+    assert crawl_row(failed.crawl_file)["state"] == "failed"
+    assert following_passes == []
+    assert query(failed.crawl_file, inlinks) == [("/", None), ("/next", None)]
+
+    result = continued(failed)
+
+    assert result.summary.state == "completed"
+    assert result.crawl_file == failed.crawl_file
+    assert query(result.crawl_file, inlinks) == [("/", 0), ("/next", 1)]
 
 
 class Found(msgspec.Struct, frozen=True):
@@ -446,12 +499,16 @@ def _unwritable(result: UrlResult) -> tuple[Unwritable, ...]:
     return (Unwritable(result.url_id),) if result.url.endswith("/boom") else ()
 
 
-def _refuse(connection: Connection, rows: Sequence[Unwritable]) -> None:
-    raise ValueError(f"no row for {rows[0].url_id}")
+def _refuse(
+    connection: Connection, rows: Sequence[Unwritable], *, reason: str | None = None
+) -> None:
+    raise ValueError(reason if reason is not None else f"no row for {rows[0].url_id}")
 
 
-def _refuse_with_the_file(connection: Connection, rows: Sequence[Unwritable]) -> None:
-    raise sqlite3.OperationalError("disk I/O error")
+def _refuse_with_the_file(
+    connection: Connection, rows: Sequence[Unwritable], *, reason: str = "disk I/O error"
+) -> None:
+    raise sqlite3.OperationalError(reason)
 
 
 def _with_row_writer(writer: Callable[[Connection, Sequence[Unwritable]], None]) -> Hooks:
@@ -488,6 +545,32 @@ def test_a_url_whose_rows_cannot_be_written_is_recorded_as_an_error(
     )
 
 
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("X-Token", "ValueError: refused *** while writing the article"),
+        ("X-Env", "ValueError: refused synthetic-marker-n7 while writing the article"),
+    ],
+    ids=["sensitive", "harmless"],
+)
+def test_a_recording_failure_keeps_its_reason_with_secrets_masked(
+    fixture_site: StartSite, header: str, expected: str
+) -> None:
+    server = fixture_site(BOOM_SITE)
+    writer = partial(_refuse, reason="refused synthetic-marker-n7 while writing the article")
+    result = crawl_result(
+        server.url("/"), _with_row_writer(writer), header=[f"{header}: synthetic-marker-n7"]
+    )
+
+    assert result.summary.state == "completed"
+    assert query(
+        result.crawl_file,
+        "SELECT fetch_state, fetch_error, fetch_error_message, attempt_count FROM urls "
+        "WHERE url = ?",
+        [server.url("/boom")],
+    ) == [("error", "record_failed", expected, 1)]
+
+
 def _articles(count: int) -> Site:
     articles = range(1, count + 1)
     return Site(
@@ -510,24 +593,35 @@ def test_recording_that_fails_for_every_url_fails_the_crawl(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
     server = fixture_site(_articles(120))
-    hooks = Hooks()
-    hooks = replace(
-        hooks, handlers=(*hooks.handlers, handler("unwritable", _unwritable_but_the_seed, _refuse))
-    )
+    writer = partial(_refuse, reason="refused to record article for synthetic-marker-n7")
+    hooks = Hooks(handlers=(handler("unwritable", _unwritable_but_the_seed, writer),))
 
-    result = crawl_result(server.url("/"), hooks)
-    error = result.failure and result.failure.diagnostic
+    result = crawl_result(server.url("/"), hooks, header=["X-Token: synthetic-marker-n7"])
+    failure = result.failure
+    assert failure is not None
+    diagnostic = failure.diagnostic
+    hint = diagnostic.hint or ""
 
     # The Handler's row-writing code raises for each article, so the hint points to fixing the
     # code before resuming.
     assert (
         *_end_of(result),
-        error and error.code,
-        error and error.message.startswith("100 URLs in a row could not be recorded"),
-        error and "record_failed" in (error.hint or "") and "resume" in (error.hint or ""),
-        error and "in a handler or in OpenLinx itself" in (error.hint or ""),
-        result.failure and result.failure.exit_code,
+        diagnostic.code,
+        diagnostic.message.startswith("100 URLs in a row could not be recorded"),
+        "record_failed" in hint and "resume" in hint,
+        "in a handler or in OpenLinx itself" in hint,
+        failure.exit_code,
     ) == ("failed", "write_failed", "crawl_write_failed", True, True, True, 7)
+    cause = "ValueError: refused to record article for ***"
+    detail = diagnostic.details["error"]
+    assert isinstance(detail, str)
+    assert cause in diagnostic.message
+    assert cause in detail
+    assert "synthetic-marker-n7" not in diagnostic.message
+    assert "synthetic-marker-n7" not in detail
+    [(stored,)] = query(result.crawl_file, "SELECT error FROM crawl_runs")
+    assert isinstance(stored, str)
+    assert json.loads(stored) == diagnostic.to_json()
 
 
 @pytest.mark.parametrize(("articles", "state"), [(99, "completed"), (100, "failed")])
@@ -589,7 +683,10 @@ def test_a_unit_that_fails_with_the_file_fails_the_crawl(
 ) -> None:
     server = fixture_site(BOOM_SITE)
 
-    result = crawl_result(server.url("/"), _with_row_writer(_refuse_with_the_file))
+    writer = partial(_refuse_with_the_file, reason="disk I/O error writing synthetic-marker-n7")
+    result = crawl_result(
+        server.url("/"), _with_row_writer(writer), header=["X-Token: synthetic-marker-n7"]
+    )
     row = crawl_row(result.crawl_file)
 
     assert (row["state"], row["stop_reason"], result.failure and result.failure.code) == (
@@ -597,6 +694,14 @@ def test_a_unit_that_fails_with_the_file_fails_the_crawl(
         "write_failed",
         "crawl_write_failed",
     )
+    assert result.failure is not None
+    diagnostic = result.failure.diagnostic
+    assert diagnostic.details["error"] == "OperationalError: disk I/O error writing ***"
+    assert "disk I/O error writing ***" in diagnostic.message
+    assert "synthetic-marker-n7" not in diagnostic.message
+    [(stored,)] = query(result.crawl_file, "SELECT error FROM crawl_runs")
+    assert isinstance(stored, str)
+    assert json.loads(stored) == diagnostic.to_json()
 
 
 def _seen_then_boom(result: UrlResult) -> Iterator[Seen]:
@@ -696,12 +801,9 @@ def _write_flaky(written: list[int]) -> Callable[[Connection, Sequence[Flaky]], 
     return write
 
 
-def test_a_writer_that_ends_reports_why_it_ended(
-    temp_workspace: TempWorkspace, fixture_site: StartSite
-) -> None:
-    server = fixture_site(BOOM_SITE)
+def _replay_failure_hooks() -> Hooks:
     hooks = Hooks()
-    hooks = replace(
+    return replace(
         hooks,
         handlers=(
             *hooks.handlers,
@@ -710,31 +812,67 @@ def test_a_writer_that_ends_reports_why_it_ended(
         ),
     )
 
-    result = crawl_result(server.url("/"), hooks)
+
+_REPLAY_SEED = "http://127.0.0.1/"
+_REPLAY_PAGES = {
+    "/": FakePage('<a href="/boom">Boom</a> <a href="/ok">OK</a>'),
+    "/boom": FakePage("<p>Boom</p>"),
+    "/ok": FakePage("<p>OK</p>"),
+}
+
+
+def test_a_writer_that_ends_reports_why_it_ended(temp_workspace: TempWorkspace) -> None:
+    clock = FakeClock()
+    fetcher = FakeFetcher(clock, _REPLAY_PAGES)
+    # Keep the Seed's unit in the open batch until /boom's failure causes replay.
+    with clock.off_loop():
+        result = crawl_result(_REPLAY_SEED, _replay_failure_hooks(), clock=clock, fetcher=fetcher)
 
     assert _failed_with(result) == ("failed", "write_failed", CrawlWriterReplayError.__name__)
 
 
 def test_a_url_that_meets_an_ended_writer_reports_why_the_writer_ended(
-    temp_workspace: TempWorkspace, fixture_site: StartSite
+    temp_workspace: TempWorkspace,
 ) -> None:
-    # /ok answers after the writer has ended on /boom's replay, so its own unit is refused.
-    server = fixture_site(
-        Site(routes={**BOOM_SITE.routes, "/ok": Page(body="<p>OK</p>", delay=0.3)})
+    clock = FakeClock()
+    stop = StopSignal()
+    ok_started = asyncio.Event()
+    late: list[tuple[str, str | None]] = []
+
+    def observe_late_url(result: UrlResult) -> tuple[Seen, ...]:
+        if result.url == f"{_REPLAY_SEED}ok":
+            late.append((result.fetch_state, stop.reason))
+        return ()
+
+    # /ok must be in flight before /boom can fail. The bounds only diagnose a stuck barrier.
+    fetcher = FakeFetcher(
+        clock,
+        _REPLAY_PAGES,
+        on_start={"/ok": ok_started.set},
+        before_answer={
+            "/boom": lambda: asyncio.wait_for(ok_started.wait(), timeout=PROCESS_TIMEOUT),
+            "/ok": lambda: asyncio.wait_for(stop.wait(), timeout=PROCESS_TIMEOUT),
+        },
     )
-    hooks = Hooks()
+    hooks = _replay_failure_hooks()
     hooks = replace(
-        hooks,
-        handlers=(
-            *hooks.handlers,
-            handler("flaky", _flaky, _write_flaky([])),
-            handler("unwritable", _unwritable, _refuse),
-        ),
+        hooks, handlers=(*hooks.handlers, handler("late", observe_late_url, _write_seen))
     )
+    with clock.off_loop():
+        result = crawl_result(
+            _REPLAY_SEED, hooks, clock=clock, fetcher=fetcher, stop=stop, concurrency=2
+        )
 
-    result = crawl_result(server.url("/"), hooks)
-
+    assert late == [("fetched", "write_failed")]
     assert _failed_with(result) == ("failed", "write_failed", CrawlWriterReplayError.__name__)
+    assert result.failure is not None
+    assert result.failure.code == "crawl_write_failed"
+    assert query(result.crawl_file, "SELECT url, fetch_state FROM urls ORDER BY id") == [
+        (_REPLAY_SEED, "queued"),
+    ]
+    [(stored,)] = query(result.crawl_file, "SELECT error FROM crawl_runs")
+    assert isinstance(stored, str)
+    assert json.loads(stored) == result.failure.diagnostic.to_json()
 
 
 def _end_of(result: CrawlResult) -> tuple[str, str | None]:
@@ -1489,3 +1627,115 @@ def test_a_failing_handler_object_names_the_line_of_its_call(
     assert details["at"] == (
         f"tests/crawl/test_hooks.py:{_RequiredHeader.__call__.__code__.co_firstlineno + 2}"
     )
+
+
+def test_a_reloaded_hook_package_uses_its_current_root_for_diagnostics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = "reloaded_hook"
+    first_root = tmp_path / "first"
+    second_root = tmp_path / "second"
+    for root in (first_root, second_root):
+        source = root / name / "__init__.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("def run():\n    raise ValueError('hook failed')\n", encoding="utf-8")
+
+    monkeypatch.syspath_prepend(str(first_root))
+    module = import_module(name)
+    try:
+        run = module.run
+        with pytest.raises(ValueError, match=r"^hook failed$") as raised:
+            run()
+        redact = SecretValues(()).redact
+        assert hook_failure(name, run, raised.value).details(redact) == {
+            "error": "hook failed",
+            "at": "reloaded_hook/__init__.py:2",
+        }
+
+        monkeypatch.syspath_prepend(str(second_root))
+        assert reload(module).__file__ == str(second_root / name / "__init__.py")
+        assert hook_failure(name, run, raised.value).details(redact) == {
+            "error": "hook failed",
+            "at": "reloaded_hook:2",
+        }
+    finally:
+        del sys.modules[name]
+
+
+@dataclass(frozen=True, slots=True)
+class _HandlerWithUnavailableMetadata:
+    read_code: Callable[[], Never]
+
+    @property
+    def __code__(self) -> Never:
+        self.read_code()
+
+    def __call__(self, result: UrlResult) -> tuple[Seen, ...]:
+        if result.url.endswith("/boom"):
+            raise ValueError("could not handle response")
+        return _seen(result)
+
+
+def test_unavailable_handler_metadata_preserves_the_original_failure(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(BOOM_SITE)
+
+    def unavailable() -> Never:
+        raise RuntimeError("could not read handler metadata")
+
+    handle = _HandlerWithUnavailableMetadata(unavailable)
+    hooks = Hooks(handlers=(handler("example", handle, _write_seen),))
+
+    result = crawl_result(server.url("/"), hooks, pages=InProcessExecutor)
+
+    row = crawl_row(result.crawl_file)
+    assert result.summary.state == row["state"] == "completed"
+    (warning,) = result.warnings
+    assert warning.code == "handler_failed"
+    assert "example (ValueError)" in warning.message
+    assert warning.details == {
+        "count": 1,
+        "first_url": server.url("/boom"),
+        "error": "could not handle response",
+    }
+    assert json.loads(row["warnings"]) == [warning.to_json()]
+    assert query(
+        result.crawl_file,
+        "SELECT urls.url, urls.fetch_state, test_seen.state FROM urls "
+        "LEFT JOIN test_seen ON urls.id = test_seen.url_id "
+        "WHERE urls.url IN (?, ?) ORDER BY urls.url",
+        [server.url("/boom"), server.url("/ok")],
+    ) == [
+        (server.url("/boom"), "fetched", None),
+        (server.url("/ok"), "fetched", "fetched"),
+    ]
+
+
+def test_cancellation_during_handler_diagnostics_leaves_the_url_queued(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(BOOM_SITE)
+    stop = StopSignal()
+
+    def cancelled() -> Never:
+        stop.set("requested")
+        raise asyncio.CancelledError
+
+    handle = _HandlerWithUnavailableMetadata(cancelled)
+    hooks = Hooks(handlers=(handler("example", handle, _write_seen),))
+
+    result = crawl_result(server.url("/"), hooks, pages=InProcessExecutor, stop=stop)
+
+    row = crawl_row(result.crawl_file)
+    assert (row["state"], row["stop_reason"], json.loads(row["warnings"])) == (
+        "stopped",
+        "requested",
+        [],
+    )
+    assert not result.warnings
+    assert query(
+        result.crawl_file,
+        "SELECT fetch_state FROM urls WHERE url = ?",
+        [server.url("/boom")],
+    ) == [("queued",)]

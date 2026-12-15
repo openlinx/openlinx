@@ -33,6 +33,8 @@ def test_only_the_listed_transitions_are_allowed() -> None:
         ("running", "failed", "seed_unreachable"),
         ("running", "failed", "site_unreachable"),
         ("running", "failed", "write_failed"),
+        ("running", "interrupted", None),
+        ("interrupted", "running", None),
         ("stopped", "running", None),
         ("failed", "running", None),
     }

@@ -23,7 +23,7 @@
       "global": true,
       "setting": null,
       "secret": false,
-      "description": "The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx."
+      "description": "Folder to initialise as a Workspace. Defaults to the current folder."
     },
     {
       "name": "--format",

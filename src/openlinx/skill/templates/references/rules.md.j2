@@ -1,0 +1,15 @@
+# Rules
+
+{% for rule in rules %}
+## {{ rule.id }}
+
+{{ rule.description }}
+
+- Issue Type `{{ rule.issue_type }}`, Priority `{{ rule.priority }}`.
+- Why it matters. {{ rule.why_it_matters }}
+- How to fix. {{ rule.how_to_fix }}
+{% for name, threshold in rule.thresholds | dictsort %}
+- `rules.{{ rule.id }}.{{ name }}` defaults to {{ threshold.default }} {{ threshold.unit }}.
+{% endfor %}
+
+{% endfor %}

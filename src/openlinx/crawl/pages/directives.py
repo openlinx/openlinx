@@ -43,9 +43,10 @@ NO_DIRECTIVES = RobotsDirectives(
 
 
 def meta_robots_contents(tree: LexborHTMLParser) -> list[str]:
+    # An SVG noscript can have element descendants even with scripting on.
     return [
         node.attributes.get("content") or ""
-        for node in tree.css("meta[name]")
+        for node in tree.css("meta[name]:not(noscript *)")
         if (node.attributes.get("name") or "").strip().lower() == "robots"
     ]
 

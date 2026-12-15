@@ -17,11 +17,11 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import pytest
-from sqlalchemy import Engine, ExceptionContext, event
+from sqlalchemy import Connection, Engine, ExceptionContext, event
 
 from openlinx.clock import SystemClock
 from openlinx.crawl.engine.hooks import Hooks, Pass, PassContext
-from openlinx.output.diagnostics import OpenLinxError
+from openlinx.output.diagnostics import Diagnostic, OpenLinxError
 from openlinx.output.reporter import Collected
 from openlinx.services.crawling import CrawlOverrides, continue_crawl
 from openlinx.services.crawls import create_crawl
@@ -430,7 +430,8 @@ def test_a_continuing_crawl_keeps_its_writer_claim(
 ) -> None:
     during_request: list[int] = []
     before_read: list[int] = []
-    during_writer_close: list[int] = []
+    writers: set[sqlite3.Connection] = set()
+    during_writer_close: list[tuple[str, int]] = []
 
     def resolve(path: str) -> Route | None:
         if path != "/next":
@@ -463,12 +464,24 @@ def test_a_continuing_crawl_keeps_its_writer_claim(
         if not before_read:
             before_read.append(_probe_claim(lock_file))
 
+    def observe_writer_dml(
+        connection: Connection, _cursor: object, statement: str, *_: object
+    ) -> None:
+        # Even an unused Writer attempts a write on startup.
+        if statement.lstrip().upper().startswith(("INSERT ", "UPDATE ", "DELETE ", "REPLACE ")):
+            driver = connection.connection.driver_connection
+            assert isinstance(driver, sqlite3.Connection)
+            writers.add(driver)
+
     def observe_writer_close(connection: sqlite3.Connection, _: object) -> None:
-        if connection.execute("SELECT state FROM crawl").fetchone() == ("completed",):
-            during_writer_close.append(_probe_claim(lock_file))
+        # A Reader can also see completed after rolling back its snapshot before pool close.
+        if connection in writers:
+            (state,) = connection.execute("SELECT state FROM crawl").fetchone()
+            during_writer_close.append((state, _probe_claim(lock_file)))
 
     reporter = Collected()
     event.listen(Engine, "connect", observe_first_connection)
+    event.listen(Engine, "before_cursor_execute", observe_writer_dml)
     event.listen(Engine, "close", observe_writer_close)
     try:
         result = continue_crawl(
@@ -476,12 +489,14 @@ def test_a_continuing_crawl_keeps_its_writer_claim(
         )
     finally:
         event.remove(Engine, "close", observe_writer_close)
+        event.remove(Engine, "before_cursor_execute", observe_writer_dml)
         event.remove(Engine, "connect", observe_first_connection)
 
+    assert len(writers) == 1
     assert (before_read, during_request, during_writer_close, _probe_claim(lock_file)) == (
         [10],
         [10],
-        [10],
+        [("completed", 10)],
         0,
     )
     assert (result.summary.state, result.crawl_id, result.crawl_file) == (
@@ -504,7 +519,97 @@ def test_a_continuing_crawl_keeps_its_writer_claim(
     ]
 
 
-def test_continue_refuses_a_replaced_selection_even_with_the_same_crawl_id(
+@pytest.mark.parametrize(
+    ("replace_file", "code"),
+    [(True, "crawl_not_writable"), (False, "crawl_file_invalid")],
+    ids=["different-file", "different-id"],
+)
+def test_a_new_crawl_refuses_a_changed_file_before_crawling(
+    fixture_site: StartSite, replace_file: bool, code: str
+) -> None:
+    server = fixture_site(Site(routes={"/": Page(body="<p>Home</p>")}))
+    observed: list[tuple[Path, bytes, dict[str, str]]] = []
+
+    class ChangeAtStart:
+        def warn(self, diagnostic: Diagnostic) -> None:
+            pass
+
+        def event(self, name: str, **data: Any) -> None:
+            if name != "crawl_started":
+                return
+            file = Path(data["crawl_file"])
+            details = {"file": str(file)}
+            if replace_file:
+                original = file.with_name("original.sqlite")
+                file.rename(original)
+                copyfile(original, file)
+                assert not file.samefile(original)
+            else:
+                found_id = "20260927-140312-m2p7"
+                with closing(sqlite3.connect(file)) as connection, connection:
+                    connection.execute("UPDATE crawl SET id = ?", (found_id,))
+                details.update(expected_id=data["crawl_id"], found_id=found_id)
+            observed.append((file, file.read_bytes(), details))
+
+    with pytest.raises(OpenLinxError) as caught:
+        crawl_result(server.url("/"), reporter=ChangeAtStart())
+
+    [(file, before, details)] = observed
+    assert (caught.value.code, caught.value.diagnostic.details) == (code, details)
+    assert file.read_bytes() == before
+    assert query(file, "SELECT state FROM crawl") == [("running",)]
+    assert query(file, "SELECT fetch_state FROM urls") == [("queued",)]
+    assert server.requests == ()
+
+
+def test_failure_recording_refuses_a_replacement(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    title = "x" * 1_048_576
+    server = fixture_site(Site(routes={"/": Page(body=f"<title>{title}</title>")}))
+    crawls_dir = current_workspace(temp_workspace).crawls_dir
+    sqlite_connect = sqlite3.connect
+    failed = False
+    observed: list[tuple[Path, bytes]] = []
+
+    def record_failure(context: ExceptionContext) -> None:
+        nonlocal failed
+        if getattr(context.original_exception, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+            failed = True
+
+    def replace_before_fallback(database: str, *, uri: bool, timeout: float) -> sqlite3.Connection:
+        if failed and not observed and database.endswith("?mode=rw"):
+            (file,) = crawls_dir.glob("*.sqlite")
+            original = file.with_name("original.sqlite")
+            file.rename(original)
+            copyfile(original, file)
+            assert not original.samefile(file)
+            observed.append((file, file.read_bytes()))
+        return sqlite_connect(database, uri=uri, timeout=timeout)
+
+    with monkeypatch.context() as system, disk_full_after(pages=8):
+        system.setattr(sqlite3, "connect", replace_before_fallback)
+        event.listen(Engine, "handle_error", record_failure)
+        try:
+            with pytest.raises(OpenLinxError) as caught:
+                crawl_result(server.url("/"))
+        finally:
+            event.remove(Engine, "handle_error", record_failure)
+
+    [(file, before)] = observed
+    assert caught.value.code == "crawl_write_failed"
+    refused = caught.value.__cause__
+    assert isinstance(refused, OpenLinxError)
+    assert (refused.code, refused.diagnostic.details) == (
+        "crawl_not_writable",
+        {"file": str(file)},
+    )
+    assert file.read_bytes() == before
+    for path in (file, file.with_name("original.sqlite")):
+        assert query(path, "SELECT state, stop_reason FROM crawl") == [("running", None)]
+
+
+def test_continuing_a_replaced_selection_is_refused(
     temp_workspace: TempWorkspace, fixture_site: StartSite, tmp_path: Path
 ) -> None:
     server = fixture_site(
@@ -635,7 +740,7 @@ def test_continue_refuses_a_selected_symlink_that_becomes_a_loop(
 
 
 @pytest.mark.parametrize("use_alias", [False, True], ids=["original", "alias"])
-def test_continue_refuses_a_crawl_with_hard_links_before_opening_it(
+def test_both_names_of_a_hard_linked_crawl_file_are_refused(
     temp_workspace: TempWorkspace, fixture_site: StartSite, use_alias: bool
 ) -> None:
     server = fixture_site(Site(routes={"/": Page(body='<a href="/next">Next</a>')}))
@@ -682,18 +787,15 @@ def _fail_claim_operation(
     system: pytest.MonkeyPatch, lock_file: Path, operation: ClaimOperation, failure: OSError
 ) -> None:
     if operation == "position":
-        real_open = Path.open
+        real_lseek = os.lseek
+        lock_info = lock_file.stat()
 
-        def seek(*args: object) -> int:
-            raise failure
+        def lseek(fd: int, offset: int, how: int) -> int:
+            if os.path.samestat(os.fstat(fd), lock_info):
+                raise failure
+            return real_lseek(fd, offset, how)
 
-        def open_file(path: Path, *args: Any, **kwargs: Any) -> Any:
-            handle = real_open(path, *args, **kwargs)
-            if path == lock_file:
-                system.setattr(handle, "seek", seek)
-            return handle
-
-        system.setattr(Path, "open", open_file)
+        system.setattr(os, "lseek", lseek)
     elif sys.platform == "win32":
         real_locking = msvcrt.locking
         failing_mode = msvcrt.LK_NBLCK if operation == "acquire" else msvcrt.LK_UNLCK

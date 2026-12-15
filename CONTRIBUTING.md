@@ -1,5 +1,84 @@
 # Contributing
 
+## First contribution
+
+1. **Find the contract.** Read [AGENTS.md](AGENTS.md) and look up unfamiliar
+   terms in [CONTEXT.md](CONTEXT.md). Check [current work](docs/development-state.md#release-checkpoint)
+   and the [Roadmap](ROADMAP.md#what-each-change-owns). The checkout can
+   contain work that has yet to reach `main`.
+2. **Choose a route.** Search [open issues](https://github.com/openlinx/openlinx/issues)
+   and [pull requests](https://github.com/openlinx/openlinx/pulls). For an area
+   already in progress, [file an issue](https://github.com/openlinx/openlinx/issues/new/choose).
+   Include a minimal local example, expected and actual output, the version and
+   the contract. Remove credentials, private URLs and user data. For new
+   behaviour, identify the OpenSpec change first. See [Two lanes](#two-lanes).
+3. **Start a small fix.** Fork the repository if needed, clone your fork and
+   open its root. Start from an up-to-date `main`. Check `git status -sb`
+   before switching branches. Use `git switch -c fix-<short-name>` with a
+   descriptive name. Follow [Set up](#set-up), then run the checks below.
+4. **Show the difference.** Reproduce the problem in a test at an
+   [agreed seam](docs/testing.md#seams). Confirm it fails for the expected
+   reason, fix the cause and rerun that test. Update the relevant docs.
+   Run [the full check](#checks) before each commit.
+5. **Open a pull request.** Push your branch to your fork and select
+   `openlinx/openlinx` and `main` as the base. Link the issue or scenario,
+   describe what failed before the fix and include the commands and results.
+   Fill out the [PR template](.github/pull_request_template.md). A push to a
+   feature branch alone does not run this repository's PR checks.
+
+### Check the checkout
+
+After setup, these commands exercise the CLI and the documentation links
+without crawling a website.
+
+```sh
+uv run --locked linx --version
+uv run --locked pytest tests/cli/test_version.py tests/test_docs_links.py --no-cov
+```
+
+### Find the code and its tests
+
+Paths in the middle column are relative to [src/openlinx/](src/openlinx/).
+Follow the [architecture](docs/architecture.md) and [ADRs](docs/adr/) for design decisions.
+For exact update steps, see [Common changes](#common-changes).
+
+| Where you see the problem | Start here | Contract and tests |
+|---|---|---|
+| A flag, JSON field or exit code | `cli/` → `services/` → `output/` | [CLI](docs/cli.md) · [CLI tests](tests/cli/) · [output tests](tests/output/) |
+| Wrong Workspace or setting | `workspace/`, `services/settings.py` | [Workspace](docs/workspace.md) · [tests](tests/workspace/) |
+| A request, redirect, robots.txt or URL in Scope | `crawl/engine/`, `crawl/fetch/`, `crawl/robots/`, `crawl/scope.py` | [Crawling](docs/crawling.md) · [tests](tests/crawl/) |
+| Missing Page data or Link | `crawl/pages/` → `extract/` → `store/` | [Page data](docs/page-data.md) · [tests](tests/extract/) |
+| A Rule or its Affected URLs | `rules/`, `store/rule_queries.py`, `store/issues.py` | [Rules](docs/rules.md) · [tests](tests/rules/) |
+| A filter, cursor or SQL result | `services/query.py`, `query/`, `store/query*.py`, `store/sql.py` | [Querying](docs/querying.md) · [tests](tests/query/) |
+| Saved data, Resume or interrupted work | `services/crawling.py`, `services/control.py`, `store/` | [Crawl control](docs/crawl-control.md) · [Store](docs/crawl-store.md) · [tests](tests/store/) |
+| Doctor or Skill installation | `diagnostics/`, `services/doctor.py`, `skill/` | [Doctor](docs/doctor.md) · [Skill](docs/skill.md) · [CLI tests](tests/cli/) |
+| Packaging or release | [scripts/release.py](scripts/release.py), [workflows](.github/workflows/) | [Releasing](docs/releasing.md) · [tests](tests/test_release.py) |
+
+For example, trace `linx pages --where` from [the adapter](src/openlinx/cli/pages.py)
+to [the service](src/openlinx/services/query.py), [the parser](src/openlinx/query/where.py)
+and [the SQL translation](src/openlinx/store/query_where.py). For a wrong
+result, start with the [public example](docs/querying.md#filter-with---where)
+and run one existing case.
+
+```sh
+uv run --locked pytest tests/cli/test_pages.py::test_filtered_listing --no-cov
+```
+
+The example selects the two Pages with `status_code = 404` out of five.
+While 050 is active, report unexpected filter results in an issue.
+
+### Hand off a change
+
+Give the next person or agent the branch, base commit, uncommitted paths,
+contract, failing example, completed checks and remaining decision. Distinguish
+local results from CI for the same revision. A fresh checkout should suffice.
+Agents should confirm the current assignment before publishing an issue or PR.
+
+The development workflows in [`.agents/skills/`](.agents/skills/) help
+contributors change the repository. The [OpenLinx Skill](docs/skill.md)
+teaches end users' agents to operate the CLI. Contributing only needs the
+development setup below.
+
 ## Set up
 
 You need [uv](https://docs.astral.sh/uv/). It installs the Python version from `.python-version` and the locked dependencies:
@@ -42,7 +121,7 @@ under `.git/` to resume development.
 
 ### OpenSpec
 
-Features and fixes are built as OpenSpec changes under `openspec/changes/<id>/`. Each change has a proposal, a design, specs with scenarios and a task list. [ROADMAP.md](ROADMAP.md) lists the changes and what each one owns.
+New or changed behaviour follows the OpenSpec workflow under `openspec/changes/<id>/`. Each change has a proposal, a design, specs with scenarios and a task list. [ROADMAP.md](ROADMAP.md) lists the changes and what each one owns.
 
 1. `/opsx:propose`: create a change and its planning documents.
 2. `/opsx:apply`: implement it, one task group at a time, on a branch named after the change, such as `000-scaffold-project`. Open a draft pull request into `main` early: CI runs on pull requests, not on pushes to other branches.
@@ -92,7 +171,9 @@ A person or an agent can run it. The repository ships no review skill; an agent 
 
 ## Checks
 
-Run CI's gates in CI's order. The script stops at the first failure. Only the wheel smoke test is left to CI:
+Run the local checks before committing. The script stops at the first failure.
+CI also builds and smoke-tests the wheel and checks repeat-interrupt results
+on Windows.
 
 ```
 uv run scripts/check.py
@@ -122,7 +203,7 @@ Each gate on its own:
 
 A push to any other branch runs nothing until a pull request is open for it.
 
-Each run is a matrix of 9 cells: Ubuntu, macOS and Windows × Python 3.12, 3.13 and 3.14. No cell stops the others, and each has a 30-minute limit. On a pull request, a newer push cancels the run still in progress; every run on `main` finishes.
+Each run is a matrix of 9 cells: Ubuntu, macOS and Windows × Python 3.12, 3.13 and 3.14. Each cell runs independently and has a limit of 60 minutes on Ubuntu and macOS or 90 minutes on Windows. On a pull request, a newer push cancels the run still in progress; every run on `main` finishes.
 
 Every cell runs these steps in order, all in bash, including on Windows. It stops at the first failure:
 
@@ -131,13 +212,21 @@ Every cell runs these steps in order, all in bash, including on Windows. It stop
 3. Check that the cell really runs its matrix Python, since `.python-version` pins 3.14.
 4. `ruff check .`, then `ruff format --check .`.
 5. `mypy` (strict).
-6. `pytest`, with the 90% coverage gate and the hypothesis `ci` profile.
-7. The wheel smoke test: `uv build`, then `linx --version` and `openlinx --version` from the built wheel in an isolated environment, which must print the same `OpenLinx <version>` line.
+6. `pytest` with the 90% coverage gate and the Hypothesis `ci` profile. On Windows,
+   [the native check](scripts/check_windows_owner_death.py) reads the JUnit report
+   and requires all six repeat-interrupt cases to pass.
+7. Build the wheel with `uv build`. Run `linx --version` and `openlinx --version`
+   from the wheel in isolation. Both must print the same `OpenLinx <version>` line.
 8. Install Node (current LTS) and OpenSpec 1.13.0.
 9. `openspec validate --all --strict`, with telemetry off.
 10. `node --test "tests/js/**/*.test.mjs"`.
 
 `uv run scripts/check.py` runs the gate commands of steps 4–6, 9 and 10 locally. It runs mypy for Windows, Linux and macOS (`--platform win32`, `linux` and `darwin`, each with its own cache) on every host, because some standard-library types differ per platform and CI's other cells would catch what a single OS misses. Pytest runs with the `dev` hypothesis profile. Steps 9 and 10 are skipped when `openspec` or `node` is not on `PATH`.
+
+## Qualifying a release
+
+Use [the release checklist](docs/releasing.md) for the tag, Skill, distribution and
+installed-wheel checks. Keep release acceptance evidence with the candidate revision.
 
 ## Adding a dependency
 
@@ -441,22 +530,63 @@ Register hooks at the composition root; the crawl core takes them as inputs.
   - An error class of the store, such as `CrawlWriterClosedError`, is turned into a code by the service that catches it.
 - **`# type: ignore[code]` and `# noqa: CODE`** always name the code, and are used only when the fault is not ours: a third-party API or stub, or the one place that one of our banned-API rules (`TID251`) leads to. In a test, a deliberate type guard or a deliberately wrong call takes one too, with its reason. Prefer fixing the type. A short reason goes on the line, or in the comment right above it when the line would grow too long. That comment must not start with `noqa`, which ruff would read as a blanket directive and flag (`RUF100`).
 - **Private names** start with `_`. A module's public names are the ones without it, and only those are imported from other modules.
-- **Size, a guide and not a gate:** a module past about 300 non-blank lines, or a class past about 10 methods, is a question for review. The table below records each one and its next split or why it stays together. Complexity rules in ruff stay in the ROADMAP Backlog ("Code quality checks").
+- **Size in review.** Review modules over 300 non-blank lines and classes with
+  more than 10 methods. The numbers guide review. Record each module's current
+  responsibility and any boundary to examine as it grows. The Roadmap backlog
+  keeps the proposal for Ruff complexity rules.
 
-  Counts include non-blank comments and docstrings. Methods are directly declared, including `__init__` and properties. Paths are under `src/openlinx/`.
+  Counts include comments and docstrings. Count each directly declared method,
+  including constructors, properties and overload declarations. Paths are
+  under `src/openlinx/`.
 
   | Module | Non-blank lines | Class (methods) | Next split, or why it stays together |
   |---|---:|---|---|
-  | `crawl/engine/dispatch.py` | 335 | — | Frontier traversal and dispatch apart from pause and outage coordination. |
-  | `crawl/engine/pause.py` | 345 | `NetworkPause` (17) | Extract redispatch and probe scheduling and classification; `NetworkPause` keeps its count and state transitions. |
-  | `crawl/engine/units.py` | 370 | — | Response preparation and handler rows apart from URL record construction. |
-  | `crawl/fetch/requester.py` | 288 | `Requester` (14) | Extract retry and backoff orchestration into functions; `Requester` keeps request admission and the watchdog for each attempt. |
-  | `extract/unicode_scripts.py` | 1193 | — | Generated Unicode range tables, with no runtime logic; keep one generated module for the pinned Unicode version. |
-  | `output/codes.py` | 343 | — | One declaration per diagnostic code; it grows with the registry, not with its logic. |
-  | `services/crawling.py` | 574 | — | Move planning, from settings to Scope and the Seed's checks, into its own module. |
-  | `store/schema.py` | 1179 | — | Declared tables and columns; keep the public schema in its owning module. |
-  | `store/urls.py` | 484 | — | Split by kind of unit: recording, frontier and counts, each with its statements built at import. |
-  | `store/writer.py` | 518 | `CrawlWriter` (35) | Batch and replay functions, and a separate submission window, as ADR-0006 describes. |
+  | `cli/crawl.py` | 321 | — | Keep Crawl options and their conversion to a service request with the Command that exposes them. |
+  | `cli/runner.py` | 310 | — | Review invocation, help and failure handling together. They share the Command context and Output. |
+  | `crawl/engine/dispatch.py` | 423 | — | Review depth traversal and URL task admission together, including Stop and redispatch after a network pause. |
+  | `crawl/engine/pause.py` | 353 | `NetworkPause` (17) | Failure counting, probe scheduling and redispatch share the outage state. Review them as one transition sequence. |
+  | `crawl/engine/stop.py` | 124 | `StopSignal` (12) | Keep reason precedence and the first-stop notification with the signal whose state they govern. |
+  | `crawl/engine/units.py` | 388 | — | Review each URL outcome with the handler rows and counters recorded by its Writer unit. |
+  | `crawl/fetch/body.py` | 304 | — | Review decoding and truncation together. Every supported content coding goes through the same decoded-size limit. |
+  | `crawl/fetch/politeness.py` | 141 | `RequestLimits` (15) | Review URL admission and host reservations together, including release and reacquisition during retry backoff. |
+  | `crawl/fetch/requester.py` | 358 | `Requester` (14) | Review retry and watchdog paths against slot acquisition, cancellation and release. |
+  | `crawl/pages/links.py` | 310 | — | Keep HTML Link discovery and DOM locations on the same traversal so Link ordinals agree. |
+  | `crawl/pages/parse_pool.py` | 584 | `PoolExecutor` (27) | The pool owns workers and their assigned Pages. If the result protocol grows, separate frame reads and decoding from worker retirement. Check that a slow result cannot delay another worker’s deadline or block shutdown. |
+  | `extract/serp_advances.py` | 972 | — | Generated glyph advances for one pinned font. Review the generator and font inputs when the table changes. |
+  | `extract/serp_fallbacks.py` | 983 | — | Generated fallback advances for code points outside the font data. Review the Unicode inputs and fallback rules. |
+  | `extract/unicode_scripts.py` | 1359 | — | Generated Unicode script and character-category ranges. Review the pinned Unicode inputs and generator. |
+  | `output/codes.py` | 450 | — | Keep diagnostic codes, levels and exit codes in one registry. Review new entries against the existing code families. |
+  | `services/crawl_planning.py` | 386 | — | Keep Seed, Scope and request policy resolution together for new and continued Crawls. |
+  | `services/crawling.py` | 500 | — | Review Writer admission, Engine shutdown and the final commit together to preserve the Crawl's lifecycle ordering. |
+  | `store/crawls.py` | 584 | — | Review file creation, run admission and status writes against the same Crawl identity and transaction boundaries. |
+  | `store/records.py` | 465 | — | Shared Store records and enumerations are usable without importing SQLAlchemy. Review their shape at the callers. |
+  | `store/schema.py` | 1644 | — | Keep tables, views and constraints together. Separate metadata keeps Seed Redirect Chain snapshots out of the public schema. |
+  | `store/urls.py` | 550 | — | Review the frontier, URL outcomes, Scope reclassification and counts together for replay safety. |
+  | `store/writer.py` | 637 | `CrawlWriter` (42) | Review the submission window and batch replay as separate responsibilities within the Writer's thread and transaction lifecycle. |
+  | `workspace/settings.py` | 420 | — | Review TOML decoding, validation and precedence together so diagnostics can identify the source of a value. |
+
+  Run this snippet with the project's Python from the root to refresh the first three
+  columns. Review the responsibility in the last column against the source.
+
+  ```python
+  import ast
+  from pathlib import Path
+
+  package = Path("src/openlinx")
+  method_types = (ast.FunctionDef, ast.AsyncFunctionDef)
+  for path in sorted(package.rglob("*.py")):
+      source = path.read_text(encoding="utf-8")
+      lines = sum(bool(line.strip()) for line in source.splitlines())
+      classes = []
+      for node in ast.walk(ast.parse(source, filename=str(path))):
+          if isinstance(node, ast.ClassDef):
+              methods = sum(isinstance(member, method_types) for member in node.body)
+              if methods > 10:
+                  classes.append(f"`{node.name}` ({methods})")
+      if lines > 300 or classes:
+          module = path.relative_to(package).as_posix()
+          print(f"| `{module}` | {lines} | {', '.join(classes) or '—'} |")
+  ```
 
 - **Imports:**
   - Our own code is imported by name, as in `from openlinx.output.codes import USAGE_ERROR`, never as a module.

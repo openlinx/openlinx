@@ -49,3 +49,5 @@ def test_an_unknown_format_hint_lists_the_command_formats(shop: Path) -> None:
     error = run_cli("init", "--format", "xml").stderr_json_lines()[-1]
 
     assert error["hint"] == "Use --format with one of: json, table."
+    assert error["details"]["accepted"] == ["json", "table"]
+    assert "jsonl" not in error["message"]

@@ -12,14 +12,23 @@ from openlinx.cli.click_compat import Context
 from openlinx.cli.commands import commands
 from openlinx.cli.control import stop
 from openlinx.cli.crawl import crawl
+from openlinx.cli.doctor import doctor
 from openlinx.cli.init import init
 from openlinx.cli.issues import issues
 from openlinx.cli.meta import CommandGroup, check_command, check_group
 from openlinx.cli.page import page
 from openlinx.cli.pages import pages
+from openlinx.cli.resume import resume
 from openlinx.cli.rules import RULES_GROUP
-from openlinx.cli.runner import Invocation, OpenLinxGroup, option_before_the_command
+from openlinx.cli.runner import (
+    Invocation,
+    OpenLinxCommand,
+    OpenLinxGroup,
+    option_before_the_command,
+    utf8_help_option,
+)
 from openlinx.cli.schema import schema
+from openlinx.cli.skill import SKILL_GROUP
 from openlinx.cli.sql import sql
 from openlinx.cli.status import status
 from openlinx.cli.summary import summary
@@ -75,12 +84,15 @@ def build_app(extra: AppExtra | None = None) -> typer.Typer:
     registered = [
         commands,
         crawl,
+        doctor,
         init,
         issues,
         page,
         pages,
+        resume,
         RULES_GROUP,
         schema,
+        SKILL_GROUP,
         sql,
         status,
         stop,
@@ -99,17 +111,26 @@ def build_app(extra: AppExtra | None = None) -> typer.Typer:
         if isinstance(entry, CommandGroup):
             app.add_typer(_group_app(entry), name=name)
         else:
-            app.command(name=name)(entry)
+            app.command(name=name, cls=OpenLinxCommand)(entry)
     return app
 
 
 def _group_app(group: CommandGroup) -> typer.Typer:
     names = check_group(group)
-    default = names[group.default]
+    default = names[group.default] if group.default is not None else None
 
     class Group(TyperGroup):
+        def get_help_option(self, ctx: Context) -> TyperOption | None:
+            return utf8_help_option(super().get_help_option(ctx))
+
         def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
             if not args:
+                if default is None:
+                    raise OpenLinxError(
+                        USAGE_ERROR,
+                        f"Choose a Command under {group.name}.",
+                        hint=f"Run {COMMAND_NAME} {group.name} --help.",
+                    )
                 return super().parse_args(ctx, [default])
             # Only the bare group dispatches to its default. Leaf options belong after its name.
             if args[0].startswith("-") and args[0] not in ctx.help_option_names:
@@ -122,7 +143,7 @@ def _group_app(group: CommandGroup) -> typer.Typer:
                         hint=f"Put {flag} before the Command name: {COMMAND_NAME} {flag}",
                     )
                 command = _placement_command(self, args, default)
-                if any(
+                if command is not None and any(
                     flag in param.opts or flag in param.secondary_opts
                     for param in self.commands[command].params
                     if isinstance(param, TyperOption)
@@ -132,11 +153,11 @@ def _group_app(group: CommandGroup) -> typer.Typer:
 
     app = typer.Typer(cls=Group, help=group.summary, rich_markup_mode=None)
     for command, name in names.items():
-        app.command(name=name)(command)
+        app.command(name=name, cls=OpenLinxCommand)(command)
     return app
 
 
-def _placement_command(group: TyperGroup, args: list[str], default: str) -> str:
+def _placement_command(group: TyperGroup, args: list[str], default: str | None) -> str | None:
     """Skip leaf option values so a Workspace named like a Command stays a value."""
     arities = {
         name: 0 if param.is_flag else param.nargs

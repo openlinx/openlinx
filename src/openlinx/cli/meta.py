@@ -44,7 +44,7 @@ class CommandGroup:
     name: str
     summary: str
     commands: tuple[Callable[..., Any], ...]
-    default: Callable[..., Any]
+    default: Callable[..., Any] | None = None
 
 
 @runtime_checkable
@@ -76,6 +76,7 @@ def command_meta[**P](
     name: str | None = None,
     examples: Sequence[Example] = (),
     fields_by_argument: Mapping[str, Fields] | None = None,
+    table_rows: Callable[[Any], Sequence[Mapping[str, Any]]] | None = None,
 ) -> Callable[[Callable[P, Any]], CommandWithMeta[P]]:
     def decorate(command: Callable[P, Any]) -> CommandWithMeta[P]:
         # The one name of the Command: registration, linx commands, cursors and MCP use it.
@@ -101,13 +102,29 @@ def command_meta[**P](
                 )
             result = command(*args, **kwargs)
             if meta.fields is None:
+                value = result
+                error = None
                 if isinstance(result, Outcome):
-                    return Document(result.result, output_format, "document", error=result.error)
-                return Document(result, output_format, "document")
+                    value, error = result.result, result.error
+                rows = (
+                    table_rows(value)
+                    if table_rows is not None and output_format is Format.TABLE
+                    else None
+                )
+                return Document(
+                    value=value,
+                    format=output_format,
+                    kind="document",
+                    error=error,
+                    table_rows=rows,
+                )
             if meta.output == "rows":
                 return Rows(result, output_format)
             return Document(
-                _envelope(result), output_format, "list", _more_items(result, output_format)
+                value=_envelope(result),
+                format=output_format,
+                kind="list",
+                notice=_more_items(result, output_format),
             )
 
         described = cast(CommandWithMeta[P], run)
@@ -186,7 +203,7 @@ def check_group(group: CommandGroup) -> dict[Callable[..., Any], str]:
             raise TypeError(f"Two Commands are named {path}.")
         taken.add(path)
         names[command] = name
-    if group.default not in names:
+    if group.default is not None and group.default not in names:
         raise TypeError(f"The default of group {group.name} is not one of its Commands.")
     return names
 

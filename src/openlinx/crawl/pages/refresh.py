@@ -1,5 +1,8 @@
 """Read redirect URLs from meta refresh elements and Refresh headers using HTML rules."""
 
+# Link discovery and the Page record see the same declarations, including HTML integration points.
+META_REFRESH_SELECTOR = 'meta[http-equiv="refresh" i]:not(noscript meta)'
+
 _WHITESPACE = "\t\n\x0c\r "
 _DIGITS = "0123456789"
 _QUOTES = ("'", '"')

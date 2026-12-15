@@ -1,5 +1,6 @@
-"""Verify continuation when committed batches populate derived Page sort keys."""
+"""Verify pagination when a Crawl publishes derived Page sort keys."""
 
+import asyncio
 from dataclasses import replace
 
 import pytest
@@ -7,10 +8,9 @@ import pytest
 from openlinx.crawl.engine.hooks import Pass, PassContext
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.query.sort import SortKey
-from openlinx.services import query
-from openlinx.services.hooks import default_hooks
+from openlinx.services.hooks import count_inlinks, default_hooks
+from openlinx.services.query import QueryRequest, pages
 from openlinx.store.crawls import crawl_summary
-from openlinx.store.links import inlink_counts
 from openlinx.store.urls import queued_batch
 from openlinx.store.writer import CrawlWriter
 from tests.fixture_site.plugin import StartSite
@@ -20,7 +20,28 @@ from tests.support.clock import FakeClock
 from tests.support.crawl_store import crawl_store, store_queued_response
 from tests.support.crawling import crawl_result
 from tests.support.crawls import STARTED_AT
+from tests.support.query_diagnostics import assert_cursor_restart_hint
 from tests.support.workspace import TempWorkspace
+
+
+@pytest.mark.parametrize(
+    "hint",
+    ["Omit --cursor and rerun the same query.", "Rerun the same query and omit --cursor."],
+)
+def test_cursor_restart_hint_accepts_equivalent_wording(hint: str) -> None:
+    assert_cursor_restart_hint(hint)
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [
+        "Keep --cursor and rerun the same query.",
+        "Omit --cursor and run a different query.",
+    ],
+)
+def test_cursor_restart_hint_rejects_the_wrong_action(hint: str) -> None:
+    with pytest.raises(AssertionError, match="--cursor"):
+        assert_cursor_restart_hint(hint)
 
 
 @pytest.mark.parametrize(
@@ -40,7 +61,7 @@ def test_inlink_recalculation_requires_restarting_a_derived_sort(
             }
         )
     )
-    request = query.QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home)
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home)
     sort = (SortKey(key),)
     where = "crawl_depth = 1"
     fields = f"address,{key}"
@@ -49,10 +70,10 @@ def test_inlink_recalculation_requires_restarting_a_derived_sort(
     async def before_inlinks(context: PassContext) -> None:
         await context.writer.flush_async()
         assert (await context.writer.run_async(crawl_summary())).state == "running"
-        first = query.pages(request, fields=fields, where=where, sort=sort, limit=1)
+        first = pages(request, fields=fields, where=where, sort=sort, limit=1)
         assert (first.total, first.items) == (3, [{"address": site.url("/a"), key: None}])
         assert first.next_cursor is not None
-        address_order = query.pages(request, fields="address", where=where, limit=1)
+        address_order = pages(request, fields="address", where=where, limit=1)
         assert address_order.next_cursor is not None
         cursors.extend((first.next_cursor, address_order.next_cursor))
 
@@ -60,19 +81,16 @@ def test_inlink_recalculation_requires_restarting_a_derived_sort(
         assert (await context.writer.run_async(crawl_summary())).state == "running"
         derived, address = cursors
         with pytest.raises(OpenLinxError) as caught:
-            query.pages(request, fields=fields, where=where, sort=sort, cursor=derived)
-        assert (caught.value.code, caught.value.exit_code, caught.value.diagnostic.hint) == (
-            "invalid_cursor",
-            2,
-            "Repeat the same query without --cursor.",
-        )
-        restarted = query.pages(request, fields=fields, where=where, sort=sort)
+            pages(request, fields=fields, where=where, sort=sort, cursor=derived)
+        assert (caught.value.code, caught.value.exit_code) == ("invalid_cursor", 2)
+        assert_cursor_restart_hint(caught.value.diagnostic.hint)
+        restarted = pages(request, fields=fields, where=where, sort=sort)
         assert restarted.items == [
             {"address": site.url("/b"), key: low},
             {"address": site.url("/c"), key: low},
             {"address": site.url("/a"), key: high},
         ]
-        unaffected = query.pages(request, fields="address", where=where, cursor=address)
+        unaffected = pages(request, fields="address", where=where, cursor=address)
         assert (unaffected.total, unaffected.items, unaffected.next_cursor) == (
             3,
             [{"address": site.url("/b")}, {"address": site.url("/c")}],
@@ -94,7 +112,7 @@ def test_inlink_recalculation_requires_restarting_a_derived_sort(
     assert result.summary.state == "completed"
 
 
-def test_a_committed_inlink_batch_invalidates_the_cursor_before_the_rest_of_the_pass(
+def test_publishing_inlinks_invalidates_an_earlier_cursor(
     temp_workspace: TempWorkspace,
 ) -> None:
     crawl = crawl_store(
@@ -102,32 +120,26 @@ def test_a_committed_inlink_batch_invalidates_the_cursor_before_the_rest_of_the_
         pages={f"https://example.com/{path}": "<p>Page</p>" for path in "abc"},
         completed=False,
     )
-    request = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem
-    )
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem)
     sort = (SortKey("inlinks"),)
     where = "crawl_depth = 1"
     fields = "address,url_id,inlinks"
-    before = query.pages(request, fields=fields, where=where, sort=sort)
-    first = query.pages(request, fields=fields, where=where, sort=sort, limit=1)
+    first = pages(request, fields=fields, where=where, sort=sort, limit=1)
     assert first.next_cursor is not None
-    target = before.items[1]["url_id"]
 
-    with CrawlWriter(crawl, FakeClock()) as writer:
-        writer.run(inlink_counts(target, target, 4))
-        writer.flush()
-        during = query.pages(request, fields="address,inlinks", where=where, sort=sort)
+    clock = FakeClock()
+    with CrawlWriter(crawl, clock) as writer:
+        asyncio.run(count_inlinks(PassContext(writer, clock)))
+        during = pages(request, fields="address,inlinks", where=where, sort=sort)
         assert during.items == [
+            {"address": "https://example.com/a", "inlinks": 1},
             {"address": "https://example.com/b", "inlinks": 1},
-            {"address": "https://example.com/a", "inlinks": None},
-            {"address": "https://example.com/c", "inlinks": None},
+            {"address": "https://example.com/c", "inlinks": 1},
         ]
         with pytest.raises(OpenLinxError) as caught:
-            query.pages(request, fields=fields, where=where, sort=sort, cursor=first.next_cursor)
-        assert (caught.value.code, caught.value.diagnostic.hint) == (
-            "invalid_cursor",
-            "Repeat the same query without --cursor.",
-        )
+            pages(request, fields=fields, where=where, sort=sort, cursor=first.next_cursor)
+        assert (caught.value.code, caught.value.exit_code) == ("invalid_cursor", 2)
+        assert_cursor_restart_hint(caught.value.diagnostic.hint)
     result = run_cli(
         "pages",
         "--crawl",
@@ -141,10 +153,8 @@ def test_a_committed_inlink_batch_invalidates_the_cursor_before_the_rest_of_the_
     )
     assert (result.exit_code, result.stdout) == (2, b"")
     (error,) = result.errors()
-    assert (error["code"], error["hint"]) == (
-        "invalid_cursor",
-        "Repeat the same query without --cursor.",
-    )
+    assert error["code"] == "invalid_cursor"
+    assert_cursor_restart_hint(error["hint"])
 
 
 def test_a_derived_sort_cursor_continues_after_inserts_and_unchanged_recalculation(
@@ -157,33 +167,28 @@ def test_a_derived_sort_cursor_continues_after_inserts_and_unchanged_recalculati
         completed=False,
         deferred=("https://example.com/b",),
     )
-    request = query.QueryRequest(
-        cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem
-    )
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=crawl.stem)
     sort = (SortKey("inlinks"),)
     where = "crawl_depth = 1"
     fields = "address,inlinks"
 
-    with CrawlWriter(crawl, FakeClock()) as writer:
-        writer.run(inlink_counts(1, 3, 3))
-        writer.flush()
-        first = query.pages(request, fields=fields, where=where, sort=sort, limit=1)
+    clock = FakeClock()
+    with CrawlWriter(crawl, clock) as writer:
+        asyncio.run(count_inlinks(PassContext(writer, clock)))
+        first = pages(request, fields=fields, where=where, sort=sort, limit=1)
         assert (first.total, first.items) == (
             2,
             [{"address": "https://example.com/a", "inlinks": 1}],
         )
         assert first.next_cursor is not None
 
-        # A new Page still has NULL derived values. Recalculating existing inlink counts
-        # leaves the selected key alone, although the percentage uses a new denominator.
+        asyncio.run(count_inlinks(PassContext(writer, clock)))
+        # A new Page still has NULL derived values until the next publication.
         (queued,) = writer.run(queued_batch(1, 0, 2, 10))
         assert queued.url == "https://example.com/b"
         store_queued_response(writer, queued, html, STARTED_AT)
-        writer.run(inlink_counts(1, 3, 4))
         writer.flush()
-        second = query.pages(
-            request, fields=fields, where=where, sort=sort, cursor=first.next_cursor
-        )
+        second = pages(request, fields=fields, where=where, sort=sort, cursor=first.next_cursor)
 
     assert (second.total, second.items, second.next_cursor) == (
         3,

@@ -68,7 +68,7 @@ def _query_text(query: str | None, file: Path | None) -> str:
         raise OpenLinxError(USAGE_ERROR, "A SQL query is required.", hint=hint)
 
     try:
-        return file.read_text(encoding="utf-8-sig")
+        return file.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise OpenLinxError(
             INVALID_VALUE,

@@ -1,21 +1,22 @@
 """Adapt the Crawl Service to the crawl Command."""
 
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import typer
 
 from openlinx.cli.meta import Example, command_meta
-from openlinx.cli.options import FormatOpt, OptionMeta, WorkspaceOpt, secret_flags, setting_flags
-from openlinx.cli.runner import Invocation
-from openlinx.clock import SystemClock
-from openlinx.crawl.setting_rules import (
-    as_header,
-    as_rate,
-    as_robots_token,
-    as_timeout,
-    as_user_agent,
+from openlinx.cli.options import (
+    FormatOpt,
+    OptionMeta,
+    WorkspaceOpt,
+    option_arities,
+    secret_flags,
+    setting_flags,
+    validate_rate,
 )
+from openlinx.cli.runner import Invocation
+from openlinx.crawl.setting_rules import as_header, as_robots_token, as_timeout, as_user_agent
 from openlinx.naming import COMMAND_NAME, DEFAULT_ROBOTS_TOKEN
 from openlinx.output.diagnostics import Outcome
 from openlinx.output.writer import Format
@@ -52,13 +53,6 @@ def _timeout(timeout: float) -> float:
         return as_timeout(timeout)
     except ValueError as refusal:
         raise typer.BadParameter(f"{timeout}: {refusal}.") from None
-
-
-def _rate(rate: float | None) -> float | None:
-    try:
-        return None if rate is None else as_rate(rate)
-    except ValueError as refusal:
-        raise typer.BadParameter(f"{rate}: {refusal}.") from None
 
 
 @command_meta(
@@ -127,7 +121,7 @@ def crawl(
         float | None,
         typer.Option(
             "--rate",
-            callback=_rate,
+            callback=validate_rate,
             help="The most requests per second that start to one host, robots.txt's "
             "included: a finite number above 0. No limit by default.",
             show_default=False,
@@ -255,6 +249,7 @@ def crawl(
     subdomains: Annotated[
         bool,
         typer.Option("--subdomains", help="The same as --scope subdomains."),
+        OptionMeta(diagnostic_key="crawl.scope"),
     ] = False,
     strip_params: Annotated[
         list[str] | None,
@@ -288,32 +283,62 @@ def crawl(
         ),
         OptionMeta(setting="crawl.exclude"),
     ] = None,
+    in_process: Annotated[
+        bool,
+        typer.Option("--in-process", help="Prepare Pages in the Crawl process for comparison."),
+    ] = False,
+    detach: Annotated[
+        bool, typer.Option("--detach", help="Run the Crawl as a separate background process.")
+    ] = False,
     workspace_dir: WorkspaceOpt = None,
     output_format: FormatOpt = Format.JSON,
 ) -> dict[str, Any] | Outcome:
     """Crawl a site from one Seed URL in Follow links mode.
 
-    Runs in the foreground, following Links from the Seed within the Scope and recording every
-    URL in a new crawl file of the Workspace. Progress events go to stderr, and the result to
-    stdout when the Crawl ends.
+    Follows Links from the Seed within the Scope and records each URL in a new crawl file
+    of the Workspace. Foreground progress goes to stderr, and the result goes to stdout.
     """
     # Imported here: the crawler stays off the CLI's startup path.
+    from msgspec import to_builtins
+
     from openlinx.services.crawling import CrawlRequest, plan_crawl, start_crawl
-    from openlinx.services.hooks import default_hooks
+    from openlinx.services.detach import detach_new_crawl
+    from openlinx.services.hooks import default_hooks, in_process_page_executor
 
     invocation: Invocation = ctx.obj
+    command_argv = (invocation.command, *invocation.argv)
     request = CrawlRequest(
         seed=url,
         cwd=Path.cwd(),
         home=Path.home(),
         workspace=workspace_dir,
-        command_argv=[invocation.command, *invocation.argv],
+        command_argv=command_argv,
         flags=setting_flags(ctx),
         subdomains=subdomains,
         secret_flags=secret_flags(ctx.command, invocation.settings_tables),
+        option_arities=option_arities(ctx.command),
     )
     plan = plan_crawl(request, invocation.settings_tables)
-    result = start_crawl(plan, SystemClock(), invocation.reporter, default_hooks(plan.loaded))
+    clock = invocation.clock
+    background = invocation.background
+    if detach and background is None:
+        started = detach_new_crawl(
+            plan.new_crawl.workspace,
+            command_argv,
+            request.cwd,
+            clock,
+            workspace_explicit=workspace_dir is not None,
+        )
+        return cast(dict[str, Any], to_builtins(started))
+    result = start_crawl(
+        plan,
+        clock,
+        invocation.reporter,
+        default_hooks(plan.loaded),
+        chosen_id=background.crawl_id if background is not None else None,
+        reserved_at=background.reserved_at if background is not None else None,
+        pages=in_process_page_executor if in_process else None,
+    )
     if result.failure is not None:
         return Outcome(result.to_json(), result.failure)
     return result.to_json()

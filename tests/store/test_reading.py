@@ -13,16 +13,25 @@ from sqlalchemy.exc import DBAPIError
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.reporter import Collected
 from openlinx.services.crawls import create_crawl
+from openlinx.store.claim import claim_writer
 from openlinx.store.connections import connect
 from openlinx.store.crawls import set_state
 from openlinx.store.reading import read_metadata, reading
 from openlinx.store.records import CrawlFile, JournalSetting
 from openlinx.store.schema import seeds
+from openlinx.store.selection import resolve_crawl
 from openlinx.store.writer import CrawlWriter
 from openlinx.workspace.discovery import resolve_workspace
 from tests.support.cli import PROCESS_TIMEOUT
 from tests.support.clock import FakeClock
-from tests.support.crawls import STARTED_AT, create_any_crawl, new_crawl, sha256_of
+from tests.support.crawls import (
+    STARTED_AT,
+    create_any_crawl,
+    current_workspace,
+    new_crawl,
+    query,
+    sha256_of,
+)
 from tests.support.randomness import scripted_choice
 from tests.support.sqlite_faults import shm_held
 from tests.support.workspace import TempWorkspace
@@ -174,6 +183,76 @@ def test_a_refused_file_is_unchanged(temp_workspace: TempWorkspace) -> None:
         read_metadata(crawl.path)
 
     assert sha256_of(crawl.path) == before
+
+
+@pytest.mark.parametrize("mode", ["wal", "delete"])
+@pytest.mark.parametrize(
+    ("version", "code"),
+    [(0, "crawl_file_invalid"), (99, "crawl_schema_too_new")],
+    ids=["unpublished", "too-new"],
+)
+def test_a_selected_crawl_with_an_unsupported_version_is_refused_before_writing(
+    temp_workspace: TempWorkspace,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: JournalSetting,
+    version: int,
+    code: str,
+) -> None:
+    created = create_any_crawl(temp_workspace, journal_setting=mode)
+    selected = resolve_crawl(
+        str(created.path), workspace=current_workspace(temp_workspace), cwd=temp_workspace.root
+    )
+    opened: list[str] = []
+    statements: list[str] = []
+    sqlite_connect = sqlite3.connect
+
+    def trace_open(database: str, *, uri: bool, timeout: float) -> sqlite3.Connection:
+        connection = sqlite_connect(database, uri=uri, timeout=timeout)
+        opened.append(database)
+        connection.set_trace_callback(statements.append)
+        return connection
+
+    with claim_writer(selected):
+        # Keep the selected file and ID while changing only its published version.
+        with closing(connect(selected.path)) as connection:
+            connection.execute(f"PRAGMA user_version = {version}")
+        before = sha256_of(selected.path)
+
+        with monkeypatch.context() as system:
+            system.setattr(sqlite3, "connect", trace_open)
+            with (
+                pytest.raises(OpenLinxError) as raised,
+                CrawlWriter(selected.path, FakeClock(), selected=selected),
+            ):
+                pass
+
+        assert sha256_of(selected.path) == before
+
+    details = (
+        {"file": str(selected.path)}
+        if version == 0
+        else {"file_schema_version": 99, "tool_schema_version": 1}
+    )
+    assert (raised.value.code, raised.value.exit_code, raised.value.diagnostic.details) == (
+        code,
+        6,
+        details,
+    )
+    (writer_uri,) = opened
+    assert writer_uri.endswith("?mode=rw")
+    executed = [" ".join(statement.upper().split()) for statement in statements]
+    assert "PRAGMA USER_VERSION" in executed
+    assert not [
+        sql
+        for sql in executed
+        if sql.startswith(("BEGIN", "UPDATE ", "INSERT ", "DELETE ", "REPLACE "))
+        or (sql.startswith("SELECT ") and "FROM CRAWL" in sql)
+    ]
+    assert query(selected.path, "PRAGMA journal_mode") == [(mode,)]
+    assert query(selected.path, "PRAGMA user_version") == [(version,)]
+    assert query(selected.path, "SELECT position, url FROM seeds") == [(1, "https://example.com/")]
+    assert query(selected.path, "PRAGMA integrity_check") == [("ok",)]
+    assert query(selected.path, "PRAGMA foreign_key_check") == []
 
 
 def test_a_file_still_held_by_a_killed_writer_is_read_once_it_is_released(

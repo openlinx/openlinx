@@ -3,7 +3,7 @@
 import sys
 import traceback
 from collections.abc import Callable
-from functools import lru_cache, partial
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 
@@ -27,7 +27,7 @@ class HookFailure(msgspec.Struct, frozen=True, kw_only=True):
     error_type: str
     text: str
     truncated: bool
-    # `<file>:<line>`; None when no frame of the error is in the hook's own file.
+    # `<file>:<line>` when the hook's file and a matching frame are available.
     at: str | None = None
 
     def details(self, redact: _Redactor) -> dict[str, str]:
@@ -38,19 +38,23 @@ class HookFailure(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def hook_failure(hook: str, function: Callable[..., object], error: BaseException) -> HookFailure:
-    """Called inside the hook's except clause, so reading the error must never raise: a hook's
-    failure costs only its rows or output (020-add-crawl-core D16)."""
+    """Keep the original hook error even when its text or location is unavailable."""
     error_type = type(error).__name__
     try:
         text = str(error)
     except Exception:
         text = f"<{error_type} that cannot be printed>"
+    try:
+        at = _raised_at(function, error)
+    except Exception:
+        # A callable's metadata can run extension code via descriptors.
+        at = None
     return HookFailure(
         hook=hook,
         error_type=error_type,
         text=text[:_CARRIED],
         truncated=len(text) > _CARRIED,
-        at=_raised_at(function, error),
+        at=at,
     )
 
 
@@ -78,8 +82,6 @@ def _raised_at(function: Callable[..., object], error: BaseException) -> str | N
     return f"{_shown_file(module, code.co_filename)}:{lines[-1]}"
 
 
-# A handler that fails on every URL asks for one file again and again, on the loop's thread.
-@lru_cache(maxsize=256)
 def _shown_file(module: str, filename: str) -> str:
     """Relative to the folder that holds the module's top-level package, with `/` on every OS,
     so the warning reads the same on every machine; the module's name outside it."""

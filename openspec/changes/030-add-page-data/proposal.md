@@ -91,4 +91,4 @@ _None._ This change builds on requirements of `010`, `015`, `017`, `018`, `020` 
 - **Dependencies:**
   - `zstandard` (v0.2), shared with `022-add-fetch-policy`
   - `py3langid` (v0.2), imported only when `--detect-language` is set
-  - (v0.2) a bundled character-width table derived from Liberation Sans (SIL OFL 1.1), which has the same advance widths as Arial
+  - a bundled character-width table derived from Liberation Sans (SIL OFL 1.1), used for the first meta description in v0.1 and the remaining widths in v0.2

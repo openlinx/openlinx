@@ -13,7 +13,7 @@ from sqlalchemy import Connection, Engine, create_engine, event
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 
-from openlinx.output.codes import CRAWL_BUSY
+from openlinx.output.codes import CRAWL_BUSY, CRAWL_NOT_WRITABLE
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.store.identity import verify_file_identity
 from openlinx.store.records import CrawlFileIdentity
@@ -52,6 +52,12 @@ def is_busy(error: BaseException) -> bool:
     return code is not None and code & 0xFF == sqlite3.SQLITE_BUSY
 
 
+def requires_rollback(error: BaseException) -> bool:
+    """Identify a hot rollback journal that SQLite could not recover read-only."""
+    _, code = _sqlite_code(error)
+    return code == sqlite3.SQLITE_READONLY_ROLLBACK
+
+
 def is_read_only(error: BaseException) -> bool:
     """Include extended SQLite READONLY codes without classifying other I/O errors."""
     _, code = _sqlite_code(error)
@@ -88,6 +94,7 @@ def connect(
     busy_seconds: float | None = None,
     identity: CrawlFileIdentity | None = None,
     single_link: bool = False,
+    new_file: bool = False,
 ) -> sqlite3.Connection:
     # rw, not SQLite's default rwc: a missing crawl file is an error, never a new empty file.
     resolved = path.resolve() if identity is None else identity.path
@@ -100,6 +107,8 @@ def connect(
     while True:
         if verify_identity:
             verify_file_identity(path, identity, at=resolved, single_link=single_link)
+        if new_file:
+            _require_unused_sidecars(path, resolved)
         try:
             connection = sqlite3.connect(uri, uri=True, timeout=busy_seconds)
         except sqlite3.Error as error:
@@ -113,6 +122,8 @@ def connect(
         try:
             if verify_identity:
                 verify_file_identity(path, identity, at=resolved, single_link=single_link)
+            if new_file:
+                _require_unused_sidecars(path, resolved)
             connection.execute("PRAGMA foreign_keys = ON")
             # The first read opens the WAL index (-shm), where a killed writer can still hold it.
             connection.execute("PRAGMA schema_version").fetchone()
@@ -126,6 +137,21 @@ def connect(
             time.sleep(SHM_RELEASE_CHECK_SECONDS)
         else:
             return connection
+
+
+def _require_unused_sidecars(path: Path, resolved: Path) -> None:
+    # SQLite associates these names with a database as soon as it first accesses it.
+    for suffix in ("-journal", "-wal", "-shm"):
+        sidecar = resolved.with_name(resolved.name + suffix)
+        try:
+            sidecar.lstat()
+        except FileNotFoundError:
+            continue
+        raise OpenLinxError(
+            CRAWL_NOT_WRITABLE,
+            f"Cannot initialize the crawl file {path} while {sidecar.name} already exists.",
+            details={"file": str(path)},
+        )
 
 
 def _shm_held(error: sqlite3.Error) -> bool:
@@ -152,15 +178,15 @@ def opening(
             read_only=read_only,
             busy_seconds=busy_seconds,
             identity=identity,
-            # The control role writes without the claim that normally checks hard links.
-            single_link=role == "control",
+            # Recheck the link count at writable open after a claim or before a control write.
+            single_link=role == "control" or (not read_only and identity is not None),
         ),
         poolclass=NullPool,
     )
     if not read_only:
         event.listen(engine, "connect", _own_transactions)
         event.listen(engine, "connect", _synchronous_for_the_journal)
-        event.listen(engine, "begin", _begin_immediate)
+        event.listen(engine, "begin", _begin_write)
     # Only the writer's: creating the file and reading it keep SQLite's defaults
     # (017-speed-up-crawl-writer D8).
     if role == "write":
@@ -201,9 +227,44 @@ def _writer_settings(connection: sqlite3.Connection, _: Any, *, disk_temp_store:
     connection.execute(f"PRAGMA mmap_size = {mmap_size}")
 
 
-def _begin_immediate(connection: Connection) -> None:
-    # IMMEDIATE takes the write lock at once, so a busy file fails at BEGIN, not mid-unit.
-    connection.exec_driver_sql("BEGIN IMMEDIATE")
+@contextmanager
+def without_main_mmap(connection: Connection) -> Iterator[None]:
+    """Use the page cache for a scan and restore the Writer's effective limit in its unit."""
+    previous: int = connection.exec_driver_sql("PRAGMA main.mmap_size").scalar_one()
+    if not previous:
+        yield
+        return
+
+    failure: BaseException | None = None
+    try:
+        _set_main_mmap(connection, 0)
+        yield
+    except BaseException as error:
+        failure = error
+        raise
+    finally:
+        try:
+            _set_main_mmap(connection, previous)
+        except Exception as error:
+            if failure is None:
+                raise
+            failure.add_note(f"Restoring Writer mmap also failed: {error}")
+
+
+def _set_main_mmap(connection: Connection, limit_bytes: int) -> None:
+    actual: int = connection.exec_driver_sql(f"PRAGMA main.mmap_size = {limit_bytes}").scalar_one()
+    if actual != limit_bytes:
+        raise RuntimeError(f"Writer mmap limit is {actual} bytes, expected {limit_bytes}.")
+
+
+def _begin_write(connection: Connection) -> None:
+    # A TEMP unit can read main while leaving its write lock available to Stop.
+    # Other units take the write lock at BEGIN, so a busy file fails before the unit.
+    connection.exec_driver_sql(
+        "BEGIN DEFERRED"
+        if connection.get_execution_options().get("temp_unit")
+        else "BEGIN IMMEDIATE"
+    )
 
 
 def _control_writes_only(connection: sqlite3.Connection, _: Any) -> None:
