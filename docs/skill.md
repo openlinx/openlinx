@@ -5,14 +5,9 @@ Crawl file. Install the CLI first using the [Quickstart](quickstart.md).
 
 ## Install in a new project
 
-> **Temporary warning for 0.1.0rc1.** Install only in a new, empty project
-> directory and use `--project`. The installer can mistake some hand-made
-> Skills for generated ones and replace them without `--force`. Check your
-> current directory and the destination in the table before installing. If
-> the destination exists, including as a symbolic link, choose a new project
-> directory.
-
-From the new project directory, run the Command for your agent.
+From the new project directory, check the destination in the table below
+and run the Command for your agent. You can also run these Commands in an
+existing project.
 
 ```sh
 linx skill install --target codex --project
@@ -29,10 +24,12 @@ locations.
 | `codex` | `~/.agents/skills/openlinx/` | `%USERPROFILE%\.agents\skills\openlinx\` | `.agents/skills/openlinx/` |
 | `all` (default) | both | both | both |
 
-The installer replaces an entire directory when it updates a generated
-Skill. It removes stale files and local edits. `--force` also allows replacement
-of newer or hand-made Skills. Symbolic links and junctions in the managed
-path are refused, including with `--force`.
+The installer skips an existing directory without a recognized OpenLinx
+stamp unless you pass `--force`. An update of a generated Skill replaces
+the entire directory, including stale files and local edits. Back up local
+edits before updating and avoid editing the destination during installation.
+`--force` also allows replacement of a newer Skill. The installer refuses
+symbolic links and junctions in the managed path, including with `--force`.
 
 ## Result and warnings
 
@@ -53,8 +50,7 @@ Ordinary Commands warn once on stderr with `skill_outdated` when they find
 an older Skill in the user or project locations. The warning lists the
 versions and paths and gives the install Command for each affected scope.
 It leaves stdout and the exit code unchanged. `skill install`, `doctor` and
-background workers for detached Crawls omit the warning. For this release
-candidate, use the new-project steps above when a diagnostic suggests a reinstall.
+background workers for detached Crawls omit the warning.
 
 ## Ask your agent to run a Quick check
 

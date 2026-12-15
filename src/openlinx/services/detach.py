@@ -16,6 +16,7 @@ from openlinx.clock import Clock
 from openlinx.naming import COMMAND_NAME, PACKAGE_NAME
 from openlinx.output.codes import CRAWL_BUSY, DETACH_FAILED, DETACH_UNCONFIRMED, JOB_MAY_END_CRAWL
 from openlinx.output.diagnostics import Diagnostic, OpenLinxError
+from openlinx.services.control import crawl_control_arguments
 from openlinx.services.detach_process import spawn_detached
 from openlinx.store.ids import is_crawl_id
 from openlinx.store.records import CrawlFile
@@ -90,10 +91,14 @@ def detach_new_crawl(
     cwd: Path,
     clock: Clock,
     *,
+    workspace_explicit: bool = False,
     spawn: Spawn = spawn_detached,
 ) -> DetachedResult:
     reserved_at = clock.now()
     with reserve_crawl_log(workspace, reserved_at, secrets.choice) as (selected, log, stream):
+        control_args = crawl_control_arguments(
+            selected, selected.id, workspace_root=workspace.root if workspace_explicit else None
+        )
         return _launch(
             selected,
             log,
@@ -104,6 +109,7 @@ def detach_new_crawl(
             spawn,
             leaf="crawl",
             previous_run=0,
+            control_args=control_args,
             reserved_at=reserved_at,
         )
 
@@ -115,8 +121,11 @@ def detach_resume(
     cwd: Path,
     clock: Clock,
     *,
+    reference: str,
+    workspace_root: Path | None,
     spawn: Spawn = spawn_detached,
 ) -> DetachedResult:
+    control_args = crawl_control_arguments(selected, reference, workspace_root=workspace_root)
     log = selected.log_path
     try:
         stream = log.open("ab")
@@ -133,6 +142,7 @@ def detach_resume(
             spawn,
             leaf="resume",
             previous_run=previous_run,
+            control_args=control_args,
         )
 
 
@@ -147,6 +157,7 @@ def _launch(
     *,
     leaf: DetachedLeaf,
     previous_run: int,
+    control_args: str,
     reserved_at: datetime | None = None,
 ) -> DetachedResult:
     identity = selected.identity
@@ -194,8 +205,8 @@ def _launch(
         log_file=str(log.absolute()),
         warnings=tuple(warnings),
         hint=(
-            f"Check with {COMMAND_NAME} status --crawl {selected.id} "
-            f"or stop with {COMMAND_NAME} stop --crawl {selected.id}."
+            f"Check with {COMMAND_NAME} status {control_args} "
+            f"or stop with {COMMAND_NAME} stop {control_args}."
         ),
     )
 

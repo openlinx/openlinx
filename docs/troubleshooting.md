@@ -1,9 +1,9 @@
 # Troubleshoot your first Crawl
 
-Start with `linx --version`. If a proxy is mandatory, read the
-[network warning](doctor.md) before running Doctor. Where the connection
-is allowed, run `linx doctor --format table --url <url>` from the intended
-Workspace with an address you have permission to test. Use the
+Start with `linx --version`. If a proxy is mandatory, check
+[how Doctor chooses the route](doctor.md#network) before running it.
+Where the connection is allowed, run `linx doctor --format table --url <url>`
+from the intended Workspace with an address you have permission to test. Use the
 default JSON output for the detail fields below. See [Doctor](doctor.md)
 for what each check measures.
 
@@ -18,12 +18,9 @@ for what each check measures.
 
 ## Network and certificates
 
-If Workspace settings fail to load, Doctor can use the environment proxy
-or connect directly. Resolve a Workspace error before using its report to
-confirm the intended proxy route.
-
 | Symptom | Check | Safe action and expected result |
 |---|---|---|
+| `network` warns that the check was skipped | Read the `workspace` message. The JSON field `network.details.proxy.source` is null. | Fix the settings error or select the intended Workspace. Rerun Doctor and check the reported proxy source. See [Doctor's network check](doctor.md#network). |
 | `network` fails | Check the target, `network.details.proxy.source` and the error. | Verify the expected proxy and network permissions. In a sandbox, use the approval for this Command if available. Rerun and check that the expected peer is reachable. See [Doctor's network check](doctor.md#network). |
 | `network` passes and `tls` fails | Check `tls.details.error_kind` and `trust_source`. | For a certificate error, have the server or proxy administrator verify the certificate and the trust source Doctor uses. Keep verification enabled. Rerun against the HTTPS URL to confirm `tls` passes. A TLS warning for an HTTP URL is expected. See [Doctor's TLS check](doctor.md#tls). |
 
@@ -31,7 +28,7 @@ confirm the intended proxy route.
 
 | Symptom | Check | Safe action and expected result |
 |---|---|---|
-| `detach_unconfirmed` or `detach_failed` | Look for the Crawl ID or log path in the response. | For `detach_unconfirmed`, run `linx status` with the reported Crawl ID in the same Workspace before starting another Crawl. For `detach_failed`, read the given log locally to find the startup error. |
-| Windows reports `job_may_end_crawl` | Check the Crawl State with `linx status` using the reported Crawl ID. | Monitor a running Crawl. If the session ends and Status reports `interrupted`, use Resume from a normal terminal. Future Crawls that need to survive the session can start there. |
+| `detach_unconfirmed` or `detach_failed` | Look for `hint` or the log path in the response. | For `detach_unconfirmed`, run the Status command in `hint` before starting another Crawl. Keep the selected file path and any `--workspace` argument. For `detach_failed`, read the given log locally to find the startup error. |
+| Windows reports `job_may_end_crawl` | In PowerShell, run the Status command from `hint` to check the selected Crawl. | Monitor a running Crawl. If the session ends and Status reports `interrupted`, use Resume from a normal terminal. Future Crawls that need to survive the session can start there. |
 
 See [Crawl control](crawl-control.md) for background admission, Status, Stop and Resume.

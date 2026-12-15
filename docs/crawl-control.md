@@ -169,9 +169,10 @@ request is recorded. The result gives `crawl_id`, `state`, `stop_reason` and
 A graceful stop normally records `stopped` with `stop_reason` set to
 `requested`. If the Crawl already ended, Stop reports its Crawl State.
 
-Finish the Stop request before starting Resume. In this candidate, if another
-process resumes the Crawl while Stop is waiting, Stop can report a pending
-request for the new run. Check `stop_requested` with Status.
+For Crawl files that record run timing, Stop waits for the run that received the
+request. If Resume starts another run and Stop observes the original run's
+end within the wait limit, Stop reports that run's outcome. Status shows the
+current run.
 
 Before an otherwise normal end, the final write checks for a committed Stop under
 the same SQLite write lock that Stop uses. If it handles the request there, the
@@ -233,8 +234,12 @@ linx resume --crawl 20261128-120000-a1b2 --detach
 Keep the returned `crawl_id` and `log_file`. The start result gives the run
 number, the background PID once confirmed, and absolute paths to the crawl
 file and log. The log contains progress and diagnostics. A detached Resume
-appends to an existing log. Use Status with the returned Crawl ID to check progress and
-confirm the final result.
+appends to an existing log. The Status and Stop commands in the hint keep an
+explicit Workspace and use the selected file's absolute path when Resume
+selected it by path. For a new Crawl or a Workspace selection, the commands
+use the Crawl ID. Run the Status command in `hint` to confirm the final
+result. Paths in these commands are quoted for PowerShell on Windows and
+for a POSIX shell on Linux and macOS.
 
 If the process exits before recording its run, `detach_failed` gives the log
 path. If the start is still unconfirmed after 10 seconds, `detach_unconfirmed`

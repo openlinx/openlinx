@@ -2,8 +2,10 @@
 
 import asyncio
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+from shlex import quote
 
 import msgspec
 
@@ -11,10 +13,43 @@ from openlinx.aio import loop_factory
 from openlinx.clock import Clock
 from openlinx.output.codes import CRAWL_BUSY
 from openlinx.output.diagnostics import OpenLinxError
-from openlinx.store.records import DEFAULT_STOP_WAIT_SECONDS, CrawlFile, CrawlState, StopReason
+from openlinx.store.records import (
+    DEFAULT_STOP_WAIT_SECONDS,
+    LATEST,
+    CrawlFile,
+    CrawlState,
+    StopReason,
+)
 from openlinx.workspace.discovery import resolve_workspace
 
 _POLL_SECONDS = 1.0
+_POWERSHELL_SINGLE_QUOTES = str.maketrans({char: char * 2 for char in "'\u2018\u2019\u201a\u201b"})
+
+
+def _quote_path(path: Path) -> str:
+    if sys.platform == "win32":
+        # PowerShell also recognizes typographic single quotes as delimiters.
+        return "'" + str(path).translate(_POWERSHELL_SINGLE_QUOTES) + "'"
+    else:
+        return quote(str(path))
+
+
+def crawl_control_arguments(
+    selected: CrawlFile,
+    reference: str,
+    *,
+    workspace_root: Path | None,
+    higher_limit: bool = False,
+) -> str:
+    """Keep the original selection usable in the suggested follow-up Command."""
+    crawl_arg = selected.id
+    if reference not in (LATEST, selected.id):
+        # A file selected by path may have the same id as another file in the Workspace.
+        path = selected.identity.path if selected.identity is not None else selected.path.absolute()
+        crawl_arg = _quote_path(path)
+    limit = " --max-urls <higher>" if higher_limit else ""
+    workspace = f" --workspace {_quote_path(workspace_root)}" if workspace_root is not None else ""
+    return f"--crawl {crawl_arg}{limit}{workspace}"
 
 
 @dataclass(frozen=True, kw_only=True)

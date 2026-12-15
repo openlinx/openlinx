@@ -2,6 +2,7 @@
 
 import base64
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -14,22 +15,30 @@ import pytest
 
 from openlinx.store.claim import claim_writer
 from openlinx.store.records import CrawlFile
+from tests.fixture_site.plugin import StartSite
+from tests.fixture_site.routes import Page, Site
 from tests.support.cli import (
     CLI_PROCESS_TIMEOUT,
     PROCESS_TIMEOUT,
+    CliResult,
     await_event,
     run_cli,
     run_cli_process,
     start_cli_process,
 )
+from tests.support.crawl_barriers import await_end, pass_barrier
 from tests.support.crawls import create_any_crawl, query
 from tests.support.network import closed_port
 from tests.support.workspace import TempWorkspace
 
+_SHELL_WORD = r"""(?:'[^']*'|"[^"]*"|[^\s'"])+"""
+_CONTROL_COMMAND = re.compile(
+    rf"\blinx (?P<action>status|stop) --crawl {_SHELL_WORD}(?: --workspace {_SHELL_WORD})?"
+)
 
-def _run_hinted_stop(hint: str) -> subprocess.CompletedProcess[bytes]:
+
+def _run_hinted_command(command: str) -> subprocess.CompletedProcess[bytes]:
     # Use the installed Command through the shell that interprets the hint.
-    command = f"{hint} --wait 0"
     if sys.platform == "win32":
         script = base64.b64encode((command + "\nexit $LASTEXITCODE").encode("utf-16-le"))
         argv = [
@@ -82,11 +91,101 @@ def test_status_stop_hint_targets_the_selected_file(
         status = run_cli_process("status", *options)
         assert status.exit_code == 0, status.stderr
         assert status.json()["state"] == "running"
-        stopped = _run_hinted_stop(status.json()["hint"])
+        stopped = _run_hinted_command(f"{status.json()['hint']} --wait 0")
         assert stopped.returncode == 0, stopped.stderr
         assert query(same_id_path, "SELECT kind FROM control_requests") == []
         assert query(path, "SELECT kind FROM control_requests") == [("stop",)]
         assert run_cli_process("status", *options).json()["stop_requested"] is True
+
+
+@pytest.mark.parametrize("selection", ["resume-path", "resume-workspace", "new-workspace"])
+def test_detach_hints_target_the_selected_crawl(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, selection: str
+) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(body='<a href="/held">Next</a>'),
+                "/held": Page(body="<p>Second Page</p>", after="/release"),
+                "/ready": Page(body="ready", after="/held"),
+                "/release": Page(body="ready"),
+            }
+        )
+    )
+    folder = temp_workspace.home / "other's \u2019 $ Crawl or stop with Store & Pages"
+    folder.mkdir()
+    for root in (temp_workspace.root, folder):
+        initialized = run_cli("init", "--workspace", str(root))
+        assert initialized.exit_code == 0, initialized.stderr
+    workspace_args = ("--workspace", str(Path("..") / folder.name))
+
+    started: CliResult | None = None
+    options: tuple[str, ...] | None = None
+    if selection == "new-workspace":
+        started = run_cli_process("crawl", site.url("/held"), *workspace_args, "--detach")
+        assert started.exit_code == 0, started.stderr
+        path = Path(started.json()["crawl_file"])
+        decoy = temp_workspace.root / path.relative_to(folder)
+        source, destination = path, decoy
+    else:
+        initial = run_cli_process("crawl", site.url("/"), "--max-urls", "1")
+        assert initial.exit_code == 0, initial.stderr
+        decoy = Path(initial.json()["crawl_file"])
+        assert query(decoy, "SELECT state FROM crawl") == [("stopped",)]
+        if selection == "resume-path":
+            path = folder / "renamed Crawl's $.sqlite"
+            options = ("--crawl", str(Path("..") / folder.name / path.name))
+        else:
+            path = folder / decoy.relative_to(temp_workspace.root)
+            options = (*workspace_args, "--crawl", initial.json()["crawl_id"])
+        source, destination = decoy, path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with (
+        closing(sqlite3.connect(source)) as original,
+        closing(sqlite3.connect(destination)) as copy,
+    ):
+        original.backup(copy)
+    with closing(sqlite3.connect(decoy)) as connection, connection:
+        connection.execute("UPDATE crawl SET state = 'running', stop_reason = NULL")
+        connection.execute(
+            "UPDATE crawl_runs SET end_state = NULL, ended_at = NULL,"
+            " stop_reason = NULL, detached = 0"
+        )
+
+    with claim_writer(CrawlFile(decoy.stem, decoy)):
+        if options is not None:
+            started = run_cli_process("resume", *options, "--max-urls", "3", "--detach")
+        try:
+            assert started is not None
+            assert started.exit_code == 0, started.stderr
+            document = started.json()
+            expected_run = 1 if selection == "new-workspace" else 2
+            assert (document["state"], document["run"]) == ("running", expected_run)
+            pass_barrier(site, "/ready")
+            # Keep each quoted argument whole, even when it contains words from the hint.
+            matches = list(_CONTROL_COMMAND.finditer(document["hint"]))
+            commands = {match["action"]: match[0].removesuffix(".") for match in matches}
+            assert len(matches) == 2
+            assert commands.keys() == {"status", "stop"}
+            status_command, stop_command = commands["status"], commands["stop"]
+            stop = _run_hinted_command(f"{stop_command} --wait 0")
+            assert stop.returncode == 0, stop.stderr
+        finally:
+            pass_barrier(site, "/release")
+
+        selected_requests = query(path, "SELECT kind FROM control_requests")
+        await_end(path, "stopped" if selected_requests else "completed")
+        # Only Stop needs a live worker. Keep the Status shell startup outside the HTTP barrier.
+        status = _run_hinted_command(status_command)
+        assert status.returncode == 0, status.stderr
+        status_document = CliResult(status.returncode, status.stdout, status.stderr).json()
+        decoy_requests = query(decoy, "SELECT kind FROM control_requests")
+
+    assert (decoy_requests, selected_requests) == ([], [("stop",)])
+    assert (status_document["detached"], status_document["state"]) == (True, "stopped")
+    if selection != "resume-path":
+        assert status_command.startswith(f"linx status --crawl {document['crawl_id']} --workspace ")
+        assert stop_command.startswith(f"linx stop --crawl {document['crawl_id']} --workspace ")
 
 
 @pytest.mark.parametrize(

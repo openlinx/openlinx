@@ -278,6 +278,10 @@ def test_a_running_crawl_hints_how_to_stop_it(background_handover: _HandOff) -> 
     status = background_handover.first_status
     assert status["state"] == "running"
     assert status["hint"] == f"linx stop --crawl {status['crawl_id']}"
+    for result in (background_handover.admission, background_handover.resumed):
+        assert f"linx status --crawl {status['crawl_id']}" in result["hint"]
+        assert f"linx stop --crawl {status['crawl_id']}" in result["hint"]
+        assert "--workspace" not in result["hint"]
 
 
 def test_resume_can_run_in_the_background(background_handover: _HandOff) -> None:
