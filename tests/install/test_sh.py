@@ -246,6 +246,13 @@ def bootstrap_blocker(env: dict[str, str], *options: str) -> tuple[str, str]:
     download, blocker = plan.stdout.splitlines()
     assert download.startswith("would run: ")
     assert "https://astral.sh/uv/install.sh" in download
+    return run_plan_blocker(env, blocker, before)
+
+
+def run_plan_blocker(
+    env: dict[str, str], blocker: str, before: dict[Path, bytes | str | None]
+) -> tuple[str, str]:
+    home = Path(env["HOME"])
     assert blocker.startswith("would run: ")
     shell = shutil.which("sh")
     assert shell is not None
@@ -274,6 +281,15 @@ def test_bootstrap_plan_rejects_colon_even_without_path_update(
     installer_env["UV_TOOL_BIN_DIR"] = str(isolated_home / "tools:bin")
     error, hint = bootstrap_blocker(installer_env, "--no-modify-path")
     assert_colon_diagnostic(error, hint)
+
+
+def test_bootstrap_plan_rejects_trailing_newline_in_tool_bin(
+    installer_env: dict[str, str], isolated_home: Path
+) -> None:
+    installer_env["UV_TOOL_BIN_DIR"] = str(isolated_home / "tools\n")
+    error, hint = bootstrap_blocker(installer_env, "--no-modify-path")
+    assert re.search(r"\b(?:newline|line break|LF)\b", error, re.I)
+    assert "UV_TOOL_BIN_DIR" in hint
 
 
 def test_bootstrap_plan_rejects_bin_outside_home(
@@ -588,6 +604,46 @@ def assert_colon_diagnostic(error: str, hint: str) -> None:
     )
     assert "UV_TOOL_BIN_DIR" in hint
     assert re.search(r"\b(?:without (?:a )?colon|no colon|colon-free)\b", hint, re.I)
+
+
+@pytest.mark.parametrize("variable", ["UV_TOOL_BIN_DIR", "UV_TOOL_DIR"])
+def test_plan_checks_the_full_directory_with_a_trailing_newline(
+    with_uv: dict[str, str], isolated_home: Path, variable: str
+) -> None:
+    directory = isolated_home / "tools\n"
+    with_uv[variable] = str(directory)
+    if variable == "UV_TOOL_DIR":
+        # Only the untrimmed name leads outside the profile.
+        outside = isolated_home.parent / "outside"
+        outside.mkdir()
+        directory.symlink_to(outside, target_is_directory=True)
+    args = ("--bin",) if variable == "UV_TOOL_BIN_DIR" else ()
+    probe = subprocess.run(
+        ["uv", "tool", "dir", *args],
+        cwd=isolated_home.parent,
+        env=with_uv,
+        capture_output=True,
+        check=True,
+        timeout=15,
+    )
+    assert probe.stdout == os.fsencode(directory) + b"\n"
+    before = profile_tree(isolated_home.parent)
+
+    plan = run_sh(with_uv, "--dry-run")
+
+    assert plan.returncode == 0, (plan.stdout, plan.stderr)
+    assert plan.stderr == ""
+    assert profile_tree(isolated_home.parent) == before
+    assert "uv tool update-shell" not in plan.stdout
+    assert "export PATH=" not in plan.stdout
+    assert "uv tool install" not in plan.stdout
+    (blocker,) = plan.stdout.splitlines()
+    error, hint = run_plan_blocker(with_uv, blocker, before)
+    assert variable in hint
+    if variable == "UV_TOOL_BIN_DIR":
+        assert re.search(r"\b(?:newline|line break|LF)\b", error, re.I)
+    else:
+        assert re.search(r"\b(?:user profile|home)\b", error, re.I)
 
 
 @pytest.mark.parametrize("startup_shell", ["/bin/dash", None], ids=["unsupported", "missing"])

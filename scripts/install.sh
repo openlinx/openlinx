@@ -290,9 +290,9 @@ check_startup_files() {
     esac
     # uv inserts the tool bin into double quotes in the startup file.
     case "$bin" in
-        *'"'*|*\\*|*'$'*|*'`'*|*'!'*|*'
-'*) report_blocker 'the tool bin cannot safely be added to shell startup files' \
-        'pass --no-modify-path' ;;
+        *'"'*|*\\*|*'$'*|*'`'*|*'!'*)
+            report_blocker 'the tool bin cannot safely be added to shell startup files' \
+                'pass --no-modify-path' ;;
     esac
     for file do
         if ! file_in_home "$file"; then
@@ -307,15 +307,27 @@ check_startup_files() {
     done
 }
 
+read_uv_dir() {
+    # Protect trailing newlines in the path. Remove only uv's line ending and our sentinel.
+    uv_path=$("$uv" "$@" && printf .) || return 1
+    uv_path=${uv_path%??}
+}
+
 prepare_tool_path() {
     if [ -n "$uv" ]; then
-        bin=$("$uv" tool dir --bin) ||
+        read_uv_dir tool dir --bin ||
             fail 'cannot find the tool bin directory' 'check uv tool dir --bin'
+        bin=$uv_path
     else
         bin=${UV_TOOL_BIN_DIR:-$user_bin}
     fi
-    bin=$(absolute_path "$bin")
+    bin=$(absolute_path "$bin.")
+    bin=${bin%.}
     case "$bin" in
+        *'
+'*)
+            report_blocker 'a newline in the uv tool bin would split the PATH command' \
+                'set UV_TOOL_BIN_DIR to a folder under HOME without a newline and rerun' ;;
         *:*)
             report_blocker 'a colon separates entries in PATH, so the uv tool bin cannot contain one' \
                 'set UV_TOOL_BIN_DIR to a full path under HOME without a colon and rerun' ;;
@@ -328,7 +340,8 @@ prepare_tool_path() {
 
 prepare_tool_dir() {
     if [ -n "$uv" ]; then
-        tools=$("$uv" tool dir) || fail 'cannot find the tool directory' 'check uv tool dir'
+        read_uv_dir tool dir || fail 'cannot find the tool directory' 'check uv tool dir'
+        tools=$uv_path
     else
         tools=${UV_TOOL_DIR:-"$data/uv/tools"}
     fi
@@ -340,8 +353,10 @@ check_install_destinations() {
     prepare_tool_path
     prepare_tool_dir
     if [ -n "$uv" ]; then
-        python_dir=$("$uv" python dir) || fail 'cannot find the Python directory' 'check uv python dir'
-        cache=$("$uv" cache dir) || fail 'cannot find the cache directory' 'check uv cache dir'
+        read_uv_dir python dir || fail 'cannot find the Python directory' 'check uv python dir'
+        python_dir=$uv_path
+        read_uv_dir cache dir || fail 'cannot find the cache directory' 'check uv cache dir'
+        cache=$uv_path
     else
         python_dir=${UV_PYTHON_INSTALL_DIR:-$data/uv/python}
         case ${XDG_CACHE_HOME:-} in
@@ -366,7 +381,8 @@ prepare_bootstrap() {
     while [ "$data" != "${data%/}" ]; do data=${data%/}; done
     user_bin=${XDG_BIN_HOME:-"${data%/*}/bin"}
     forced=${UV_INSTALL_DIR:-${CARGO_DIST_FORCE_INSTALL_DIR:-${UV_UNMANAGED_INSTALL:-}}}
-    uv_prefix=$(absolute_path "${forced:-$user_bin}")
+    uv_prefix=$(absolute_path "${forced:-$user_bin}.")
+    uv_prefix=${uv_prefix%.}
     uv_dir=$uv_prefix
     # Astral appends bin when the explicit prefix matches its Cargo home.
     if [ "$uv_prefix" = "${CARGO_HOME:-$profile/.cargo}" ]; then
