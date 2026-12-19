@@ -161,6 +161,10 @@ offer_skill() {
             printf 'linx skill install --target %s\n' "$1"
             return
         fi
+        # A Skill may have appeared while we waited for the answer.
+        if [ -e "$3" ] || [ -L "$3" ]; then
+            return 0
+        fi
     fi
     step "Install the OpenLinx Skill for $2"
     "$bin/linx" skill install --target "$1" ||

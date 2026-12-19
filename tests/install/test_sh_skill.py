@@ -242,3 +242,72 @@ def test_answer_read_from_the_terminal_when_piped(
     else:
         expected = _skill_files(_generate_skill(offline_install, tmp_path))
         assert _skill_files(destination) == expected
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux script -qec")
+def test_preserve_a_skill_created_while_waiting_for_an_answer(
+    offline_install: dict[str, str],
+    wheel: Path,
+    tmp_path: Path,
+    isolated_home: Path,
+    doctor_proxy: ForwardProxy | None,
+) -> None:
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    claude = isolated_home / ".claude"
+    claude.mkdir()
+    destination = claude / "skills/openlinx"
+
+    # The direct Command can replace a generated Skill of the same version, including edits.
+    subprocess.run(
+        ["uv", "tool", "install", "--python", "3.14", str(wheel)],
+        cwd=tmp_path,
+        env=offline_install,
+        check=True,
+        timeout=45,
+    )
+    generated = _generate_skill(offline_install, tmp_path)
+    files = _skill_files(generated)
+    stamp = files["SKILL.md"].split(b"---\n", 2)[1].splitlines()
+    assert b"  generator: openlinx" in stamp
+    assert b'  version: "0.1.0rc1"' in stamp
+
+    script = shutil.which("script")
+    shell = shutil.which("sh")
+    assert script is not None
+    assert shell is not None
+    install = shlex.join([shell, str(SCRIPT), "--package", str(wheel)])
+    command = [script, "-qec", install, os.devnull]
+    prompt = "Install the OpenLinx Skill for Claude Code? [Y/n]"
+    with subprocess.Popen(
+        command,
+        cwd=tmp_path,
+        env={**offline_install, "TERM": "dumb", "NO_COLOR": "1"},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    ) as process:
+        try:
+            assert process.stdout is not None
+            output = bytearray()
+            while prompt.encode() not in output:
+                ready, _, _ = select.select([process.stdout], [], [], 45)
+                assert ready, output
+                chunk = os.read(process.stdout.fileno(), 4096)
+                assert chunk, output
+                output.extend(chunk)
+
+            shutil.copytree(generated, destination)
+            reference = destination / "references/recipes.md"
+            reference.write_bytes(files["references/recipes.md"] + b"\nMy own recipe\r\n")
+            before = _tree(claude)
+            rest, _ = process.communicate(b"\n", timeout=45)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+    stdout = (output + rest).decode()
+    _assert_success(
+        subprocess.CompletedProcess(command, process.returncode, stdout, ""), doctor_proxy
+    )
+    assert stdout.count(prompt) == 1
+    assert _tree(claude) == before
