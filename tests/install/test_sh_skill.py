@@ -128,7 +128,7 @@ def test_preserve_an_existing_skill(
     codex.mkdir()
     codex_before = _tree(codex)
     agents = isolated_home / ".agents"
-    assert not os.path.lexists(agents)
+    assert not agents.exists(follow_symlinks=False)
     options = ("--yes", "--no-skill") if no_skill else ("--yes",)
 
     result = run_sh(offline_install, *options, "--package", str(wheel), timeout=45)
@@ -137,7 +137,7 @@ def test_preserve_an_existing_skill(
     assert _tree(claude) == before
     assert _tree(codex) == codex_before
     if no_skill:
-        assert not os.path.lexists(agents)
+        assert not agents.exists(follow_symlinks=False)
     else:
         assert _skill_files(agents / "skills/openlinx") == files
 
@@ -154,7 +154,7 @@ def test_no_terminal_to_ask(
     shell = shutil.which("sh")
     assert shell is not None
     linx = Path(offline_install["UV_TOOL_BIN_DIR"]) / "linx"
-    assert not os.path.lexists(linx)
+    assert not linx.exists(follow_symlinks=False)
 
     # Redirecting stdin alone still leaves the installer's /dev/tty available.
     result = subprocess.run(
@@ -170,7 +170,7 @@ def test_no_terminal_to_ask(
     )
 
     _assert_success(result, doctor_proxy)
-    assert not os.path.lexists(isolated_home / ".claude/skills/openlinx")
+    assert not (isolated_home / ".claude/skills/openlinx").exists(follow_symlinks=False)
     # Doctor can also mention the Command inside a table cell.
     assert "linx skill install --target claude" in result.stdout.splitlines()
     installed = subprocess.run(
@@ -238,7 +238,7 @@ def test_answer_read_from_the_terminal_when_piped(
     assert stdout.count(prompt) == 1
     destination = isolated_home / ".claude/skills/openlinx"
     if answer == "n\n":
-        assert not os.path.lexists(destination)
+        assert not destination.exists(follow_symlinks=False)
     else:
         expected = _skill_files(_generate_skill(offline_install, tmp_path))
         assert _skill_files(destination) == expected

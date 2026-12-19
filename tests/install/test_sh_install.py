@@ -162,7 +162,7 @@ def test_codex_hint_when_uv_cannot_resolve_dependencies(
     offline_install.update(UV_FIND_LINKS=str(empty), CODEX_SANDBOX_NETWORK_DISABLED=disabled)
     result = run_sh(offline_install, "--no-skill", "--package", str(wheel), timeout=45)
     assert result.returncode == 1, (result.stdout, result.stderr)
-    assert not (Path(offline_install["UV_TOOL_BIN_DIR"]) / "linx").exists()
+    assert not (Path(offline_install["UV_TOOL_BIN_DIR"]) / "linx").exists(follow_symlinks=False)
     error, hint = failure_lines(result.stderr)
     uv_error = result.stderr.rpartition(error)[0]
     unavailable = re.search(

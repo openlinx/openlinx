@@ -417,4 +417,4 @@ def test_wrong_cli_version(
     _check_version_mismatch(result.stderr)
     assert not list(claude.iterdir())
     for target in (isolated_home / ".agents", tmp_path / ".claude", tmp_path / ".agents"):
-        assert not os.path.lexists(target)
+        assert not target.exists(follow_symlinks=False)
