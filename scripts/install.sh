@@ -217,7 +217,9 @@ print_plan() {
 
 # Resolve the deepest existing parent before uv creates missing directories.
 inside_home() (
-    target=$(absolute_path "$1")
+    # Keep trailing newlines in directory names across command substitution.
+    target=$(absolute_path "$1.")
+    target=${target%.}
     case "$target/" in */../*) return 1 ;; esac
     while [ ! -d "$target" ]; do
         [ ! -L "$target" ] || return 1
@@ -250,7 +252,8 @@ file_in_home() (
     done
     parent=${file%/*}
     if [ -d "$parent" ]; then
-        parent=$(CDPATH='' cd -P "$parent" && pwd -P) || return 1
+        CDPATH='' cd -P "$parent" 2>/dev/null || return 1
+        parent=$PWD
         file=$parent/${file##*/}
     fi
     inside_home "$parent" || return 1
@@ -374,10 +377,16 @@ prepare_bootstrap() {
         uv=$uv_dir/uv
         return 0
     fi
+    check_uv_installer_files
+}
+
+check_uv_installer_files() {
     file_in_home "$uv_dir/uvx" || report_blocker 'cannot safely install uvx in the user profile' \
         'check the uvx executable in the installation directory'
-    config=$(absolute_path "${XDG_CONFIG_HOME:-$HOME/.config}")
-    if [ -z "${UV_UNMANAGED_INSTALL:-}" ] && [ "${UV_DISABLE_UPDATE:-0}" != 1 ]; then
+    config=$(absolute_path "${XDG_CONFIG_HOME:-$HOME/.config}.")
+    config=${config%.}
+    if [ -n "$uv" ] ||
+        { [ -z "${UV_UNMANAGED_INSTALL:-}" ] && [ "${UV_DISABLE_UPDATE:-0}" != 1 ]; }; then
         check_destination XDG_CONFIG_HOME "$config/uv"
         # Astral redirects output to the receipt, following even a link to a startup file.
         receipt=$config/uv/uv-receipt.json
@@ -403,6 +412,22 @@ bootstrap_uv() {
     if [ ! -f "$uv" ] || [ ! -x "$uv" ] || ! file_in_home "$uv"; then
         install_failed 'cannot verify the installed uv executable' "check $uv"
     fi
+}
+
+update_uv() {
+    update_hint="update uv to $MIN_UV_VERSION or newer with your package manager"
+    # A linked executable can put the updater's sibling files in a different directory.
+    if [ -L "$uv" ] || ! file_in_home "$uv"; then
+        fail 'cannot safely update uv within the user profile' "$update_hint"
+    fi
+    uv_dir=${uv%/*}
+    check_uv_installer_files
+    check_install_destinations
+    step 'Update uv'
+    HOME="$profile" UV_INSTALL_DIR="$uv_dir" XDG_CONFIG_HOME="$config" UV_NO_MODIFY_PATH=1 \
+        "$uv" self update </dev/null ||
+        install_failed 'uv self update failed' "$update_hint"
+    uv_supported || install_failed "uv is still older than $MIN_UV_VERSION" "$update_hint"
 }
 
 # Even offline, uv tool list runs each tool's Python with site hooks enabled.
@@ -492,8 +517,9 @@ step() {
     printf '==> %s\n' "$1"
 }
 
-profile=$(CDPATH='' cd -P "$HOME" && pwd -P) ||
+profile=$(CDPATH='' cd -P "$HOME" && printf '%s.' "$PWD") ||
     report_blocker 'cannot resolve HOME' 'check your home directory'
+profile=${profile%.}
 if uv=$(find_uv); then
     uv=$(absolute_path "$uv")
 else
@@ -523,7 +549,7 @@ case "$package" in
         pin=${package#*==} ;;
 esac
 if [ -z "$uv" ]; then bootstrap_uv; fi
-uv_supported || fail 'uv is too old' "install uv $MIN_UV_VERSION or newer"
+uv_supported || update_uv
 
 check_install_destinations
 step 'uv is ready'

@@ -1,5 +1,7 @@
 """Check the public POSIX installer from a directory outside the checkout."""
 
+import filecmp
+import hashlib
 import os
 import re
 import shlex
@@ -82,8 +84,11 @@ def profile_tree(home: Path) -> dict[Path, bytes | str | None]:
     for entry in home.rglob("*"):
         if entry.is_symlink():
             tree[entry.relative_to(home)] = str(entry.readlink())
+        elif entry.is_file():
+            with entry.open("rb") as stream:
+                tree[entry.relative_to(home)] = hashlib.file_digest(stream, "sha256").digest()
         else:
-            tree[entry.relative_to(home)] = entry.read_bytes() if entry.is_file() else None
+            tree[entry.relative_to(home)] = None
     return tree
 
 
@@ -253,6 +258,112 @@ def test_uv_too_old(installer_env: dict[str, str], isolated_home: Path, tmp_path
         "would run: uv tool install --python 3.14 openlinx==0.1.0rc1"
     )
     assert profile_tree(isolated_home) == {}
+
+
+requires_old_uv = pytest.mark.skipif(
+    "OPENLINX_TEST_UV_OLD" not in os.environ,
+    reason="set OPENLINX_TEST_UV_OLD to uv 0.8.0 from PyPI",
+)
+
+
+def copy_old_uv(installer_env: dict[str, str], isolated_home: Path) -> tuple[Path, Path]:
+    old_uv = Path(os.environ["OPENLINX_TEST_UV_OLD"]).resolve(strict=True)
+    uv = isolated_home / ".local/bin/uv"
+    uv.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(old_uv, uv)
+    assert not uv.samefile(old_uv)
+    assert shutil.which("uv", path=installer_env["PATH"]) is None
+    assert installer_env["UV_OFFLINE"] == "1"
+    version = subprocess.run(
+        [uv, "--version"], env=installer_env, cwd=isolated_home, check=True, capture_output=True
+    )
+    assert version.stdout.split()[:2] == [b"uv", b"0.8.0"]
+    return uv, old_uv
+
+
+@requires_old_uv
+@pytest.mark.parametrize("codex", [False, True], ids=["offline", "codex"])
+def test_failed_uv_self_update_stops_install(
+    installer_env: dict[str, str], isolated_home: Path, wheel: Path, *, codex: bool
+) -> None:
+    uv, old_uv = copy_old_uv(installer_env, isolated_home)
+    if codex:
+        installer_env["CODEX_SANDBOX_NETWORK_DISABLED"] = "1"
+
+    result = run_sh(installer_env, "--no-skill", "--package", str(wheel))
+    assert result.returncode == 1, result.stderr
+    # Only the real self-update attempt produces this offline diagnostic from uv 0.8.0.
+    offline_error = "error: Self-update is not possible because network connectivity is disabled"
+    assert offline_error in result.stderr
+    assert re.search(r"^==> (?:update uv|uv self[- ]update)\b", result.stdout, re.I | re.M)
+    ((error, hint),) = re.findall(r"^error: (.+)\nhint: (.+)$", result.stderr.lower(), re.M)
+    assert re.search(r"\b(?:uv (?:self[- ])?update|update uv)\b", error)
+    assert re.search(r"\b(?:failed|cannot|could not|unable to)\b", error)
+    assert "package manager" in hint
+    assert re.search(r"\b(?:update|upgrade) uv\b", hint)
+    assert not re.search(r"\b(?:not|never|don't|avoid|without)\b", hint)
+    assert ("network_access = true" in hint) == codex
+    assert not uv.is_symlink()
+    assert not uv.samefile(old_uv)
+    assert filecmp.cmp(uv, old_uv, shallow=False)
+    assert not (Path(installer_env["UV_TOOL_BIN_DIR"]) / "linx").exists(follow_symlinks=False)
+
+
+def assert_uv_update_blocked(
+    installer_env: dict[str, str], isolated_home: Path, wheel: Path
+) -> tuple[str, str]:
+    uv, old_uv = copy_old_uv(installer_env, isolated_home)
+    before = profile_tree(isolated_home.parent)
+    result = run_sh(installer_env, "--no-skill", "--package", str(wheel))
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "Self-update is not possible" not in result.stderr
+    assert result.stdout == ""
+    assert profile_tree(isolated_home.parent) == before
+    assert not uv.is_symlink()
+    assert not uv.samefile(old_uv)
+    error, hint = result.stderr.lower().splitlines()
+    assert error.startswith("error: ")
+    assert hint.startswith("hint: ")
+    return error, hint
+
+
+@requires_old_uv
+def test_uv_self_update_rejects_bin_link_to_home_with_trailing_newline(
+    installer_env: dict[str, str], isolated_home: Path, wheel: Path
+) -> None:
+    outside = isolated_home.with_name(isolated_home.name + "\n")
+    outside.mkdir()
+    (isolated_home / ".local").mkdir()
+    (isolated_home / ".local/bin").symlink_to(outside, target_is_directory=True)
+    # Keep the tool bin safe so its own location check cannot mask an unsafe uv executable.
+    installer_env["UV_TOOL_BIN_DIR"] = str(isolated_home / "tools")
+
+    error, hint = assert_uv_update_blocked(installer_env, isolated_home, wheel)
+    assert re.search(r"\buv\b", error)
+    assert re.search(r"\b(?:profile|home)\b", error)
+    assert re.search(r"\b(?:update|upgrade) uv\b", hint)
+    assert "package manager" in hint
+
+
+@requires_old_uv
+@pytest.mark.parametrize("config_name", [".config", "cfg\n"], ids=["default", "trailing-lf"])
+def test_uv_self_update_rejects_receipt_link_to_bashrc(
+    installer_env: dict[str, str], isolated_home: Path, wheel: Path, config_name: str
+) -> None:
+    startup = isolated_home / ".bashrc"
+    startup.write_bytes(b"# preserve me\n")
+    config = isolated_home / config_name
+    receipt = config / "uv/uv-receipt.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.symlink_to(startup)
+    if config_name != ".config":
+        installer_env["XDG_CONFIG_HOME"] = str(config)
+        assert not (isolated_home / "cfg").exists()
+
+    error, hint = assert_uv_update_blocked(installer_env, isolated_home, wheel)
+    assert "uv receipt" in error
+    assert re.search(r"\b(?:unsafe|safely|symlink|link)\b", error)
+    assert "uv-receipt.json" in hint
 
 
 def test_package_spec(with_uv: dict[str, str], wheel: Path) -> None:
