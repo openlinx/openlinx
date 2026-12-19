@@ -1,5 +1,6 @@
 """Exercise real POSIX installs and their diagnostics in isolated profiles."""
 
+import json
 import os
 import re
 import shutil
@@ -45,6 +46,19 @@ def doctor_proxy(
         return proxy
 
 
+def assert_installed_version(env: dict[str, str]) -> None:
+    installed = subprocess.run(
+        [str(Path(env["UV_TOOL_BIN_DIR"]) / "linx"), "--version"],
+        cwd=env["HOME"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    assert installed.stdout.splitlines() == ["OpenLinx 0.1.0rc1"]
+
+
 def test_successful_install(
     offline_install: dict[str, str], wheel: Path, tmp_path: Path, doctor_proxy: ForwardProxy | None
 ) -> None:
@@ -68,16 +82,7 @@ def test_successful_install(
     )
     bin_path = Path(bin_dir.stdout.strip())
     assert bin_path == profile / ".local/bin"
-    installed = subprocess.run(
-        [str(bin_path / "linx"), "--version"],
-        cwd=profile,
-        env=offline_install,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=15,
-    )
-    assert installed.stdout.splitlines() == ["OpenLinx 0.1.0rc1"]
+    assert_installed_version(offline_install)
     new_shell = subprocess.run(
         [
             offline_install["SHELL"],
@@ -200,3 +205,24 @@ def test_codex_hint_when_uv_cannot_resolve_dependencies(
     else:
         assert "network_access" not in hint
         assert "network access" not in hint.lower()
+
+
+def test_doctor_reports_a_failure(
+    offline_install: dict[str, str], tmp_path: Path, wheel: Path
+) -> None:
+    settings = tmp_path / "openlinx.toml"
+    settings.write_text("[store", encoding="utf-8")
+    result = run_sh(offline_install, "--no-skill", "--package", str(wheel), timeout=45)
+    assert result.returncode == 10, (result.stdout, result.stderr)
+    assert re.findall(r"^│\s*(\S+)\s*│\s*fail\s*│", result.stdout, re.M | re.I) == ["workspace"]
+    # Wrapped cells lose spaces at line breaks, including spaces in the settings path.
+    row = re.search(r"^│\s*workspace\s*│.*(?:\n│ +│ +│.*)*", result.stdout, re.M)
+    assert row, result.stdout
+    message = "\n".join(line.split("│")[3].strip() for line in row[0].splitlines())
+    path = r"\n?".join(r"[ \n]" if c == " " else re.escape(c) for c in str(settings))
+    assert re.search(path, message), message
+    assert re.search(r"\b(?:not\s+valid|invalid|malformed)\s+TOML\b", message, re.I)
+    (error,) = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+    assert error["code"] == "doctor_checks_failed"
+    assert "workspace" in error["message"]
+    assert_installed_version(offline_install)
