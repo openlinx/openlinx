@@ -168,7 +168,7 @@ done
 ```
 
 For the [POSIX installation tests](../tests/install/test_sh_install.py) and
-the [upgrade plan](../tests/install/test_sh_upgrade.py), run
+the [upgrade tests](../tests/install/test_sh_upgrade.py), run
 pytest with Python 3.14 and point `OPENLINX_TEST_WHEELHOUSE` at a directory
 containing the locked runtime wheels for that platform. With the variable
 unset, pytest skips the real installs. Each test uses a locally built wheel,
@@ -179,9 +179,13 @@ session with the generated startup file and checks that `command -v linx`
 selects the installed executable and that it reports the wheel's version.
 uv uses the local wheelhouse with its index and Python downloads disabled.
 
-The upgrade plan test builds OpenLinx 0.0.1 from a temporary source copy
-and installs it with uv. It checks the default `--dry-run` plan and verifies
-that the installed version and the entire profile, including uv's cache, stay unchanged.
+The upgrade tests build OpenLinx 0.0.1 from a temporary source copy and
+verify that `linx --version` reports it after installation with uv.
+The plan test checks the default `--dry-run` output and verifies that the
+installed version and the entire profile, including uv's cache, stay unchanged.
+The real upgrade runs `--no-skill --package <wheel>` with Doctor and checks
+both the exact line `linx 0.0.1 -> 0.1.0rc1` on stdout and the new version
+reported by `linx --version` in uv's tool bin.
 
 A separate install checks for at least four progress lines starting with
 `==> ` on stdout. The POSIX job requires both the successful install and the

@@ -337,6 +337,13 @@ if [ -n "${UV_PYTHON_BIN_DIR:-}" ]; then
     check_destination UV_PYTHON_BIN_DIR "$UV_PYTHON_BIN_DIR"
 fi
 step 'uv is ready'
+# Read the previous version without executing the tool we are about to replace.
+previous=
+if [ -d "$tools/openlinx" ] && inventory=$("$uv" tool list --no-cache --offline --color never); then
+    previous=$(printf '%s\n' "$inventory" | awk '
+        $1 == "openlinx" && $2 ~ /^v[0-9][0-9A-Za-z.!+_-]*$/ { print substr($2, 2); exit }
+    ')
+fi
 step 'Install OpenLinx'
 "$uv" tool install --python "$PYTHON_VERSION" --reinstall "$(absolute_path "$package")" ||
     install_failed 'OpenLinx installation failed' "check the wheel and Python $PYTHON_VERSION"
@@ -359,6 +366,10 @@ version=$("$bin/linx" --version) || fail 'linx --version failed' "check $bin/lin
 [ "$version" = "OpenLinx $selected" ] ||
     fail "expected OpenLinx $selected, got $version" "check $bin/linx"
 printf '%s\n' "$version"
+installed=${version#OpenLinx }
+if [ -n "$previous" ] && [ "$previous" != "$installed" ]; then
+    printf 'linx %s -> %s\n' "$previous" "$installed"
+fi
 step 'Run Doctor'
 status=0
 "$bin/linx" doctor --format table || status=10
