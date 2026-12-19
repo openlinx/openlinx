@@ -250,6 +250,8 @@ def bootstrap_blocker(env: dict[str, str], *options: str) -> tuple[str, str]:
     assert "uv tool update-shell" not in plan.stdout
     assert "export PATH=" not in plan.stdout
     (blocker,) = plan.stdout.splitlines()
+    assert "error:" in blocker
+    assert "hint:" in blocker
     assert "https://astral.sh/" not in blocker
     assert "curl" not in shlex.shlex(blocker, posix=True, punctuation_chars=True)
     return run_plan_blocker(env, blocker, before)
@@ -329,8 +331,7 @@ def test_bootstrap_plan_rejects_trailing_newline_in_tool_bin(
 ) -> None:
     installer_env["UV_TOOL_BIN_DIR"] = str(isolated_home / "tools\n")
     error, hint = bootstrap_blocker(installer_env, "--no-modify-path")
-    assert re.search(r"\b(?:newline|line break|LF)\b", error, re.I)
-    assert "UV_TOOL_BIN_DIR" in hint
+    assert_newline_diagnostic(error, hint)
 
 
 def test_bootstrap_plan_rejects_bin_outside_home(
@@ -433,17 +434,17 @@ def assert_uv_update_blocked(
     assert profile_tree(isolated_home.parent) == before
     assert not uv.is_symlink()
     assert not uv.samefile(old_uv)
-    error, hint = result.stderr.lower().splitlines()
+    error, hint = result.stderr.splitlines()
     assert error.startswith("error: ")
     assert hint.startswith("hint: ")
     return error, hint
 
 
 def assert_uv_update_hint(hint: str) -> None:
+    update = r"(?:update|upgrade) uv(?: to 0\.9\.0 or (?:newer|later))?"
     assert re.fullmatch(
-        r"hint: (?:(?:update|upgrade) uv(?: to 0\.9\.0 or (?:newer|later))? "
-        r"(?:with|using|via) (?:your|the) package manager"
-        r"|use (?:your|the) package manager to (?:update|upgrade) uv)\.?",
+        rf"hint: (?:{update} (?:with|using|via) (?:your|the) package manager"
+        rf"|use (?:your|the) package manager to {update})\.?",
         hint,
         re.I,
     )
@@ -482,6 +483,10 @@ def test_uv_self_update_rejects_a_regular_executable_outside_home(
     assert shutil.which("uv", path=installer_env["PATH"]) == str(outside)
 
     error, hint = assert_path_blocker(installer_env, wheel if explicit else None)
+    assert_uv_outside_home_error(error, hint)
+
+
+def assert_uv_outside_home_error(error: str, hint: str) -> None:
     assert re.fullmatch(
         r"error: (?:cannot|unable to|refusing to) (?:safely )?(?:update|upgrade) uv "
         r"outside (?:the |your )?(?:user profile|home(?: directory| folder)?)\.?",
@@ -503,10 +508,7 @@ def test_uv_self_update_rejects_bin_link_to_home_with_trailing_newline(
     installer_env["UV_TOOL_BIN_DIR"] = str(isolated_home / "tools")
 
     error, hint = assert_uv_update_blocked(installer_env, isolated_home, wheel)
-    assert re.search(r"\buv\b", error)
-    assert re.search(r"\b(?:profile|home)\b", error)
-    assert re.search(r"\b(?:update|upgrade) uv\b", hint)
-    assert "package manager" in hint
+    assert_uv_outside_home_error(error, hint)
 
 
 @requires_old_uv
@@ -525,9 +527,21 @@ def test_uv_self_update_rejects_receipt_link_to_bashrc(
         assert not (isolated_home / "cfg").exists()
 
     error, hint = assert_uv_update_blocked(installer_env, isolated_home, wheel)
-    assert "uv receipt" in error
-    assert re.search(r"\b(?:unsafe|safely|symlink|link)\b", error)
-    assert "uv-receipt.json" in hint
+    assert_uv_receipt_error(error, hint)
+
+
+def assert_uv_receipt_error(error: str, hint: str) -> None:
+    assert re.fullmatch(
+        r"error: (?:(?:cannot|unable to) safely|(?:it is )?unsafe to) write (?:the )?uv receipt "
+        r"(?:within|inside|in) (?:the|your) (?:user profile|home directory)\.?",
+        error,
+        re.I,
+    )
+    assert re.fullmatch(
+        r"hint: (?i:check|inspect|verify) (?:uv/)?uv-receipt\.json"
+        r"(?: (?i:under|in) XDG_CONFIG_HOME (?i:or) ~/\.config)?\.?",
+        hint,
+    )
 
 
 def test_package_spec(with_uv: dict[str, str], wheel: Path) -> None:
@@ -690,14 +704,36 @@ def test_colon_in_tool_bin_blocks_installation(
 
 def assert_colon_diagnostic(error: str, hint: str) -> None:
     assert re.fullmatch(
-        r"error: (?:(?:a colon|colons) (?:separates?|delimits?) (?:the )?entries in PATH"
-        r"|PATH entries are (?:separated|delimited) by (?:a colon|colons))"
+        r"error: (?:(?:a colon|colons) (?:separates?|delimits?) (?:the )?entries in (?-i:PATH)"
+        r"|(?-i:PATH) entries are (?:separated|delimited) by (?:a colon|colons))"
         r"(?:, so the (?:uv )?tool bin cannot contain (?:one|a colon))?\.?",
         error,
         re.I,
     )
-    assert "UV_TOOL_BIN_DIR" in hint
-    assert re.search(r"\b(?:without (?:a )?colon|no colon|colon-free)\b", hint, re.I)
+    assert_tool_bin_hint(hint, "colon")
+
+
+def assert_newline_diagnostic(error: str, hint: str) -> None:
+    newline = r"(?:newline|line break|LF)"
+    assert re.fullmatch(
+        rf"error: (?:an? )?{newline} in (?:the )?(?:uv )?tool bin "
+        r"(?:(?:would|will|can) (?:split|break)|splits|breaks) (?:the )?(?-i:PATH) command\.?",
+        error,
+        re.I,
+    )
+    assert_tool_bin_hint(hint, newline)
+
+
+def assert_tool_bin_hint(hint: str, character: str) -> None:
+    path = r"(?:full |absolute )?(?:path|directory|folder)(?: under (?-i:HOME))?"
+    assert re.fullmatch(
+        r"hint: (?:(?:set|point|change) (?-i:UV_TOOL_BIN_DIR) to (?:an? )?"
+        rf"(?:{path} (?:without (?:an? )?|with no ){character}|{character}-free {path})"
+        rf"|remove (?:the )?{character} from (?-i:UV_TOOL_BIN_DIR))"
+        r"(?: and (?:retry|rerun))?\.?",
+        hint,
+        re.I,
+    )
 
 
 @pytest.mark.parametrize("variable", ["UV_TOOL_BIN_DIR", "UV_TOOL_DIR"])
@@ -733,11 +769,10 @@ def test_plan_checks_the_full_directory_with_a_trailing_newline(
     assert "uv tool install" not in plan.stdout
     (blocker,) = plan.stdout.splitlines()
     error, hint = run_plan_blocker(with_uv, blocker, before)
-    assert variable in hint
     if variable == "UV_TOOL_BIN_DIR":
-        assert re.search(r"\b(?:newline|line break|LF)\b", error, re.I)
+        assert_newline_diagnostic(error, hint)
     else:
-        assert re.search(r"\b(?:user profile|home)\b", error, re.I)
+        assert_destination_error(error, hint, variable)
 
 
 @pytest.mark.parametrize("startup_shell", ["/bin/dash", None], ids=["unsupported", "missing"])
@@ -753,12 +788,13 @@ def test_unavailable_shell_blocks_startup_update(
 def assert_unavailable_shell_error(error: str, hint: str) -> None:
     verb = r"(?:determine|identify|choose|select|find)"
     assert re.fullmatch(
-        rf"error: (?:cannot|unable to) (?:{verb} (?:the )?safe |safely {verb} (?:the )?)"
-        r"startup files for (?:this|the|the current) shell\.?",
+        rf"error: (?:(?:cannot|unable to) (?:{verb} (?:the )?safe |safely {verb} (?:the )?)"
+        r"startup files|no safe startup files can be identified) "
+        r"for (?:this|the|the current|your) shell\.?",
         error,
         re.I,
     )
-    assert re.fullmatch(r"hint: (?i:pass|use|specify) --no-modify-path\.?", hint)
+    assert_no_modify_path_hint(hint)
 
 
 def test_dollar_in_tool_bin_blocks_startup_update(
@@ -766,21 +802,31 @@ def test_dollar_in_tool_bin_blocks_startup_update(
 ) -> None:
     with_uv["UV_TOOL_BIN_DIR"] = str(isolated_home / "tools$bin")
     error, hint = assert_path_blocker(with_uv, wheel)
-    assert re.search(r"\btool bin\b.*\bsafely\b.*\bstartup files\b", error)
-    assert "--no-modify-path" in hint
+    assert re.fullmatch(
+        r"error: (?:(?:the )?tool bin cannot (?:safely be added|be added safely)"
+        r"|(?:cannot|unable to) safely add (?:the )?tool bin) to (?:shell )?startup files\.?",
+        error,
+        re.I,
+    )
+    assert_no_modify_path_hint(hint)
+
+
+def assert_no_modify_path_hint(hint: str) -> None:
+    assert re.fullmatch(r"hint: (?i:pass|use|specify) --no-modify-path\.?", hint)
 
 
 def assert_destination_error(error: str, hint: str, variable: str) -> None:
     name = re.escape(variable)
+    home = r"(?:the|your) (?:user profile|home(?: directory)?)"
     assert re.fullmatch(
-        rf"error: (?-i:{name}) (?:must|needs to) be (?:within|inside|under) (?:the|your) "
-        r"(?:user profile|home directory)\.?",
+        rf"error: (?-i:{name}) (?:(?:must|needs to) be (?:within|inside|under)|is outside) "
+        rf"{home}\.?",
         error,
         re.I,
     )
     assert re.fullmatch(
         r"hint: (?:choose|use|select) (?:a )?(?:folder|directory) (?:under|within|inside) "
-        rf"(?:the|your) (?:home directory|user profile) for (?-i:{name})\.?",
+        rf"{home} for (?-i:{name})\.?",
         hint,
         re.I,
     )
@@ -795,7 +841,7 @@ def assert_startup_location_error(error: str, hint: str, file: str) -> None:
         message,
         re.I,
     )
-    assert re.fullmatch(r"hint: (?:pass|use|specify) --no-modify-path\.?", hint, re.I)
+    assert_no_modify_path_hint(hint)
 
 
 def test_tool_bin_outside_home_blocks_installation(
@@ -969,16 +1015,16 @@ def test_unsafe_bootstrap_destination_stops_before_download(
     assert shutil.which("curl", path=installer_env["PATH"]) is None
     before = profile_tree(tmp_path)
 
-    plan = run_sh(installer_env, "--dry-run", "--no-modify-path")
-    result = run_sh(installer_env, "--no-modify-path", "--yes", "--package", str(wheel))
+    error, hint = bootstrap_blocker(installer_env, "--no-modify-path")
+    if destination == "cargo":
+        assert_destination_error(error, hint, "UV_INSTALL_DIR")
+    else:
+        assert_uv_receipt_error(error, hint)
 
-    assert plan.returncode == 0, (plan.stdout, plan.stderr)
-    assert "error:" in plan.stdout
-    assert "hint:" in plan.stdout
-    assert "astral.sh" not in plan.stdout
+    result = run_sh(installer_env, "--no-modify-path", "--yes", "--package", str(wheel))
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert result.stdout == ""
-    assert re.search(r"^error: .+\nhint: .+", result.stderr)
+    assert result.stderr.splitlines() == [error, hint]
     assert profile_tree(tmp_path) == before
 
 
