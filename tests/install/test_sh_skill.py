@@ -1,6 +1,9 @@
-"""Compare the Claude Code Skill from the POSIX installer with the wheel's generated Skill."""
+"""Check which user Skills the POSIX installer writes and which it preserves."""
 
+import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -16,15 +19,22 @@ pytestmark = [
 ]
 
 
-def _skill_files(root: Path) -> dict[str, bytes]:
+def _tree(root: Path) -> dict[str, tuple[int, bytes | None]]:
     assert not root.is_symlink()
     assert root.is_dir()
-    files = {}
-    for path in root.rglob("*"):
-        assert not path.is_symlink()
-        if not path.is_dir():
-            assert path.is_file()
-            files[path.relative_to(root).as_posix()] = path.read_bytes()
+    entries = {}
+    for path in (root, *root.rglob("*")):
+        mode = path.lstat().st_mode
+        assert stat.S_ISDIR(mode) or stat.S_ISREG(mode), path
+        content = path.read_bytes() if stat.S_ISREG(mode) else None
+        entries[path.relative_to(root).as_posix()] = (mode, content)
+    return entries
+
+
+def _skill_files(root: Path) -> dict[str, bytes]:
+    tree = _tree(root)
+    assert {name for name, (_, data) in tree.items() if data is None} == {".", "references"}
+    files = {name: data for name, (_, data) in tree.items() if data is not None}
     assert files.keys() == {
         "SKILL.md",
         "references/columns.md",
@@ -34,6 +44,30 @@ def _skill_files(root: Path) -> dict[str, bytes]:
         "references/sql-schema.md",
     }
     return files
+
+
+def _assert_success(
+    result: subprocess.CompletedProcess[str], doctor_proxy: ForwardProxy | None
+) -> None:
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert re.search(r"\bnetwork\s*│\s*ok\b", result.stdout)
+    assert re.search(r"\btls\s*│\s*ok\b", result.stdout)
+    if doctor_proxy is not None:
+        tunnels = {(request.method, request.target) for request in doctor_proxy.connect_requests}
+        assert tunnels == {("CONNECT", "example.com:443")}
+
+
+def _generate_skill(offline_install: dict[str, str], tmp_path: Path) -> Path:
+    generated = tmp_path / "generated"
+    python = Path(offline_install["UV_TOOL_DIR"]) / "openlinx/bin/python"
+    subprocess.run(
+        [python, "-I", SCRIPT.with_name("generate_skill.py"), generated],
+        cwd=tmp_path,
+        env=offline_install,
+        check=True,
+        timeout=30,
+    )
+    return generated
 
 
 def test_skill_installed_on_a_real_runner(
@@ -48,23 +82,59 @@ def test_skill_installed_on_a_real_runner(
 
     result = run_sh(offline_install, "--yes", "--package", str(wheel), timeout=45)
 
-    assert result.returncode == 0, (result.stdout, result.stderr)
-    assert re.search(r"\bnetwork\s*│\s*ok\b", result.stdout)
-    assert re.search(r"\btls\s*│\s*ok\b", result.stdout)
-    if doctor_proxy is not None:
-        tunnels = {(request.method, request.target) for request in doctor_proxy.connect_requests}
-        assert tunnels == {("CONNECT", "example.com:443")}
-
+    _assert_success(result, doctor_proxy)
     installed = _skill_files(isolated_home / ".claude/skills/openlinx")
-    generated = tmp_path / "generated"
-    python = Path(offline_install["UV_TOOL_DIR"]) / "openlinx/bin/python"
+    expected = _skill_files(_generate_skill(offline_install, tmp_path))
+    for name, content in installed.items():
+        assert content == expected[name], name
+
+
+@pytest.mark.parametrize("no_skill", [False, True], ids=["yes", "yes-no-skill"])
+def test_preserve_an_existing_skill(
+    offline_install: dict[str, str],
+    wheel: Path,
+    tmp_path: Path,
+    isolated_home: Path,
+    doctor_proxy: ForwardProxy | None,
+    *,
+    no_skill: bool,
+) -> None:
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
     subprocess.run(
-        [python, "-I", SCRIPT.with_name("generate_skill.py"), generated],
+        ["uv", "tool", "install", "--python", "3.14", str(wheel)],
         cwd=tmp_path,
         env=offline_install,
         check=True,
-        timeout=30,
+        timeout=45,
     )
-    expected = _skill_files(generated)
-    for name, content in installed.items():
-        assert content == expected[name], name
+    generated = _generate_skill(offline_install, tmp_path)
+    files = _skill_files(generated)
+    stamp = files["SKILL.md"].split(b"---\n", 2)[1].splitlines()
+    assert b"  generator: openlinx" in stamp
+    assert b'  version: "0.1.0rc1"' in stamp
+
+    claude = isolated_home / ".claude"
+    skill = claude / "skills/openlinx"
+    shutil.copytree(generated, skill)
+    reference = skill / "references/recipes.md"
+    reference.write_bytes(files["references/recipes.md"] + b"\nMy own recipe\r\n")
+    reference.chmod(0o600)
+    (skill / "empty").mkdir(mode=0o700)
+    before = _tree(claude)
+
+    codex = isolated_home / ".codex"
+    codex.mkdir()
+    codex_before = _tree(codex)
+    agents = isolated_home / ".agents"
+    assert not os.path.lexists(agents)
+    options = ("--yes", "--no-skill") if no_skill else ("--yes",)
+
+    result = run_sh(offline_install, *options, "--package", str(wheel), timeout=45)
+
+    _assert_success(result, doctor_proxy)
+    assert _tree(claude) == before
+    assert _tree(codex) == codex_before
+    if no_skill:
+        assert not os.path.lexists(agents)
+    else:
+        assert _skill_files(agents / "skills/openlinx") == files

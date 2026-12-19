@@ -211,6 +211,12 @@ The [Claude Code Skill test](../tests/install/test_sh_skill.py) creates
 directory with the installed tool's `python -I` and compares the six
 relative paths and file contents byte for byte.
 
+The same module starts with an edited Claude Code Skill and a missing
+Codex Skill. With `--yes` it checks that the original tree stays intact,
+including its permissions and empty directories, and that all six Codex
+files match the generated Skill. With `--yes --no-skill` it checks that the
+original tree stays intact and the Codex Skill remains absent.
+
 ```sh
 mkdir -p .cache
 install_tmp=$(mktemp -d "$PWD/.cache/install-test.XXXXXXXX")

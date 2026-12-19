@@ -57,7 +57,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 - [ ] 2.8a Drive "Equal CLI on a default rerun" and "Keep a newer CLI" at seam 8 with real tools installed from temporary builds. Check the original executable and version.
 - [ ] 2.8b Drive "Wrong CLI version" at seam 8 using real executables from two different builds in a temporary tool directory. Verify the failure precedes any Skill write.
 - [x] 2.9 Drive "Skill installed on a real runner" (install-and-packaging seam).
-- [ ] 2.9a Drive "Preserve an existing Skill" at seam 8 with edited reference bytes in one target and a missing second target. Verify all six new files. Repeat with `--yes --no-skill` and check both trees stay unchanged.
+- [x] 2.9a Drive "Preserve an existing Skill" at seam 8 with edited reference bytes in one target and a missing second target. Verify all six new files. Repeat with `--yes --no-skill` and check both trees stay unchanged.
 - [ ] 2.10 Drive "No terminal to ask" (install-and-packaging seam, in a new session without a controlling terminal).
 - [ ] 2.11 Drive "Answer read from the terminal when piped" (install-and-packaging seam, on Linux under `script`, with the answer `n`).
 - [ ] 2.12 Drive "uv installed into the home folder" (install-and-packaging seam).
