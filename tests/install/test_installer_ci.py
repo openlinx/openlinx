@@ -91,6 +91,7 @@ _REQUIRED_INSTALLS = {
 }
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("required", list(_REQUIRED_INSTALLS))
 @pytest.mark.parametrize(
     ("outcome", "exit_code"),
