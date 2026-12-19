@@ -93,7 +93,22 @@ The scripts SHALL look for uv in this order:
 2. in `$UV_INSTALL_DIR` or `$XDG_BIN_HOME`
 3. in `~/.local/bin`, which is `%USERPROFILE%\.local\bin` on Windows
 
-When no uv is found, the scripts SHALL check for a complete, nonempty download of Astral's official installer before executing it. They SHALL verify the result and use uv by absolute path for the rest of the run. When the found uv is older than 0.9.0, the minimum version the scripts declare, they SHALL run `uv self update`. If that fails, they SHALL exit with code 1 and a hint.
+When no uv is found, the scripts SHALL check for a complete, nonempty download of Astral's official installer before executing it. They SHALL verify the result and use uv by absolute path for the rest of the run.
+
+The minimum uv version is 0.9.0. For an older uv, the scripts SHALL run
+`uv self update` unless the POSIX check below blocks it. If the update
+fails, they SHALL exit with code 1 and a hint.
+
+On POSIX, before planning or running `uv self update`, `install.sh` SHALL
+verify that the discovered uv executable is a regular file inside `$HOME`.
+It SHALL reject a symbolic link even if its target is inside `$HOME`, and
+a file whose parent directory resolves outside `$HOME`.
+
+If this check fails, `install.sh` SHALL explain the refusal and advise
+updating uv with the package manager. With `--dry-run`, it SHALL show
+the refusal in the plan and exit 0 without planning the update or any
+later step. A real run SHALL exit 1 without attempting the update or
+writing any files.
 
 #### Scenario: uv missing on macOS or Linux
 - **WHEN** `sh scripts/install.sh --dry-run` runs with no `uv` on PATH and an empty home folder
@@ -104,8 +119,20 @@ When no uv is found, the scripts SHALL check for a complete, nonempty download o
 - **THEN** a `would run:` line shows the download from `https://astral.sh/uv/install.ps1` before any install step
 
 #### Scenario: uv too old
-- **WHEN** `sh scripts/install.sh --dry-run` runs with uv 0.8.0, installed from PyPI into a temporary folder, first on PATH
+- **WHEN** `sh scripts/install.sh --dry-run` runs with the real uv 0.8.0 from PyPI installed as a regular file in a temporary folder under `$HOME` that comes first on PATH
 - **THEN** stdout contains the line `would run: uv self update`
+
+#### Scenario: POSIX plan refuses to update uv through a symbolic link
+- **WHEN** `sh scripts/install.sh --dry-run` finds a symbolic link under `$HOME` to uv 0.8.0 also inside `$HOME`
+- **THEN** it exits 0 and the plan explains why the link prevents self-update, advises updating uv with the package manager and lists neither `uv self update` nor any later step
+
+#### Scenario: POSIX plan refuses to update uv outside the home folder
+- **WHEN** `sh scripts/install.sh --dry-run` finds uv 0.8.0 as a regular file outside `$HOME`
+- **THEN** it exits 0 and the plan explains why the location prevents self-update, advises updating uv with the package manager and lists neither `uv self update` nor any later step
+
+#### Scenario: Real POSIX install refuses an unsafe uv update
+- **WHEN** `sh scripts/install.sh` finds uv 0.8.0 through a symbolic link or outside `$HOME`
+- **THEN** it exits 1 without running `uv self update` or writing any files, and stderr explains the refusal and advises updating uv with the package manager
 
 #### Scenario: uv installed into the home folder
 - **WHEN** `sh scripts/install.sh --yes --package <wheel>` runs on a CI runner with no uv on PATH and the home folder set to the new temporary folder `<home>`
