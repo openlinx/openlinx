@@ -195,12 +195,18 @@ TMPDIR="$install_tmp" OPENLINX_TEST_WHEELHOUSE=/path/to/wheels \
     uv run --locked --python 3.14 pytest tests/install --no-cov
 ```
 
-The real POSIX path in this slice takes a local OpenLinx wheel and
-`--no-skill` with a supported uv already installed. When the tool bin is off
-PATH, the installer checks the startup files uv uses for Bash, Zsh, fish,
-Ksh or Csh before asking uv to update them. Startup files that resolve outside
-HOME or have multiple hard links require `--no-modify-path` or an existing
-PATH entry. `--no-modify-path` still prints the current-shell export instruction.
+The POSIX installer currently takes a local OpenLinx wheel and a supported
+uv already installed. Use `--no-skill` to skip Skills or `--yes` to install
+missing user Skills for detected agents. The failure test places a file at
+`~/.claude/skills` in the temporary profile. Even after Doctor reports an
+invalid Workspace, the requested Skill is attempted. Its write failure
+takes precedence over the Doctor result and leaves that file intact.
+
+When the tool bin is off PATH, the installer checks the startup files uv uses
+for Bash, Zsh, fish, Ksh or Csh before asking uv to update them. Startup files
+that resolve outside HOME or have multiple hard links require
+`--no-modify-path` or an existing PATH entry. `--no-modify-path` still prints the
+current-shell export instruction.
 
 ## Rules
 

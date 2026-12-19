@@ -124,16 +124,37 @@ tool_bin_on_path() {
     esac
 }
 
-plan_skill() {
+offer_skill() {
     [ -d "$HOME/.$1" ] || command -v "$1" >/dev/null || return 0
     detected=yes
     if [ -e "$3" ] || [ -L "$3" ]; then
         return 0
     fi
-    if [ "$accept" = yes ]; then
-        printf 'would run: linx skill install --target %s\n' "$1"
-    else
-        printf 'would ask: Install the OpenLinx Skill for %s? [Y/n]\n' "$2"
+    if [ "$dry_run" = yes ]; then
+        if [ "$accept" = yes ]; then
+            printf 'would run: linx skill install --target %s\n' "$1"
+        else
+            printf 'would ask: Install the OpenLinx Skill for %s? [Y/n]\n' "$2"
+        fi
+        return
+    fi
+    step "Install the OpenLinx Skill for $2"
+    "$bin/linx" skill install --target "$1" ||
+        fail "Skill installation failed for $2" "check the path and permissions for $3"
+}
+
+offer_skills() {
+    [ "$skills" = yes ] || return 0
+    detected=no
+    offer_skill claude 'Claude Code' "$HOME/.claude/skills/openlinx"
+    offer_skill codex Codex "$HOME/.agents/skills/openlinx"
+    if [ "$detected" = no ]; then
+        later='Install the Skill later with linx skill install'
+        if [ "$dry_run" = yes ]; then
+            printf "would run: echo '%s'\n" "$later"
+        else
+            printf '%s\n' "$later"
+        fi
     fi
 }
 
@@ -170,14 +191,7 @@ print_plan() {
         printf "would run: export PATH=\"%s:\$PATH\"\n" "$escaped"
     fi
     printf '%s\n' 'would run: linx --version' 'would run: linx doctor --format table'
-    if [ "$skills" = yes ]; then
-        detected=no
-        plan_skill claude 'Claude Code' "$HOME/.claude/skills/openlinx"
-        plan_skill codex Codex "$HOME/.agents/skills/openlinx"
-        if [ "$detected" = no ]; then
-            printf "%s\n" "would run: echo 'Install the Skill later with linx skill install'"
-        fi
-    fi
+    offer_skills
     exit 0
 }
 
@@ -293,7 +307,9 @@ step() {
 
 if [ "$dry_run" = yes ]; then print_plan; fi
 
-[ "$skills" = no ] || fail 'Skill installation is unavailable in this build' 'use --no-skill'
+if [ "$skills" = yes ] && [ "$accept" = no ]; then
+    fail 'interactive Skill installation is unavailable in this build' 'use --yes or --no-skill'
+fi
 case "$package" in
     *.whl)
         [ -f "$package" ] ||
@@ -344,4 +360,7 @@ version=$("$bin/linx" --version) || fail 'linx --version failed' "check $bin/lin
     fail "expected OpenLinx $selected, got $version" "check $bin/linx"
 printf '%s\n' "$version"
 step 'Run Doctor'
-"$bin/linx" doctor --format table || exit 10
+status=0
+"$bin/linx" doctor --format table || status=10
+offer_skills
+exit "$status"

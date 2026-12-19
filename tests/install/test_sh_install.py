@@ -226,3 +226,42 @@ def test_doctor_reports_a_failure(
     assert error["code"] == "doctor_checks_failed"
     assert "workspace" in error["message"]
     assert_installed_version(offline_install)
+
+
+def test_requested_skill_fails_after_doctor(
+    offline_install: dict[str, str], tmp_path: Path, isolated_home: Path, wheel: Path
+) -> None:
+    (tmp_path / "openlinx.toml").write_text("[store", encoding="utf-8")
+    (isolated_home / ".claude").mkdir()
+    parent = isolated_home / ".claude/skills"
+    parent.write_bytes(b"keep")
+    result = run_sh(offline_install, "--yes", "--package", str(wheel), timeout=45)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert parent.read_bytes() == b"keep"
+    assert re.search(r"\bworkspace\s*│\s*fail\b", result.stdout), result.stderr
+    doctor, skill = [
+        json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")
+    ]
+    assert doctor["code"] == "doctor_checks_failed"
+    assert skill["code"] == "skill_install_incomplete"
+    assert skill["details"]["targets"] == ["claude"]
+    (report,) = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+    (target,) = report["targets"]
+    assert target["target"] == "claude"
+    assert target["scope"] == "user"
+    assert target["status"] == "failed"
+    assert target["error"]["code"] == "skill_write_failed"
+    assert target["error"]["details"]["path"] == str(parent / "openlinx")
+    error, hint = failure_lines(result.stderr)
+    assert re.fullmatch(
+        r"error: (?:Skill installation failed|could not install the Skill) for Claude Code\.?",
+        error,
+        re.I,
+    )
+    assert re.fullmatch(
+        r"hint: (?i:(?:check|verify) (?:the path and )?permissions (?:for|on)) "
+        + re.escape(str(parent / "openlinx"))
+        + r"(?: and retry installation)?\.?",
+        hint,
+    )
+    assert_installed_version(offline_install)
