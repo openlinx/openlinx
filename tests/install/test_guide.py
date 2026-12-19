@@ -44,7 +44,7 @@ def _guide_rows(section: str) -> list[tuple[str, str, str]]:
     return [(key.strip(), result.strip(), details.strip()) for key, result, details in rows[2:]]
 
 
-def test_guide_explains_installer_changes_exit_codes_and_uninstall() -> None:
+def test_guide_explains_what_the_installer_changes() -> None:
     guide = GUIDE.read_text(encoding="utf-8")
     changes = _guide_section(guide, "What the installer changes on your machine")
     assert "Python 3.14" in changes
@@ -64,6 +64,9 @@ def test_guide_explains_installer_changes_exit_codes_and_uninstall() -> None:
     assert "startup files" in path_effect.lower()
     assert re.search(r"\b(unchanged|untouched|preserve[sd]?)\b", path_effect, re.I)
 
+
+def test_guide_explains_installer_exit_codes() -> None:
+    guide = GUIDE.read_text(encoding="utf-8")
     exit_codes = _guide_section(guide, "Exit codes")
     codes = _guide_rows(exit_codes)
     assert sorted((int(code), result) for code, result, _ in codes) == [
@@ -82,6 +85,9 @@ def test_guide_explains_installer_changes_exit_codes_and_uninstall() -> None:
         for paragraph in exit_codes.split("\n\n")
     )
 
+
+def test_guide_explains_how_to_uninstall_openlinx() -> None:
+    guide = GUIDE.read_text(encoding="utf-8")
     uninstall = _guide_section(guide, "Uninstall")
     assert "`uv tool uninstall openlinx`" in uninstall
     assert "(https://docs.astral.sh/uv/getting-started/installation/#uninstallation)" in uninstall
