@@ -47,7 +47,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 
 - [x] 2.1 Drive "Successful install" (install-and-packaging seam) by executing the plan.
 - [x] 2.2 Drive "Step lines" (install-and-packaging seam).
-- [ ] 2.3 Drive "Install fails" (install-and-packaging seam, with a wheel path that does not exist): `error:` and `hint:` on stderr, and exit code 1.
+- [x] 2.3 Drive "Install fails" (install-and-packaging seam, with a wheel path that does not exist): `error:` and `hint:` on stderr, and exit code 1.
 - [ ] 2.4 Drive "Codex hint on a blocked download" (install-and-packaging seam).
 - [ ] 2.5 Drive "Doctor reports a failure" (install-and-packaging seam, run in a folder with an invalid `openlinx.toml`): exit code 10 once the remaining steps have run.
 - [ ] 2.5a Drive "Requested Skill fails after Doctor" at seam 8 with an invalid Workspace and a file in place of the skills directory.

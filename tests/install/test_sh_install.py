@@ -1,4 +1,4 @@
-"""Check successful installation of a real wheel into a clean profile."""
+"""Exercise real POSIX installs and their diagnostics in isolated profiles."""
 
 import os
 import re
@@ -113,3 +113,36 @@ def test_step_lines(offline_install: dict[str, str], wheel: Path, tmp_path: Path
     steps = [line[4:].strip() for line in result.stdout.splitlines() if line.startswith("==> ")]
     assert len(steps) >= 4
     assert all(steps)
+
+
+def test_install_fails(with_uv: dict[str, str], tmp_path: Path) -> None:
+    missing = tmp_path / "missing.whl"
+    assert not missing.exists()
+    result = run_sh(with_uv, "--no-skill", "--package", str(missing))
+    assert result.returncode == 1
+    error, hint = failure_lines(result.stderr)
+    assert_missing_wheel(error, missing)
+    assert_path_hint(hint)
+
+
+def failure_lines(stderr: str) -> tuple[str, str]:
+    # The installer can warn before the error or pass through diagnostics from uv.
+    pairs = re.findall(r"^(error: .+)\n(hint: .+)$", stderr, re.M)
+    assert pairs, stderr
+    error, hint = pairs[-1]
+    return error, hint
+
+
+def assert_path_hint(hint: str) -> None:
+    assert re.fullmatch(
+        r"hint: (?:check|verify) the (?:wheel )?path (?:supplied to|given to|in) --package\.?",
+        hint,
+        re.I,
+    )
+
+
+def assert_missing_wheel(error: str, missing: Path) -> None:
+    assert error.startswith("error: ")
+    reason, _, path = error.removeprefix("error: ").partition(": ")
+    assert re.fullmatch(r"wheel not found|missing wheel|wheel does not exist", reason, re.I)
+    assert path == str(missing)

@@ -286,6 +286,11 @@ step() {
 if [ "$dry_run" = yes ]; then print_plan; fi
 
 [ "$skills" = no ] || fail 'Skill installation is unavailable in this build' 'use --no-skill'
+case "$package" in
+    *.whl)
+        [ -f "$package" ] ||
+            fail "wheel not found: $package" 'check the path supplied to --package' ;;
+esac
 filename=${package##*/}
 case "$filename" in
     openlinx-*-*.whl)
@@ -293,7 +298,6 @@ case "$filename" in
         selected=${release%%-*} ;;
     *) fail 'this build requires a local OpenLinx wheel' 'use --package <wheel>' ;;
 esac
-[ -f "$package" ] || fail "wheel not found: $package" 'check the path supplied to --package'
 [ -n "$uv" ] || fail 'uv is required for this install' "install uv $MIN_UV_VERSION or newer"
 uv=$(absolute_path "$uv")
 uv_supported || fail 'uv is too old' "install uv $MIN_UV_VERSION or newer"
