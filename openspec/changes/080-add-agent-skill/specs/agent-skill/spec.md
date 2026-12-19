@@ -70,19 +70,52 @@ The `description` SHALL say what the Skill does and when to use it. It SHALL con
 - **THEN** it contains each of `seo audit`, `crawl`, `broken links`, `redirects`, `meta descriptions`, `canonical`, `indexability` and `seo report`
 
 ### Requirement: Install instructions
-`SKILL.md` SHALL contain an `## Install` section. It SHALL tell the agent to ask the user before installing the CLI, and SHALL give `uv tool install --python 3.14 "openlinx==<version>"`, pinning the CLI version that generated the Skill. In v0.2 it also gives these commands:
-- macOS and Linux: `curl -LsSf https://github.com/OWNER/REPO/releases/latest/download/install.sh | sh -s -- --yes --no-skill`
-- Windows: `powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://github.com/OWNER/REPO/releases/latest/download/install.ps1))) -Yes -NoSkill"`
 
-`100-add-installers` provides the scripts behind these URLs.
+**In short:** Ask before installing the CLI and select the release named by the Skill.
 
-#### Scenario: One-liners for every OS (v0.2)
-- **WHEN** the `## Install` section of the installed `SKILL.md` is read
-- **THEN** it contains `releases/latest/download/install.sh | sh -s -- --yes --no-skill` and `releases/latest/download/install.ps1))) -Yes -NoSkill`
+The `## Install` section SHALL direct the agent to compare `linx --version`
+with the Skill stamp before taking action. When uv is available, also check
+`uv tool list --no-cache` before using the direct uv command. A missing
+`linx` on PATH does not establish that the uv tool is absent. If the tool
+inventory cannot be read, stop before a direct install. If the CLI is
+absent or older, explain that the scripts can change the user PATH and
+ask for consent before downloading or installing anything. For an equal
+version skip the install. For a newer CLI offer to update the Skill in its
+existing target and scope, and wait for consent before replacing files.
+
+The section SHALL give `uv tool install --python 3.14 "openlinx==<version>"`
+and the [tagged commands](../../../100-add-installers/specs/installation/spec.md)
+with the stamp substituted for the version. The scripts SHALL be invoked
+with unattended options that skip Skill installation. For `0.1.0rc1` the
+generated commands are
+
+```sh
+(s=$(curl -fsSL https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.sh) && [ -n "$s" ] || exit 1; sh -c "$s" sh --yes --no-skill)
+```
+
+```powershell
+& { $global:LASTEXITCODE = 1; $s = Invoke-RestMethod -ErrorAction Stop https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.ps1; if ([string]::IsNullOrWhiteSpace($s)) { throw 'Empty installer' }; & ([scriptblock]::Create($s)) -Yes -NoSkill }
+```
+
+#### Scenario: One-liners for every OS (v0.1)
+- **WHEN** the installed `## Install` section for `0.1.0rc1` is read
+- **THEN** the POSIX and PowerShell commands use `https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/` with `install.sh` and `install.ps1` respectively, and pass `--yes --no-skill` and `-Yes -NoSkill`
 
 #### Scenario: Ask before installing
-- **WHEN** the `## Install` section is read
-- **THEN** it asks the user before installing and shows the version-pinned `uv tool install` Command
+- **WHEN** the installed `## Install` section for `0.1.0rc1` is read
+- **THEN** the version check and request for consent precede all three installation commands, including `uv tool install --python 3.14 "openlinx==0.1.0rc1"`
+
+#### Scenario: Stamp selects another candidate
+- **WHEN** the installed Skill carries the stamp `0.1.0rc2`
+- **THEN** its install examples select `openlinx==0.1.0rc2` and both `/releases/download/v0.1.0rc2/` URLs with no reference to `0.1.0rc1`
+
+#### Scenario: Newer uv tool outside PATH
+- **WHEN** the installed `0.1.0rc1` Skill is followed with no `linx` on PATH and `uv tool list --no-cache` reporting `openlinx v0.1.0rc2`
+- **THEN** the instructions preserve `0.1.0rc2` and direct the agent to the existing tool before any install
+
+#### Scenario: Newer CLI leaves the Skill in place
+- **WHEN** the instructions for a Codex project Skill stamped `0.1.0rc1` are followed with CLI `0.1.0rc2`
+- **THEN** they offer a project-level Codex Skill update and require consent before replacement
 
 ### Requirement: Quick check workflow
 `SKILL.md` SHALL contain a `## Quick check` section for one page or a small site. It SHALL be a numbered list of steps that run, in this order:

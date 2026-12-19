@@ -99,14 +99,20 @@
   entry points.
 - [x] 5.3 Review the workflow commits on Standards and Spec axes. Apply
   fixes and rerun the project suite.
-- [ ] 5.4 After the scale record and the preceding checks are accepted, verify
+- [ ] 5.4 After the scale record, [installer checks](../100-add-installers/tasks.md)
+  and the preceding checks are accepted, verify
   the real release candidate with the exact revision and version, two matching
-  builds, passing tests and tag and Skill checks, and three native smoke logs
-  for one wheel hash. Verify that the active tag ruleset covers the release
+  builds of all five files, passing tests and tag and Skill checks.
+  Verify “A substituted installer or checksum file fails verification”
+  against the per-file checks added by 100 at seam 8.
+  Collect three native wheel results and four fresh installer results for
+  one wheel SHA-256. Check the actual version, Doctor and the installed Skill
+  in each installer profile. Verify that the active tag ruleset covers the release
   ref and restricts updates and deletions without writer bypass. At seam 8,
   complete “PyPI uses trusted publishing” and “Publication uses the checked
-  artifacts” on the authorized release. Compare the actual PyPI and GitHub
-  files with the recorded hashes and resolve the published GitHub tag back
-  to the original push commit.
+  artifacts” on the authorized release. Verify “Publication separates
+  destinations” against the two PyPI distributions and five GitHub assets.
+  Compare their hashes with the independent build outputs and resolve the
+  published GitHub tag back to the original push commit.
 - [ ] 5.5 Review the complete candidate and its acceptance evidence on
   Standards and Spec axes. Record the verdict and evidence by release revision.

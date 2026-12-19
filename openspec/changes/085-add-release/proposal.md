@@ -15,11 +15,15 @@ assigns that release pipeline and the final scale measurement to 085.
   and distribution.
 - Install the built wheel with uv on Windows, macOS and Linux, using the Python
   line in `.python-version`. Run the installed `linx --version` and `linx doctor`.
-- On the future `v*` release workflow, publish the checked artifacts to PyPI
-  through trusted publishing and attach them to the GitHub release after
-  verifying that its tag still names the tested commit. Document public
-  installation with `uv tool install` and `pipx` and check the crawler's
-  User-Agent documentation.
+- Require four additional installer checks on that same wheel. Exercise sh
+  on Linux and macOS and PowerShell 5.1 and 7 on Windows. Verify the installed
+  CLI, Doctor and Skill in each fresh profile.
+- For a `v*` tag push, verify the identities of all five release files.
+  Publish only the wheel and sdist to PyPI through trusted publishing.
+  Attach both distributions, `install.sh`, `install.ps1` and `SHA256SUMS`
+  to the GitHub release after verifying its tag still names the tested
+  commit. Document the versioned uv and pipx commands and check the
+  crawler's User-Agent documentation.
 - After 080, qualify the full v0.1 pipeline on 026's seeded 10,000-Page HTTP fixture. Record the worker count, response-header storage, live Issues, RSS, WAL and URL accounting. The 500k-URL comparison and worker-count sweep follow publication.
 
 ## Capabilities
@@ -42,6 +46,8 @@ No existing capabilities change.
 - **Repository and distribution.** The implementation will touch the release
   workflow, packaging verification and installation documentation. The release
   workflow will use the repository's PyPI trusted publisher and GitHub Releases.
+  [100](../100-add-installers/proposal.md) adds the v0.1 installers, their
+  native checks and their GitHub assets to this workflow.
 - **Product surface.** The release installs the existing `linx` and `openlinx`
   console entry points. There are no new or modified Commands, flags, or MCP tools.
 
@@ -49,7 +55,5 @@ No existing capabilities change.
 
 - MCP and the `.mcpb` release asset belong to
   [090 in v0.1.1](../../../ROADMAP.md#v011-the-mcp-server).
-- The shell and PowerShell installers, their checks and release assets belong to
-  [100 in v0.2](../../../ROADMAP.md#v02-crawl-control-reports-ci-gate-link-graph).
-  The plugin marketplace and its version check belong to the v0.2 Skill scope
+- The plugin marketplace and its version check belong to the v0.2 Skill scope
   in the [Roadmap](../../../ROADMAP.md#what-each-change-owns).

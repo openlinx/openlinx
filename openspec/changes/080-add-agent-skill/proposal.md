@@ -4,7 +4,7 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
 
 ## What Changes
 
-> **v0.1 scope (2026-10-05, see ROADMAP.md):** v0.1 ships the generated Skill, `skill install`, the outdated-Skill notice, the repository copy, `doctor`, and an SQL cookbook (`sql` recipes over the public schema); its install line is `uv tool install`. **Deferred to v0.2:** the Full audit workflow (it needs `070`), the dry-run guardrail and Hand-off (they need `060`), the install-script one-liners (`100`), Segments and their recipes, `doctor --proxy`, and the plugin marketplace manifests.
+> **v0.1 scope (see ROADMAP.md):** v0.1 ships the generated Skill, `skill install`, the outdated-Skill notice, the repository copy, `doctor`, and an SQL cookbook (`sql` recipes over the public schema). It offers `uv tool install` and the scripts from 100. **Deferred to v0.2:** the Full audit workflow (it needs `070`), the dry-run guardrail and Hand-off (they need `060`), Segments and their recipes, `doctor --proxy`, and the plugin marketplace manifests.
 >
 > For a large Crawl in v0.1, the Skill passes an operator's explicit URL request budget as `--max-urls N`. A request for the whole Scope with no explicit budget uses the Workspace setting. The Skill tells the operator before launch if that setting could stop the Crawl early and checks the final state and stop reason before reporting coverage.
 
@@ -13,10 +13,14 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
   - the developer script `scripts/generate_skill.py <dir>`, which writes the repository copy. It is not a user Command.
 - **What `SKILL.md` contains:**
   - frontmatter that triggers on SEO audit and crawl requests, and when to use the Skill.
-  - the v0.1 install instructions use `uv tool install` with the CLI version from the Skill stamp.
-  - the v0.2 install-script one-liners use the scripts supplied by `100-add-installers`:
-    - `curl -LsSf https://github.com/OWNER/REPO/releases/latest/download/install.sh | sh -s -- --yes --no-skill`
-    - `powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://github.com/OWNER/REPO/releases/latest/download/install.ps1))) -Yes -NoSkill"`
+  - the v0.1 Install section compares `linx --version` with the Skill stamp
+    and asks before downloading, installing or upgrading. The stamp selects
+    the exact package for uv and the release tag for both
+    [installer commands](../100-add-installers/specs/installation/spec.md).
+    For `0.1.0rc1` the package is `openlinx==0.1.0rc1` and the scripts live
+    under `https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/`.
+    After approval the agent uses `--yes --no-skill` or `-Yes -NoSkill`
+    to avoid replacing the Skill that issued the instructions.
   - v0.1 workflows for a **Quick check**, a **Section Crawl check** and a **Large Crawl**.
   - in v0.2, the **Full audit** writes the Report with one subagent per Report Section, working from `linx report brief`. Agents without subagents do the Report Sections one after another. The workflow ends with a short chat recap and the Report's path. The Skill also explains when to use Segments.
   - guardrails:
@@ -33,12 +37,12 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
   - It replaces older generated copies. It will not replace a newer or hand-made Skill unless `--force` is given.
   - It prints a JSON result that lists every path it wrote. A target that fails carries an error in the full diagnostic shape.
 - **Outdated-Skill notice.** When an installed Skill is older than the CLI, a Command writes one `skill_outdated` warning diagnostic to stderr. `skill install`, `doctor` and the background process of a detached Crawl never print it. `090-add-mcp-server` adds `mcp` to that list in v0.1.1. There is no environment variable to turn it off.
-- **Repository copy and plugin marketplace.** The change adds:
+- **Repository copy and plugin marketplace.** The repository copy ships in v0.1. The marketplace manifests follow in v0.2.
   - a generated `skills/openlinx/` folder in the repository
   - `.claude-plugin/plugin.json`
   - `.claude-plugin/marketplace.json`, with one plugin whose source is `./`
 
-  With these, `claude plugin marketplace add`, `codex plugin marketplace add` and `npx skills add` all work from the GitHub repo. The plugin ships without an MCP config in v0.1. `090-add-mcp-server` adds it in v0.1.1.
+  The v0.2 marketplace instructions cover `claude plugin marketplace add`, `codex plugin marketplace add` and `npx skills add` from the GitHub repository.
 - **New Command `linx doctor [--url <url>]`.** It runs diagnostic checks. Each check reports a status (`ok`, `warn` or `fail`), a message and a hint.
   - It checks:
     - the Python version
@@ -67,7 +71,7 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
 - Workflows for Commands that don't exist yet are added in the releases that bring those Commands:
   - `links`, `redirects`, `sitemaps`: **v0.2**
   - `diff`, `duplicates`, `structured-data`: **v0.3**
-- The plugin's MCP server config (`.mcp.json`) belongs to `090-add-mcp-server`, in **v0.1.1**. The install scripts behind the one-liners belong to `100-add-installers` (v0.2), and the release pipeline to `085-add-release` (v0.1, not drafted yet).
+- The plugin's MCP server config (`.mcp.json`) belongs to `090-add-mcp-server`, in **v0.1.1**. The install scripts behind the one-liners belong to `100-add-installers` (v0.1), and the release pipeline to `085-add-release` (v0.1).
 - No `linx skill generate` Command. Generation for the repository is a developer script, as the maintainer decided on 2026-09-27.
 - Local edits to an installed Skill are not preserved. Reinstalling replaces the whole folder. No release plans a merge.
 - There is no `linx skill uninstall` in v0.1. The uninstall steps are documented by `100-add-installers`.

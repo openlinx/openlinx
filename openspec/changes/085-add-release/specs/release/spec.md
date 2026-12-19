@@ -65,12 +65,17 @@ the same hashes.
 
 Before handing off the bundle, the build job SHALL verify that the build
 record, checkout and current tag target all identify the expected source SHA
-from the push. It SHALL pass that source SHA and the two recorded SHA-256
-values to the smoke and publication jobs as build job outputs. Before
+from the push. The build SHALL include `install.sh`,
+`install.ps1` and `SHA256SUMS` from the
+[installation contract](../../../100-add-installers/specs/installation/spec.md).
+It SHALL pass the source SHA and the five named SHA-256 values to the
+smoke and publication jobs as build job outputs. Before
 installing or publishing, each consumer SHALL verify the output source SHA
 against the same push commit. It SHALL compare the downloaded record's
 source SHA and named digests with the outputs and recompute each file's
-SHA-256 against its output. A mismatch SHALL fail verification.
+SHA-256 against its output. The bundle SHALL contain exactly the five named
+regular files and the build record. Mismatches and symbolic links SHALL
+fail verification.
 
 #### Scenario: Release artifacts agree with the tag
 
@@ -87,6 +92,12 @@ SHA-256 against its output. A mismatch SHALL fail verification.
 - **GIVEN** a bundle with the build job's original record and outputs
 - **WHEN** a smoke or publication job receives a different wheel or source distribution under the original filename
 - **THEN** the job fails verification and identifies the changed file before installing or publishing anything
+
+#### Scenario: A substituted installer or checksum file fails verification
+
+- **GIVEN** unchanged outputs for the `v0.1.0rc1` build
+- **WHEN** a single byte changes in `install.sh`, `install.ps1` or `SHA256SUMS`, even with a matching change to the downloaded record
+- **THEN** the consumer identifies the affected file and fails before installation or publication
 
 ### Requirement: Installed-wheel smoke
 
@@ -119,7 +130,9 @@ SHA-256.
 **In short:** PyPI and GitHub receive the artifacts that passed verification and smoke.
 
 Publication SHALL depend on tag and Skill verification, the project test suite,
-the build and successful smoke on all three platforms. The PyPI job SHALL use
+the build, all three direct wheel checks and all four
+[installer checks](../../../100-add-installers/specs/installation/spec.md)
+on the same wheel. The PyPI job SHALL use
 trusted publishing with OIDC in the `pypi` environment. The publishing job
 SHALL have `id-token: write` and SHALL NOT use a stored PyPI API token.
 Before the PyPI upload, and again before creating a GitHub release,
@@ -130,7 +143,9 @@ against updates and deletion of that tag through the last GitHub publication
 step. If the tag is missing, unresolved or moved, the affected publication
 step SHALL stop before upload or release changes. After PyPI publication
 succeeds, the GitHub release for the same tag and commit SHALL attach the
-verified wheel and source distribution, using their original artifact bytes.
+verified wheel, source distribution, `install.sh`, `install.ps1` and
+`SHA256SUMS`, using their original bytes. PyPI SHALL receive only the wheel
+and source distribution. Neither destination SHALL receive `build.json`.
 
 #### Scenario: A failed prerequisite prevents publication
 
@@ -154,6 +169,12 @@ verified wheel and source distribution, using their original artifact bytes.
 - **WHEN** a release's files on PyPI and GitHub are compared with the build record
 - **THEN** the wheel and source distribution on both destinations have the SHA-256 recorded for those files before publishing
 - **AND** the GitHub release's tag resolves to the commit recorded by the triggering push and the build
+
+#### Scenario: Publication separates destinations
+
+- **WHEN** the upload inputs for `v0.1.0rc1` are inspected
+- **THEN** PyPI receives exactly `openlinx-0.1.0rc1-py3-none-any.whl` and `openlinx-0.1.0rc1.tar.gz`
+- **AND** GitHub receives exactly those two files plus `install.sh`, `install.ps1` and `SHA256SUMS` with the five hashes from the build outputs
 
 ### Requirement: Public installation documentation
 

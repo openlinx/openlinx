@@ -1,17 +1,29 @@
 ## Purpose
 
-Installs, upgrades and checks OpenLinx with one command per operating system, and publishes each release to PyPI and GitHub with the artifacts that people and agents install from.
+Installs, upgrades and checks OpenLinx with one command per operating system starting in v0.1. The [release workflow](../../../085-add-release/specs/release/spec.md) distributes the scripts.
 
 ## ADDED Requirements
 
 ### Requirement: One-command install scripts
-The project SHALL provide two install scripts, served at the URLs that the Skill of `080-add-agent-skill` quotes:
-- `scripts/install.sh`, for POSIX `sh` on macOS and Linux
-- `scripts/install.ps1`, for Windows PowerShell 5.1 and PowerShell 7
 
-The documented one-liners SHALL be:
-- `curl -LsSf https://github.com/OWNER/REPO/releases/latest/download/install.sh | sh`
-- `powershell -ExecutionPolicy ByPass -c "irm https://github.com/OWNER/REPO/releases/latest/download/install.ps1 | iex"`
+**In short:** Each command downloads the script for the selected release and checks the download before running it.
+
+The project SHALL provide `scripts/install.sh` for POSIX sh on macOS and Linux
+and `scripts/install.ps1` for Windows PowerShell 5.1 and PowerShell 7.
+For `v0.1.0rc1` the guide SHALL show these single commands.
+
+```sh
+(s=$(curl -fsSL https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.sh) && [ -n "$s" ] || exit 1; sh -c "$s" sh)
+```
+
+```powershell
+& { $global:LASTEXITCODE = 1; $s = Invoke-RestMethod -ErrorAction Stop https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.ps1; if ([string]::IsNullOrWhiteSpace($s)) { throw 'Empty installer' }; & ([scriptblock]::Create($s)) }
+```
+
+The commands SHALL reject a failed or empty download without executing the
+response. The POSIX command SHALL return the installer status and PowerShell
+SHALL expose it in `$LASTEXITCODE`. The [Skill](../../../080-add-agent-skill/specs/agent-skill/spec.md)
+uses the same URLs with unattended options after consent.
 
 Both scripts SHALL accept the same options:
 
@@ -24,7 +36,16 @@ Both scripts SHALL accept the same options:
 | `--dry-run` | `-DryRun` |
 | `--help` | `-Help` |
 
-Options SHALL be passable to piped scripts: `curl … | sh -s -- <options>`, and `& ([scriptblock]::Create((irm <url>))) <options>` in PowerShell. `OWNER/REPO` is a placeholder for the repository.
+The scripts SHALL accept options through `sh -s -- <options>` and
+`& ([scriptblock]::Create($s)) <options>` as well as direct file invocation.
+
+#### Scenario: Incomplete download in sh
+- **WHEN** the POSIX download command targets a loopback response that closes early after sending `touch partial` with a longer declared length
+- **THEN** it exits 1 and the file `partial` is absent
+
+#### Scenario: Failed download in PowerShell
+- **WHEN** the Windows download command receives HTTP 404 from the loopback fixture in either supported host
+- **THEN** the session remains open, `$LASTEXITCODE` is 1 and no installer runs
 
 #### Scenario: Unknown option in sh
 - **WHEN** `sh scripts/install.sh --bogus` runs
@@ -35,38 +56,52 @@ Options SHALL be passable to piped scripts: `curl … | sh -s -- <options>`, and
 - **THEN** the exit code is 2 and stderr contains `usage:`
 
 ### Requirement: Install plan
+
+**In short:** A plan describes the actions without leaving any changes behind.
+
 The scripts SHALL decide their actions in this order:
 1. uv
-2. install or upgrade
+2. install, upgrade or keep the current version
 3. PATH
 4. verification
 5. the Skill
 
-With `--dry-run`, they SHALL print each action on its own line, as `would run: <exact command>` or `would ask: <question>`, and exit 0. Commands of the installed tool SHALL appear by name (`linx …`), not by path. A dry run SHALL NOT download, install or change anything. It may only ask uv for its version, its installed tools and its bin folder.
+With `--dry-run`, they SHALL print each action on its own line, as `would run: <exact command>` or `would ask: <question>`, and exit 0. Commands of the installed tool SHALL appear by name (`linx …`), not by path. A dry run SHALL NOT download, install or change anything. It may query uv for its version, installed tools and bin folder. It SHALL leave the home, startup files, PATH and cache unchanged, even if the cache did not exist.
 
 #### Scenario: First install plan
 - **WHEN** `sh scripts/install.sh --dry-run` runs with uv 0.12 on PATH, no tool installed, and an empty home folder
-- **THEN** stdout contains the line `would run: uv tool install --python 3.14 openlinx`
+- **THEN** stdout contains the line `would run: uv tool install --python 3.14 openlinx==0.1.0rc1`
 
 #### Scenario: Dry run changes nothing
 - **WHEN** `sh scripts/install.sh --dry-run --yes` runs with uv 0.12 on PATH and a home folder that holds only a `.claude` folder
 - **THEN** the files under the home folder are the same before and after the run
 
+#### Scenario: Windows dry run preserves the profile
+- **WHEN** `-DryRun -Yes` runs in both PowerShell hosts with uv 0.13.4, a profile named `Test User` and an absent cache
+- **THEN** the profile tree and user PATH are unchanged and the cache is still absent
+
+#### Scenario: Dry run preserves a populated profile
+- **WHEN** the dry run inspects an installed `openlinx==0.1.0rc1` in a temporary profile with uv 0.13.4
+- **THEN** every file, directory and file's contents in the profile and cache are unchanged
+
 ### Requirement: uv bootstrap
+
+**In short:** Find a usable uv or install it in the user profile.
+
 The scripts SHALL look for uv in this order:
 1. on PATH
 2. in `$UV_INSTALL_DIR` or `$XDG_BIN_HOME`
 3. in `~/.local/bin`, which is `%USERPROFILE%\.local\bin` on Windows
 
-When no uv is found, the scripts SHALL install it with Astral's official installer and use it by absolute path for the rest of the run. When the found uv is older than 0.9.0, the minimum version the scripts declare, they SHALL run `uv self update`. If that fails, they SHALL exit with code 1 and a hint.
+When no uv is found, the scripts SHALL check for a complete, nonempty download of Astral's official installer before executing it. They SHALL verify the result and use uv by absolute path for the rest of the run. When the found uv is older than 0.9.0, the minimum version the scripts declare, they SHALL run `uv self update`. If that fails, they SHALL exit with code 1 and a hint.
 
 #### Scenario: uv missing on macOS or Linux
 - **WHEN** `sh scripts/install.sh --dry-run` runs with no `uv` on PATH and an empty home folder
-- **THEN** stdout contains the line `would run: curl -LsSf https://astral.sh/uv/install.sh | sh`
+- **THEN** a `would run:` line shows the download from `https://astral.sh/uv/install.sh` before any install step
 
 #### Scenario: uv missing on Windows
 - **WHEN** `scripts/install.ps1 -DryRun` runs on Windows with no `uv` on PATH and an empty profile folder
-- **THEN** stdout contains the line `would run: powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+- **THEN** a `would run:` line shows the download from `https://astral.sh/uv/install.ps1` before any install step
 
 #### Scenario: uv too old
 - **WHEN** `sh scripts/install.sh --dry-run` runs with uv 0.8.0, installed from PyPI into a temporary folder, first on PATH
@@ -77,7 +112,19 @@ When no uv is found, the scripts SHALL install it with Astral's official install
 - **THEN** `<home>/.local/bin/uv` exists after the run
 
 ### Requirement: Install with a pinned Python
-On first install the scripts SHALL run `uv tool install --python 3.14 openlinx`. With `--package <spec>` they SHALL run `uv tool install --python 3.14 --reinstall <spec>` instead. The tool therefore always runs on Python 3.14, whichever Python versions are present, and uv downloads Python 3.14 when it is missing.
+
+**In short:** Install the selected release on Python 3.14.
+
+The release scripts SHALL install the exact package version of their tag.
+For `v0.1.0rc1` the default command SHALL be
+`uv tool install --python 3.14 openlinx==0.1.0rc1`. An explicit
+`--package <spec>` or `-Package <spec>` SHALL select
+`uv tool install --python 3.14 --reinstall <spec>` instead. A local wheel
+path or pinned requirement SHALL be passed as a single argument.
+
+#### Scenario: Pinned Windows plan
+- **WHEN** `install.ps1 -DryRun` runs in a fresh Windows profile with uv 0.13.4
+- **THEN** stdout contains `would run: uv tool install --python 3.14 openlinx==0.1.0rc1`
 
 #### Scenario: Package spec
 - **WHEN** `sh scripts/install.sh --dry-run --package <wheel>` runs with uv 0.12 on PATH, where `<wheel>` is the path of the locally built wheel
@@ -88,11 +135,31 @@ On first install the scripts SHALL run `uv tool install --python 3.14 openlinx`.
 - **THEN** the exit code is 0, and `linx --version`, run from uv's tool bin folder, prints the version of `<wheel>`
 
 ### Requirement: Re-running upgrades
-When uv lists OpenLinx as an installed tool and `--package` is not given, the scripts SHALL run `uv tool upgrade openlinx`. With `--package` they SHALL reinstall from that spec. Either way, they SHALL print `linx <old> -> <new>` when the version changed, and `linx is already up to date` when it did not. Running the scripts again SHALL be safe at any time.
+
+**In short:** A default rerun preserves an equal or newer CLI.
+
+On a default run the scripts SHALL upgrade an older uv-managed CLI to
+the script's version and keep an equal or newer CLI. Version ordering SHALL
+follow PEP 440. If the installed version cannot be ordered, a default run
+SHALL exit 1 with a hint and preserve the installation. An explicit package
+SHALL be reinstalled even if its version matches. Report `linx <old> -> <new>`
+when the version changes and `linx is already up to date` when it does not.
 
 #### Scenario: Upgrade plan
-- **WHEN** `sh scripts/install.sh --dry-run` runs after `<wheel>` was installed as a uv tool
-- **THEN** stdout contains the line `would run: uv tool upgrade openlinx`
+- **WHEN** the default dry run for `0.1.0rc1` finds the uv tool at `0.0.1`
+- **THEN** stdout contains `would run: uv tool install --python 3.14 openlinx==0.1.0rc1`
+
+#### Scenario: Keep a newer CLI
+- **WHEN** the default `0.1.0rc1` installer runs with the uv tool at `0.1.0`
+- **THEN** the original executable still reports `OpenLinx 0.1.0` and no package installation runs
+
+#### Scenario: Windows keeps a later candidate
+- **WHEN** `install.ps1 -NoSkill` for `0.1.0rc1` finds the uv tool at `0.1.0rc2`
+- **THEN** the original `linx.exe --version` still reports `OpenLinx 0.1.0rc2`
+
+#### Scenario: Equal CLI on a default rerun
+- **WHEN** the `0.1.0rc1` installer runs without a package override on an installed `0.1.0rc1`
+- **THEN** stdout contains `linx is already up to date` and no package installation runs
 
 #### Scenario: Upgrade reported
 - **WHEN** a wheel built from the same source with the version set to `0.0.1` is installed first, and `sh scripts/install.sh --no-skill --package <wheel>` then runs
@@ -103,9 +170,16 @@ When uv lists OpenLinx as an installed tool and `--package` is not given, the sc
 - **THEN** the second run exits with code 0, and its stdout contains `linx is already up to date`
 
 ### Requirement: Verification after install
-After installing or upgrading, the scripts SHALL run `linx --version` and `linx doctor --format table`, using the absolute path in uv's tool bin folder, and SHALL show their output.
-- When `linx --version` fails, the scripts SHALL exit with code 1.
-- When `linx doctor` exits non-zero, the scripts SHALL finish the remaining steps and exit with code 10.
+
+**In short:** Check the selected executable and report Doctor failures separately.
+
+After installing, upgrading or keeping the current version, the scripts SHALL run `linx --version` and `linx doctor --format table`, using the absolute path in uv's tool bin folder, and SHALL show their output.
+- When `linx --version` fails or disagrees with the selected package or retained version, the scripts SHALL exit with code 1 before offering the Skill.
+- When `linx doctor` exits non-zero, finish the remaining steps and exit 10 only if those steps succeed. A failed requested Skill install SHALL take precedence and return 1.
+
+#### Scenario: Wrong CLI version
+- **WHEN** the selected package is `openlinx==0.1.0rc1` and the executable in the tool bin folder reports `OpenLinx 0.0.1`
+- **THEN** the installer exits 1 and names both versions before any Skill write
 
 #### Scenario: Verification commands
 - **WHEN** `sh scripts/install.sh --dry-run` runs with uv 0.12 on PATH
@@ -115,18 +189,41 @@ After installing or upgrading, the scripts SHALL run `linx --version` and `linx 
 - **WHEN** `sh scripts/install.sh --no-skill --package <wheel>` runs in a folder whose `openlinx.toml` contains `[store` and nothing else, so `linx doctor` fails its `workspace` check
 - **THEN** the exit code is 10
 
+#### Scenario: Requested Skill fails after Doctor
+- **WHEN** Doctor fails on an invalid Workspace and `--yes` requests a missing Skill whose parent is a regular file
+- **THEN** the installer exits 1 and reports the Skill failure
+
 #### Scenario: Install fails
 - **WHEN** `sh scripts/install.sh --no-skill --package <tmp>/missing.whl` runs and that file does not exist
 - **THEN** the exit code is 1, and stderr contains a line starting with `error:` followed by a line starting with `hint:`
 
 ### Requirement: Offer the Skill to detected agents
+
+**In short:** Install only missing Skills for agents that accepted the offer.
+
 Unless `--no-skill` is given, the scripts SHALL detect two agents:
 - Claude Code: a `~/.claude` folder, or a `claude` command on PATH
 - Codex: a `~/.codex` folder, or a `codex` command on PATH
 
-For each detected agent, they SHALL ask `Install the OpenLinx Skill for <Claude Code|Codex>? [Y/n]`, where Enter means yes, and run `linx skill install --target claude` or `--target codex` for each yes. They SHALL read the answer from the terminal (`/dev/tty` in `install.sh`), not from the piped script.
+The scripts SHALL preserve any existing user Skill destination and leave
+project copies alone. For each missing user Skill, ask
+`Install the OpenLinx Skill for <Claude Code|Codex>? [Y/n]`. Enter means yes.
+Read from the terminal (`/dev/tty` in sh). For each yes, use the verified
+executable to run `linx skill install --target claude` or `--target codex`.
+Never request forced replacement.
 
-With `--yes`, they SHALL install for every detected agent without asking. When no terminal is available and `--yes` is not given, or when no agent is detected, they SHALL print the `linx skill install` command to run later and not ask.
+With `--yes` install missing Skills without prompting. With `--no-skill`
+skip all offers and writes even if `--yes` is present. When no terminal is
+available and `--yes` is absent, or no agent was detected, print the Command
+to run later. A failed requested install SHALL exit 1.
+
+#### Scenario: Preserve an existing Skill
+- **WHEN** `--yes` finds a generated Claude Code Skill stamped `0.1.0rc1` with an edited reference and a missing Codex Skill for a detected Codex
+- **THEN** the entire Claude Code tree is unchanged and the six Codex files match the selected release
+
+#### Scenario: Windows preserves an existing Skill
+- **WHEN** `-Yes` runs with `Test User\.codex` present and an edited `.agents\skills\openlinx\SKILL.md`
+- **THEN** the existing Skill directory remains byte-identical
 
 #### Scenario: Claude Code detected with --yes
 - **WHEN** `sh scripts/install.sh --dry-run --yes` runs with a home folder that holds a `.claude` folder and no `.codex` folder, and with no `claude` or `codex` command on PATH
@@ -150,10 +247,13 @@ With `--yes`, they SHALL install for every detected agent without asking. When n
 
 #### Scenario: Skill installed on a real runner
 - **WHEN** `sh scripts/install.sh --yes --package <wheel>` runs with a home folder that holds a `.claude` folder
-- **THEN** `<home>/.claude/skills/openlinx/SKILL.md` exists after the run
+- **THEN** the six files under `<home>/.claude/skills/openlinx/` match the generated Skill byte for byte
 
 ### Requirement: PATH setup
-When uv's tool bin folder is not on PATH, the scripts SHALL:
+
+**In short:** Explain how to find the CLI in this shell and respect the user's PATH choice.
+
+With `--no-modify-path` or `-NoModifyPath`, startup files and user PATH SHALL stay unchanged even during uv bootstrap. When uv's tool bin folder is missing from PATH, the scripts SHALL
 - run `uv tool update-shell`, unless `--no-modify-path` is given, so that new terminals find `linx`
 - print the one-line command that adds the folder to PATH in the current terminal: `export PATH="<dir>:$PATH"` for POSIX shells, or `$env:Path = "<dir>;$env:Path"` for PowerShell
 
@@ -165,11 +265,18 @@ When uv's tool bin folder is not on PATH, the scripts SHALL:
 - **WHEN** the same dry run adds `--no-modify-path`
 - **THEN** stdout contains no line `would run: uv tool update-shell`, and it does contain `export PATH=`
 
+#### Scenario: Bootstrap respects the PATH option
+- **WHEN** a real install bootstraps uv with `--no-modify-path` or `-NoModifyPath` in a clean profile
+- **THEN** shell startup files and the Windows user PATH retain their original values
+
 #### Scenario: Windows user PATH
 - **WHEN** the Windows smoke test runs with the tool bin folder `<home>\.local\bin` not on PATH
 - **THEN** after the run, the user-level `Path` environment variable contains `<home>\.local\bin`
 
 ### Requirement: No administrator rights
+
+**In short:** All installation changes are scoped to the current user.
+
 The scripts SHALL never request elevation, so they SHALL contain no `sudo`, no `RunAs` and no UAC prompt. They SHALL change only user-scoped locations:
 - folders under the user's home folder: uv, its Python builds and tools, the Skill folders, and shell startup files
 - on Windows, the user-level `Path` variable
@@ -185,6 +292,9 @@ When `install.sh` runs as root, it SHALL warn on stderr: `warning: running as ro
 - **THEN** stderr contains `warning: running as root; OpenLinx will be installed for the root user only`
 
 ### Requirement: Output and exit codes
+
+**In short:** The same steps and exit codes apply to both scripts.
+
 Output SHALL follow these rules:
 - Each step SHALL print one line that starts with `==> `.
 - An error SHALL go to stderr as a line that starts with `error:`, followed by a line that starts with `hint:`.
@@ -192,9 +302,9 @@ Output SHALL follow these rules:
 
 The installers SHALL use their own exit codes, not the CLI's table:
 - 0: installed, and `linx doctor` reported no failed check
-- 1: failed (uv, the package, or `linx --version`)
+- 1: failed (download, uv, package, version verification or requested Skill install)
 - 2: invalid options
-- 10: installed, but `linx doctor` reported a failed check
+- 10: installed, all other requested steps succeeded and `linx doctor` reported a failed check
 
 When a download or install step fails and Codex's `CODEX_SANDBOX_NETWORK_DISABLED` variable is `1`, the hint SHALL explain the fix: approve network access in Codex, or set `network_access = true`. Reading that variable is detection, not a setting.
 
@@ -211,7 +321,17 @@ When a download or install step fails and Codex's `CODEX_SANDBOX_NETWORK_DISABLE
 - **THEN** the exit code is 1, and stderr contains `network_access = true`
 
 ### Requirement: PowerShell sessions stay open
-When `install.ps1` runs inside an existing PowerShell session, through `irm … | iex` or a script block, it SHALL NOT close that session, on success or on failure. Instead it SHALL set `$LASTEXITCODE` to its exit code. When run with `-File` or through the documented `powershell -c` one-liner, it SHALL end with that exit code.
+
+**In short:** The caller can inspect the status and continue working.
+
+When invoked as a script block in either supported PowerShell host, the
+installer SHALL leave the caller open and set `$LASTEXITCODE` on success
+and failure. `-File` SHALL return the same process exit code. A child
+`-Command` example SHALL explicitly propagate `exit $LASTEXITCODE`.
+
+#### Scenario: Child status in PowerShell
+- **WHEN** a child invokes the script block with `-Bogus` and then `exit $LASTEXITCODE`
+- **THEN** the process exits 2 in Windows PowerShell 5.1 and PowerShell 7
 
 #### Scenario: Session survives a dry run
 - **WHEN** `& ([scriptblock]::Create((Get-Content -Raw scripts/install.ps1))) -DryRun; Write-Output 'after'` runs in one Windows PowerShell 5.1 session
@@ -226,6 +346,9 @@ When `install.ps1` runs inside an existing PowerShell session, through `irm … 
 - **THEN** the exit code is 0, and stdout contains the line `would run: linx skill install --target claude`
 
 ### Requirement: Uninstall instructions
+
+**In short:** Help explains how to remove the tool and preserve Crawl data.
+
 `--help` / `-Help` and `docs/installation.md` SHALL explain how to uninstall:
 - run `uv tool uninstall openlinx`
 - delete the Skill folders `~/.claude/skills/openlinx` and `~/.agents/skills/openlinx`, and any project copies. On Windows these are `%USERPROFILE%\.claude\skills\openlinx` and `%USERPROFILE%\.agents\skills\openlinx`.
@@ -241,110 +364,119 @@ When `install.ps1` runs inside an existing PowerShell session, through `irm … 
 - **THEN** stdout contains `uv tool uninstall openlinx` and `%USERPROFILE%\.claude\skills\openlinx`
 
 ### Requirement: Developer install
-`docs/installation.md` SHALL document installing without the scripts. Both forms SHALL pin Python 3.14:
-- `uv tool install --python 3.14 openlinx`
-- pipx:
-  - `pipx install --python python3.14 openlinx` on macOS and Linux
-  - `pipx install --python 3.14 openlinx` on Windows, through the `py` launcher
+
+**In short:** The guide gives pinned uv and pipx commands.
+
+The installation guide SHALL reproduce the [developer install](../../../085-add-release/specs/release/spec.md)
+with Python 3.14 and spell out the pipx interpreter requirement.
 
 #### Scenario: Developer install documented
-- **WHEN** `docs/installation.md` is read
-- **THEN** it contains `uv tool install --python 3.14 openlinx`, `pipx install --python python3.14 openlinx` and `pipx install --python 3.14 openlinx`
+- **WHEN** the `0.1.0rc1` installation guide is read
+- **THEN** it includes `uv tool install --python 3.14 'openlinx==0.1.0rc1'` and `pipx install --python 3.14 'openlinx==0.1.0rc1'`
 
 ### Requirement: Hosting
-Each GitHub release SHALL carry `install.sh` and `install.ps1` as assets, taken from the tagged commit's `scripts/` folder. As a result:
-- `https://github.com/OWNER/REPO/releases/latest/download/install.sh` always serves the latest released script.
-- `…/releases/download/v<version>/install.sh` serves a fixed version.
 
-The documented one-liners SHALL use the `latest/download` URLs. The scripts SHALL also be reachable as raw files on the default branch.
+**In short:** The release tag selects both downloads.
+
+GitHub SHALL serve both scripts from the release for their exact package
+version. Documentation and the generated Skill SHALL name that tag.
 
 #### Scenario: Documented one-liners
-- **WHEN** `docs/installation.md` is read
-- **THEN** it contains `https://github.com/OWNER/REPO/releases/latest/download/install.sh` and `https://github.com/OWNER/REPO/releases/latest/download/install.ps1`
+- **WHEN** `docs/installation.md` and the installed Skill for `0.1.0rc1` are read
+- **THEN** each names `https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.sh` and `https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.ps1`
 
 #### Scenario: Scripts are release assets
-- **WHEN** `.github/workflows/release.yml` is parsed
-- **THEN** the release job uploads `scripts/install.sh` and `scripts/install.ps1` under the asset names `install.sh` and `install.ps1`
+- **WHEN** the checked GitHub draft for `v0.1.0rc1` is inspected
+- **THEN** `install.sh` and `install.ps1` match the files under `scripts/` in the verified commit byte for byte
 
 ### Requirement: Release gates
-`python scripts/release_check.py <tag>` SHALL exit 0 only when all of these hold:
-- the tag is `v` followed by the package version
-- `scripts/generate_skill.py`, run into a temporary folder, produces files byte-identical to `skills/openlinx/`, with no extra or missing files
-- the `version` in `.claude-plugin/plugin.json` equals the package version
 
-Otherwise it SHALL exit 1 and name each failed gate. When it passes, it SHALL print a JSON object `{"version": <package version>, "prerelease": <true when the version has a PEP 440 pre-release or dev segment>}` on stdout.
+**In short:** Check the version pins and a deterministic list of payload hashes.
 
-#### Scenario: Tag must match the package version
-- **WHEN** `python scripts/release_check.py v0.1.0` runs in a checkout whose package version is `0.1.1`
-- **THEN** the exit code is 1, and stderr contains `tag v0.1.0 does not match package version 0.1.1`
+The [release checks](../../../085-add-release/specs/release/spec.md) SHALL
+also reject either script if its default version differs from the package.
+The release SHALL include `SHA256SUMS` in UTF-8 with LF endings. Each line
+SHALL contain the lowercase SHA-256, two spaces, the basename and one LF.
+List each of the four payloads once in ascending filename order.
 
-#### Scenario: Stale Skill copy blocks the release
-- **WHEN** `skills/openlinx/SKILL.md` has one byte changed and `python scripts/release_check.py v<version>` runs
-- **THEN** the exit code is 1, and stderr contains `skills/openlinx/SKILL.md`
+#### Scenario: Installer version differs
+- **WHEN** either script selects `0.1.0rc2` in the `v0.1.0rc1` build
+- **THEN** verification fails before handoff and names the script and both versions
 
-#### Scenario: Plugin version must match
-- **WHEN** `.claude-plugin/plugin.json` has `version` `0.0.9`, the package version is `0.1.0`, and `python scripts/release_check.py v0.1.0` runs
-- **THEN** the exit code is 1, and stderr contains `plugin.json`
-
-#### Scenario: Pre-release detection
-- **WHEN** `python scripts/release_check.py v0.2.0rc1` passes in a checkout whose package version is `0.2.0rc1`
-- **THEN** stdout is `{"version": "0.2.0rc1", "prerelease": true}`
+#### Scenario: Checksums cover exactly four payloads
+- **WHEN** the checksums for `v0.1.0rc1` are checked against the release bundle
+- **THEN** the four matching lines name `install.ps1`, `install.sh`, `openlinx-0.1.0rc1-py3-none-any.whl` and `openlinx-0.1.0rc1.tar.gz` in that order
 
 ### Requirement: Release workflow
-`.github/workflows/release.yml` SHALL run on pushes of tags that match `v*`, with jobs in this order:
 
-| Job | What it does |
-|---|---|
-| `verify` | `scripts/release_check.py` and the test suite |
-| `build` | `uv build` (wheel and sdist) and a `SHA256SUMS` file |
-| `smoke` | the installer smoke tests with the built wheel |
-| `publish` | PyPI trusted publishing, in the `pypi` environment with `id-token: write` and no stored API token |
-| `release` | a GitHub release with the wheel, the sdist, `install.sh`, `install.ps1` and `SHA256SUMS`, marked as a pre-release when `release_check.py` reports `prerelease: true` |
+**In short:** Every required native run gates both publication steps.
 
-A failure before `publish` SHALL leave nothing published.
-
-#### Scenario: Tag trigger
-- **WHEN** `.github/workflows/release.yml` is parsed
-- **THEN** `on.push.tags` is `["v*"]`
+The existing tag workflow SHALL require all three direct wheel checks
+and all four installer checks on the same wheel before PyPI. The GitHub
+release SHALL require successful PyPI publication. Only the optional check
+of already public installation URLs may be non-blocking. A TestPyPI
+rehearsal SHALL be isolated from production credentials and destinations.
+Disable the production publication workflow in the rehearsal fork before
+any tag push. A post-release check SHALL start without an installed CLI
+and verify the executable created by that run.
 
 #### Scenario: Job order
-- **WHEN** the workflow is parsed
-- **THEN** `publish` needs `verify`, `build` and `smoke`, and `release` needs `publish`
+- **WHEN** only the PowerShell 5.1 installer fails and the other six checks pass
+- **THEN** neither `pypi` nor `github-release` runs
 
-#### Scenario: Trusted publishing only
-- **WHEN** the workflow is parsed
-- **THEN** the `publish` job has `permissions.id-token` `write` and `environment` `pypi`, and no step of any job references a secret whose name contains `PYPI`
+#### Scenario: Pre-release detection
+- **WHEN** GitHub publication prepares a release for `v0.1.0rc1`
+- **THEN** the release has `prerelease` set to `true`
+
+#### Scenario: Rehearsal stays separate
+- **WHEN** the production triggers and the TestPyPI rehearsal instructions are inspected
+- **THEN** production accepts only `v*` tag pushes and the rehearsal has no production upload path
+
+#### Scenario: Published commands select the tag
+- **WHEN** the post-release check runs in fresh profiles without an existing CLI for `v0.1.0rc1` on all three systems
+- **THEN** it verifies `OpenLinx 0.1.0rc1` from the exact published URLs with Skill installation disabled
 
 ### Requirement: Installer smoke tests
-The `smoke` job SHALL run each install script with `--yes --package <built wheel>` on these runners:
-- `ubuntu-latest` (`sh`)
-- `macos-latest` (`sh`)
-- `windows-latest`, once under Windows PowerShell 5.1 and once under PowerShell 7
 
-On each runner, uv SHALL be absent from PATH, and the home folder SHALL be a new temporary folder that holds a `.claude` folder. On Windows, that folder's path contains a space, and uv's tool, bin, Python and cache folders are set inside it. Each run SHALL check that the script exits with code 0 and that `linx --version` prints the tag's version.
+**In short:** Exercise both scripts in four fresh native environments.
+
+Each run SHALL start with a new home containing `.claude`, no discoverable
+uv and the same verified wheel and scripts. Each smoke run SHALL execute
+the downloaded and verified script in `release-bundle` with the wheel
+from that bundle. On Windows the profile path
+SHALL contain a space. The uv install, tool, bin, Python and cache folders
+SHALL all be inside that profile. Each result SHALL identify the input wheel
+by SHA-256 and verify exit 0, the actual installed version, successful Doctor
+and all six installed Claude Code Skill files against the verified copy.
+
+#### Scenario: Broken wheel in installer CI
+- **WHEN** the pull request installation job receives a truncated wheel
+- **THEN** the job fails before reporting an installation success
 
 #### Scenario: Fresh Linux
-- **WHEN** the smoke job runs `sh scripts/install.sh --yes --package <wheel>` on `ubuntu-latest`
+- **WHEN** the smoke job runs `sh release-bundle/install.sh --yes --package <wheel>` on `ubuntu-latest`
 - **THEN** the exit code is 0, and `<home>/.local/bin/linx --version` prints the tag's version
 
 #### Scenario: Fresh macOS
-- **WHEN** the smoke job runs `sh scripts/install.sh --yes --package <wheel>` on `macos-latest`
+- **WHEN** the smoke job runs `sh release-bundle/install.sh --yes --package <wheel>` on `macos-latest`
 - **THEN** the exit code is 0, and `<home>/.local/bin/linx --version` prints the tag's version
 
 #### Scenario: Fresh Windows PowerShell 5.1
-- **WHEN** the smoke job runs `powershell -ExecutionPolicy ByPass -File scripts\install.ps1 -Yes -Package <wheel>` on `windows-latest`, with the home folder `<tmp>\Test User`
+- **WHEN** the smoke job runs `powershell -ExecutionPolicy ByPass -File release-bundle\install.ps1 -Yes -Package <wheel>` on `windows-latest`, with the home folder `<tmp>\Test User`
 - **THEN** the exit code is 0, and `<tmp>\Test User\.local\bin\linx.exe --version` prints the tag's version
 
 #### Scenario: Fresh Windows PowerShell 7
-- **WHEN** the smoke job runs `pwsh -File scripts\install.ps1 -Yes -Package <wheel>` on `windows-latest`, with the home folder `<tmp>\Test User`
+- **WHEN** the smoke job runs `pwsh -File release-bundle\install.ps1 -Yes -Package <wheel>` on `windows-latest`, with the home folder `<tmp>\Test User`
 - **THEN** the exit code is 0, and `<tmp>\Test User\.local\bin\linx.exe --version` prints the tag's version
 
 ### Requirement: Supported Python range
-The package SHALL declare `requires-python = ">=3.12,<3.15"` and classifiers for Python 3.12, 3.13 and 3.14. Both install scripts SHALL declare the Python version they pass to `--python` as `3.14`. That version SHALL satisfy `requires-python`. `docs/installation.md` SHALL explain two reasons for the pin:
-- uv issue #14110
-- the missing Python 3.15 wheels for aiohttp, selectolax, msgspec and zstandard
 
-It SHALL also say that the pin will be raised when those wheels ship.
+**In short:** The selected interpreter must be within the package's tested range.
+
+The package SHALL declare `requires-python = ">=3.12,<3.15"` and classifiers
+for Python 3.12, 3.13 and 3.14. Both scripts SHALL pass the Python line
+from `.python-version`, currently `3.14`. The guide SHALL explain the pin
+using the supported range and the interpreter exercised in release checks.
 
 #### Scenario: Pins agree
 - **WHEN** `requires-python` from `pyproject.toml` and the Python version declared in both install scripts are read
@@ -356,4 +488,4 @@ It SHALL also say that the pin will be raised when those wheels ship.
 
 #### Scenario: Pin explained
 - **WHEN** `docs/installation.md` is read
-- **THEN** it contains `#14110` and the names aiohttp, selectolax, msgspec and zstandard
+- **THEN** it names Python 3.14 as the release check interpreter within `>=3.12,<3.15`

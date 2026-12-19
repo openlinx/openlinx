@@ -52,7 +52,14 @@ Every task is one red → green slice and one commit whose message names its sce
 ## 3. SKILL.md: frontmatter, install and workflows
 
 - [x] 3.1 Drive "Frontmatter fields" and "Description names the trigger topics" (CLI seam). This is a trivial pair: both parse the same frontmatter. Keep the description at 1024 characters or fewer.
-- [ ] 3.2 (v0.2) Drive "One-liners for every OS" (CLI seam).
+- [ ] 3.2 (v0.1) Drive "One-liners for every OS (v0.1)", "Stamp selects another
+  candidate", "Newer uv tool outside PATH" and "Newer CLI leaves the Skill
+  in place" at the CLI seam with 100.
+  Read the installed `## Install` section. Extend the consent check from 3.3
+  to cover the PATH notice and consent before any download or install command.
+  Check the uv pin, tagged URLs and both pairs of unattended options. At
+  seam 8 compare with the tested commands from 100. Regenerate the repository
+  copy in the release commit and run `scripts/release.py verify-skill`.
 - [x] 3.3 Drive "Ask before installing" (CLI seam).
 - [x] 3.4 Drive "Quick check order" (CLI seam).
 - [ ] 3.4a (v0.2) Drive "Quick check starts with a dry run" (CLI seam).
@@ -131,7 +138,7 @@ Every task is one red → green slice and one commit whose message names its sce
 - [ ] 7.7 (v0.2) Drive "Copy and plugin share one version" (install-and-packaging seam).
 - [ ] 7.8 (085 release gate) Drive "Copy matches the generator at a release tag" (install-and-packaging seam) with a test marked `release`, which the release workflow of `085-add-release` runs. Check it on a commit whose copy was just regenerated, and again after changing one byte of the copy, when it must fail.
 - [ ] 7.9 (v0.2) Docs: write README sections for the Claude Code plugin (`claude plugin marketplace add OWNER/REPO`, `claude plugin install openlinx@openlinx`), the Codex plugin (`codex plugin marketplace add OWNER/REPO`) and other agents (`npx skills add OWNER/REPO --skill openlinx`). Check each by hand against a local clone and record the results in the PR.
-- [ ] 7.10 (085 release docs) Docs: in `RELEASING.md`, add the release-commit steps: run `scripts/generate_skill.py skills/openlinx` and bump `plugin.json`.
+- [ ] 7.10 (085 release docs) Document `scripts/generate_skill.py skills/openlinx` and `scripts/release.py verify-skill` in `docs/releasing.md`. Defer the plugin version step to the v0.2 marketplace release.
 - [ ] 7.11 Review: run the code-review skill on group 7's commits, then refactor with the whole suite green.
 
 ## 8. `linx doctor` framework and local checks

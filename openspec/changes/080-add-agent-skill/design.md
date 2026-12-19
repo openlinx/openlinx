@@ -54,17 +54,23 @@ Alternatives considered:
 - *A `linx skill generate` Command.* The maintainer decided against it on 2026-09-27. Generating into an arbitrary folder is a developer need, not a user one, and it would widen the Command surface that the Skill itself must document.
 - *Static Markdown shipped in the wheel.* It would drift from the Commands.
 
-### D2. Jinja2 Markdown templates with fixed placeholders
-- Templates live in `src/openlinx/skill/templates/` and render with `StrictUndefined`, no autoescaping (the output is Markdown) and sorted inputs.
-- A single constants module holds:
-  - the CLI name, the package name and the Skill name
-  - the `OWNER/REPO` placeholder
-  - the install one-liners
-  - the Hand-off threshold of 5,000
+### D2. Render the install commands from the Skill stamp
 
-  When the product name is chosen, that one module is edited and the Skill is regenerated.
-- This change owns the one-liners' text, and `100-add-installers` must serve scripts at those URLs that accept `--yes --no-skill` and `-Yes -NoSkill`.
-- *Alternative:* `string.Template`. It uses `$` placeholders, which collide with the `$HOME` and `$env:Path` shell examples.
+**In short:** One version determines the uv package and both release URLs.
+
+Keep the CLI, package and Skill names and the repository URL in
+`openlinx.naming`. Supply them to the Jinja2 templates alongside the same
+version used for the stamp. Render with `StrictUndefined`, no HTML escaping
+and sorted inputs. A second version constant or a floating URL could send
+the agent to a different CLI during a pre-release.
+
+The [installation contract](../100-add-installers/specs/installation/spec.md)
+supplies the script defaults and download checks. The Skill asks before any
+download or installation, then adds `--yes --no-skill` or `-Yes -NoSkill`
+to skip its own installation. Keep the default version protection by
+omitting the explicit package override in these commands. A newer CLI
+calls for offering a Skill update in the same target and scope. Reinstalling
+without consent can discard local edits.
 
 ### D3. The stamp lives in the SKILL.md frontmatter `metadata`
 `metadata: {generator: openlinx, version: "X.Y.Z"}` is part of the open Agent Skills format, and it travels with every install channel: `skill install`, plugins, `npx skills add` and manual copies.
@@ -100,13 +106,13 @@ A cleanup failure after the commit is exceptional. The target retains `installed
 
 ### D7. The repository copy changes only in release commits
 The plugin marketplace and `npx skills add` read the default branch. If the copy were regenerated on every pull request, `main` would describe Commands that are not on PyPI yet.
-- The release commit regenerates `skills/openlinx/` and bumps `.claude-plugin/plugin.json`.
+- The release commit regenerates `skills/openlinx/`. Updating the plugin version starts with the v0.2 marketplace manifests.
 - The release workflow of `085-add-release` regenerates into a temporary folder with `scripts/generate_skill.py`, and fails if the committed copy differs.
 - A `.gitattributes` line `skills/** text eol=lf` keeps Windows checkouts byte-identical.
 
-### D8. Plugin manifests
+### D8. Plugin manifests in v0.2
 - `plugin.json` carries `version`. `marketplace.json` leaves `version` out of its entry, so it is maintained in one place.
-- The plugin ships without `.mcp.json` in v0.1. `090-add-mcp-server` adds it at the plugin root in v0.1.1.
+- The MCP configuration belongs to `090-add-mcp-server`. The v0.1 release checks only the generated Skill copy.
 - *Alternative:* a `plugin/` subfolder as the source. It would hide `src/` from the plugin cache, but it moves the Skill away from the standard `skills/` path that `npx skills add` expects.
 
 ### D9. Naming: "guardrails", not "rules"
