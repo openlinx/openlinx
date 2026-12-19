@@ -6,11 +6,12 @@ import re
 import shutil
 import subprocess
 import sys
-from importlib.metadata import requires
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
-from packaging.requirements import Requirement
+from packaging.metadata import Metadata
+from packaging.utils import canonicalize_name
 
 from tests.support.installer import run_sh
 from tests.support.proxy import ForwardProxy
@@ -171,7 +172,15 @@ def test_codex_hint_when_uv_cannot_resolve_dependencies(
         re.I,
     )
     assert unavailable, uv_error
-    assert unavailable[1] in {Requirement(dep).name for dep in requires("openlinx") or ()}
+    with ZipFile(wheel) as archive:
+        (path,) = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+        metadata = Metadata.from_email(archive.read(path))
+    # offline_install exposes this same Python 3.14 interpreter to uv.
+    assert canonicalize_name(unavailable[1]) in {
+        canonicalize_name(dep.name)
+        for dep in metadata.requires_dist or ()
+        if dep.marker is None or dep.marker.evaluate()
+    }
     assert re.fullmatch(
         r"error: (?:OpenLinx installation failed|failed to install OpenLinx)\.?", error, re.I
     )
