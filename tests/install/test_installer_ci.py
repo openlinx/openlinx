@@ -72,9 +72,17 @@ def test_posix_install_job_checks_the_script_and_runs_the_install_tests(
     assert env["OPENLINX_TEST_UV_OLD"] == "${{ runner.temp }}/old/bin/uv"
     assert env["OPENLINX_TEST_WHEELHOUSE"] == "${{ runner.temp }}/wheels"
     assert env["OPENLINX_TEST_LIVE_DOCTOR"] == "${{ runner.os == 'macOS' && '1' || '0' }}"
+    assert env["OPENLINX_TEST_UV_BOOTSTRAP"] == "1"
 
 
-@pytest.mark.parametrize("required", ["test_successful_install", "test_step_lines"])
+_REQUIRED_INSTALLS = {
+    "test_successful_install": "test_sh_install",
+    "test_step_lines": "test_sh_install",
+    "test_uv_installed_into_the_home_folder": "test_sh_bootstrap",
+}
+
+
+@pytest.mark.parametrize("required", list(_REQUIRED_INSTALLS))
 @pytest.mark.parametrize(
     ("outcome", "exit_code"),
     [("", 0), ("<skipped/>", 1), (None, 1)],
@@ -85,9 +93,9 @@ def test_posix_ci_requires_a_successful_install_result(
 ) -> None:
     report = tmp_path / "pytest-install-posix.xml"
     cases = "".join(
-        f'<testcase classname="tests.install.test_sh_install" name="{name}">'
+        f'<testcase classname="tests.install.{module}" name="{name}">'
         f"{outcome if name == required else ''}</testcase>"
-        for name in ("test_successful_install", "test_step_lines")
+        for name, module in _REQUIRED_INSTALLS.items()
         if name != required or outcome is not None
     )
     report.write_text(

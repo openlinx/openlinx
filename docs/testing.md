@@ -151,8 +151,8 @@ Release tests build offline from a temporary checkout using the exact `uv-build`
 `uv sync --locked` and an empty uv cache. Publication tests use a real local Git
 origin and a recording GitHub destination that checks the bytes it receives.
 
-The POSIX installer tests build local wheels with the locked backend and run
-offline. To repeat the version checks on Linux or macOS, prepare real uv
+The default POSIX installer tests build local wheels with the locked backend
+and run offline. To repeat the version checks on Linux or macOS, prepare real uv
 binaries in an empty temporary directory outside the checkout. Without
 `OPENLINX_TEST_UV_OLD`, pytest skips the uv 0.8.0 check.
 
@@ -246,9 +246,15 @@ TMPDIR="$install_tmp" OPENLINX_TEST_WHEELHOUSE=/path/to/wheels \
     uv run --locked --python 3.14 pytest tests/install --no-cov
 ```
 
-The POSIX installer currently takes a local OpenLinx wheel and a supported
-uv already installed. Use `--no-skill` to skip Skills or `--yes` to install
-missing user Skills for detected agents. The failure test places a file at
+The dedicated POSIX job also sets `OPENLINX_TEST_UV_BOOTSTRAP=1`. Add it
+to the command above to exercise the live Astral download. The test starts
+with no uv on PATH or in the temporary home. It verifies the new uv and
+the CLI in that profile, runs Doctor and checks the exit code. The job
+rejects a missing or skipped bootstrap result. The OpenLinx wheel and its
+dependencies still come from local files.
+
+Use `--no-skill` to skip Skills or `--yes` to install missing user
+Skills for detected agents. The failure test places a file at
 `~/.claude/skills` in the temporary profile. Even after Doctor reports an
 invalid Workspace, the requested Skill is attempted. Its write failure
 takes precedence over the Doctor result and leaves that file intact.

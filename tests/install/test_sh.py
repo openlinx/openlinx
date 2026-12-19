@@ -617,3 +617,59 @@ def test_plan_quotes_shell_characters_in_package(with_uv: dict[str, str]) -> Non
     )
     assert parsed.stdout.splitlines() == [package]
     assert not parsed.stderr
+
+
+@pytest.mark.parametrize("destination", ["cargo", "receipt"])
+def test_unsafe_bootstrap_destination_stops_before_download(
+    installer_env: dict[str, str],
+    isolated_home: Path,
+    tmp_path: Path,
+    wheel: Path,
+    destination: str,
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    startup = isolated_home / ".bashrc"
+    startup.write_bytes(b"# preserve me\n")
+    if destination == "cargo":
+        cargo = isolated_home / ".cargo"
+        cargo.mkdir()
+        (cargo / "bin").symlink_to(outside, target_is_directory=True)
+        installer_env["UV_INSTALL_DIR"] = str(cargo)
+    else:
+        config = isolated_home / ".config/uv"
+        config.mkdir(parents=True)
+        (config / "uv-receipt.json").symlink_to(startup)
+    assert shutil.which("curl", path=installer_env["PATH"]) is None
+    before = profile_tree(tmp_path)
+
+    plan = run_sh(installer_env, "--dry-run", "--no-modify-path")
+    result = run_sh(installer_env, "--no-modify-path", "--yes", "--package", str(wheel))
+
+    assert plan.returncode == 0, (plan.stdout, plan.stderr)
+    assert "error:" in plan.stdout
+    assert "hint:" in plan.stdout
+    assert "astral.sh" not in plan.stdout
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert result.stdout == ""
+    assert re.search(r"^error: .+\nhint: .+", result.stderr)
+    assert profile_tree(tmp_path) == before
+
+
+def test_reuse_uv_in_the_data_home_sibling_bin(
+    installer_env: dict[str, str], isolated_home: Path, uv_bin: Path
+) -> None:
+    installer_env.pop("UV_INSTALL_DIR")
+    installer_env["XDG_DATA_HOME"] = str(isolated_home / "alt/share")
+    bin_dir = isolated_home / "alt/bin"
+    bin_dir.mkdir(parents=True)
+    shutil.copy2(uv_bin / "uv", bin_dir / "uv")
+    assert shutil.which("uv", path=installer_env["PATH"]) is None
+    before = profile_tree(isolated_home)
+
+    plan = run_sh(installer_env, "--dry-run")
+
+    assert plan.returncode == 0, (plan.stdout, plan.stderr)
+    assert "astral.sh" not in plan.stdout
+    assert "would run: uv tool install --python 3.14 openlinx==0.1.0rc1" in plan.stdout.splitlines()
+    assert profile_tree(isolated_home) == before

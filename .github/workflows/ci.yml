@@ -130,6 +130,7 @@ jobs:
 
       - name: Exercise the installer in fresh profiles
         env:
+          OPENLINX_TEST_UV_BOOTSTRAP: "1"
           OPENLINX_TEST_UV_OLD: ${{ runner.temp }}/old/bin/uv
           OPENLINX_TEST_WHEELHOUSE: ${{ runner.temp }}/wheels
           OPENLINX_TEST_LIVE_DOCTOR: ${{ runner.os == 'macOS' && '1' || '0' }}
@@ -140,9 +141,14 @@ jobs:
           from xml.etree import ElementTree
 
           report = ElementTree.parse(argv[1])
-          for name in ("test_successful_install", "test_step_lines"):
+          required = {
+              "test_successful_install": "test_sh_install",
+              "test_step_lines": "test_sh_install",
+              "test_uv_installed_into_the_home_folder": "test_sh_bootstrap",
+          }
+          for name, module in required.items():
               cases = report.findall(
-                  ".//testcase[@classname='tests.install.test_sh_install']"
+                  f".//testcase[@classname='tests.install.{module}']"
                   f"[@name='{name}']"
               )
               if len(cases) != 1 or any(

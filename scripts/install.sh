@@ -174,16 +174,11 @@ offer_skills() {
 }
 
 UV_INSTALLER=https://astral.sh/uv/install.sh
-uv=$(find_uv) || uv=
 action=install
 print_plan() {
     if [ -z "$uv" ]; then
-        prefix=
-        if [ "$modify_path" = no ]; then
-            prefix='UV_NO_MODIFY_PATH=1 '
-        fi
-        printf "would run: s=\$(curl -fsSL %s) && [ -n \"\$s\" ] && %ssh -c \"\$s\" sh\n" \
-            "$UV_INSTALLER" "$prefix"
+        printf "would run: s=\$(curl -fsSL %s) && [ -n \"\$s\" ] && UV_NO_MODIFY_PATH=1 sh -c \"\$s\" sh\n" \
+            "$UV_INSTALLER"
     fi
     prepare_tool_path
     if [ -n "$uv" ] && ! uv_supported; then
@@ -234,7 +229,7 @@ check_destination() {
         "choose a folder under your home directory for $1"
 }
 
-startup_file_in_home() (
+file_in_home() (
     file=$(absolute_path "$1")
     hops=0
     while [ -L "$file" ]; do
@@ -288,7 +283,7 @@ check_startup_files() {
         'pass --no-modify-path' ;;
     esac
     for file do
-        if ! startup_file_in_home "$file"; then
+        if ! file_in_home "$file"; then
             # Keep the diagnostic on one line even when a startup directory contains LF.
             case "$file" in
                 *'
@@ -305,7 +300,7 @@ prepare_tool_path() {
         bin=$("$uv" tool dir --bin) ||
             fail 'cannot find the tool bin directory' 'check uv tool dir --bin'
     else
-        bin=${UV_TOOL_BIN_DIR:-${XDG_BIN_HOME:-"$HOME/.local/bin"}}
+        bin=${UV_TOOL_BIN_DIR:-$user_bin}
     fi
     bin=$(absolute_path "$bin")
     case "$bin" in
@@ -313,8 +308,6 @@ prepare_tool_path() {
             report_blocker 'a colon separates entries in PATH, so the uv tool bin cannot contain one' \
                 'set UV_TOOL_BIN_DIR to a full path under HOME without a colon and rerun' ;;
     esac
-    profile=$(CDPATH='' cd -P "$HOME" && pwd -P) ||
-        report_blocker 'cannot resolve HOME' 'check your home directory'
     check_destination UV_TOOL_BIN_DIR "$bin"
     if [ "$modify_path" = yes ] && ! tool_bin_on_path; then
         check_startup_files
@@ -325,14 +318,86 @@ prepare_tool_dir() {
     if [ -n "$uv" ]; then
         tools=$("$uv" tool dir) || fail 'cannot find the tool directory' 'check uv tool dir'
     else
-        # A bootstrap plan can still find tools left by a previous uv installation.
-        case ${XDG_DATA_HOME:-} in
-            /*) data=$XDG_DATA_HOME ;;
-            *) data=$HOME/.local/share ;;
-        esac
         tools=${UV_TOOL_DIR:-"$data/uv/tools"}
     fi
+    check_destination UV_TOOL_DIR "$tools"
     check_destination UV_TOOL_DIR "$tools/openlinx"
+}
+
+check_install_destinations() {
+    prepare_tool_path
+    prepare_tool_dir
+    if [ -n "$uv" ]; then
+        python_dir=$("$uv" python dir) || fail 'cannot find the Python directory' 'check uv python dir'
+        cache=$("$uv" cache dir) || fail 'cannot find the cache directory' 'check uv cache dir'
+    else
+        python_dir=${UV_PYTHON_INSTALL_DIR:-$data/uv/python}
+        case ${XDG_CACHE_HOME:-} in
+            /*) cache=$XDG_CACHE_HOME/uv ;;
+            *) cache=$HOME/.cache/uv ;;
+        esac
+        cache=${UV_CACHE_DIR:-$cache}
+    fi
+    check_destination UV_PYTHON_INSTALL_DIR "$python_dir"
+    check_destination UV_CACHE_DIR "$cache"
+    if [ -n "${UV_PYTHON_BIN_DIR:-}" ]; then
+        check_destination UV_PYTHON_BIN_DIR "$UV_PYTHON_BIN_DIR"
+    fi
+}
+
+prepare_bootstrap() {
+    # XDG_DATA_HOME supplies the sibling bin directory when XDG_BIN_HOME is unset.
+    case ${XDG_DATA_HOME:-} in
+        /*) data=$XDG_DATA_HOME ;;
+        *) data=$HOME/.local/share ;;
+    esac
+    while [ "$data" != "${data%/}" ]; do data=${data%/}; done
+    user_bin=${XDG_BIN_HOME:-"${data%/*}/bin"}
+    forced=${UV_INSTALL_DIR:-${CARGO_DIST_FORCE_INSTALL_DIR:-${UV_UNMANAGED_INSTALL:-}}}
+    uv_prefix=$(absolute_path "${forced:-$user_bin}")
+    uv_dir=$uv_prefix
+    # Astral appends bin when the explicit prefix matches its Cargo home.
+    if [ "$uv_prefix" = "${CARGO_HOME:-$profile/.cargo}" ]; then
+        uv_dir=$uv_prefix/bin
+    fi
+
+    check_destination UV_INSTALL_DIR "$uv_dir"
+    file_in_home "$uv_dir/uv" || report_blocker 'cannot safely install uv in the user profile' \
+        'check the uv executable in the installation directory'
+    # Only after the usual lookup, check where a download would replace an existing uv.
+    if [ -f "$uv_dir/uv" ] && [ -x "$uv_dir/uv" ]; then
+        uv=$uv_dir/uv
+        return 0
+    fi
+    file_in_home "$uv_dir/uvx" || report_blocker 'cannot safely install uvx in the user profile' \
+        'check the uvx executable in the installation directory'
+    config=$(absolute_path "${XDG_CONFIG_HOME:-$HOME/.config}")
+    if [ -z "${UV_UNMANAGED_INSTALL:-}" ] && [ "${UV_DISABLE_UPDATE:-0}" != 1 ]; then
+        check_destination XDG_CONFIG_HOME "$config/uv"
+        # Astral redirects output to the receipt, following even a link to a startup file.
+        receipt=$config/uv/uv-receipt.json
+        if [ -L "$receipt" ] || ! file_in_home "$receipt"; then
+            report_blocker 'cannot safely write the uv receipt within the user profile' \
+                'check uv/uv-receipt.json under XDG_CONFIG_HOME or ~/.config'
+        fi
+    fi
+}
+
+bootstrap_uv() {
+    check_install_destinations
+    step 'Install uv'
+    installer=$(curl -fsSL "$UV_INSTALLER") && [ -n "$installer" ] ||
+        install_failed 'uv installer download failed or was empty' "check access to $UV_INSTALLER"
+    # Only the later update-shell step may edit the validated startup files.
+    HOME="$profile" UV_INSTALL_DIR="$uv_prefix" XDG_CONFIG_HOME="$config" UV_NO_MODIFY_PATH=1 \
+        sh -c "$installer" sh </dev/null ||
+        install_failed 'uv installation failed' "check access to $uv_dir and $UV_INSTALLER"
+
+    uv=$uv_dir/uv
+    check_destination UV_INSTALL_DIR "$uv_dir"
+    if [ ! -f "$uv" ] || [ ! -x "$uv" ] || ! file_in_home "$uv"; then
+        install_failed 'cannot verify the installed uv executable' "check $uv"
+    fi
 }
 
 # Even offline, uv tool list runs each tool's Python with site hooks enabled.
@@ -415,6 +480,14 @@ step() {
     printf '==> %s\n' "$1"
 }
 
+profile=$(CDPATH='' cd -P "$HOME" && pwd -P) ||
+    report_blocker 'cannot resolve HOME' 'check your home directory'
+if uv=$(find_uv); then
+    uv=$(absolute_path "$uv")
+else
+    uv=
+    prepare_bootstrap
+fi
 if [ "$dry_run" = yes ]; then print_plan; fi
 
 case "$package" in
@@ -433,19 +506,10 @@ else
         *) fail 'this build requires a local OpenLinx wheel' 'use --package <wheel>' ;;
     esac
 fi
-[ -n "$uv" ] || fail 'uv is required for this install' "install uv $MIN_UV_VERSION or newer"
-uv=$(absolute_path "$uv")
+if [ -z "$uv" ]; then bootstrap_uv; fi
 uv_supported || fail 'uv is too old' "install uv $MIN_UV_VERSION or newer"
 
-prepare_tool_path
-prepare_tool_dir
-python_dir=$("$uv" python dir) || fail 'cannot find the Python directory' 'check uv python dir'
-cache=$("$uv" cache dir) || fail 'cannot find the cache directory' 'check uv cache dir'
-check_destination UV_PYTHON_INSTALL_DIR "$python_dir"
-check_destination UV_CACHE_DIR "$cache"
-if [ -n "${UV_PYTHON_BIN_DIR:-}" ]; then
-    check_destination UV_PYTHON_BIN_DIR "$UV_PYTHON_BIN_DIR"
-fi
+check_install_destinations
 step 'uv is ready'
 select_install
 if [ -n "$package" ]; then
