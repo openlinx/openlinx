@@ -153,5 +153,137 @@ if [ "$dry_run" = yes ]; then
     exit 0
 fi
 
-printf '%s\n' 'error: installation is not available in this build' 'hint: use the local wheel' >&2
-exit 1
+absolute_path() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$PWD" "$1" ;;
+    esac
+}
+
+# Resolve the deepest existing parent before uv creates missing directories.
+inside_home() (
+    target=$(absolute_path "$1")
+    case "$target/" in */../*) return 1 ;; esac
+    while [ ! -d "$target" ]; do
+        [ ! -L "$target" ] || return 1
+        target=${target%/*}
+        [ -n "$target" ] || return 1
+    done
+    CDPATH='' cd -P "$target" 2>/dev/null || return 1
+    case "$PWD/" in "$profile/"*) return 0 ;; esac
+    return 1
+)
+
+check_destination() {
+    inside_home "$2" || fail "$1 must be within the user profile" \
+        "choose a folder under your home directory for $1"
+}
+
+startup_file_in_home() (
+    file=$(absolute_path "$1")
+    hops=0
+    while [ -L "$file" ]; do
+        hops=$((hops + 1))
+        [ "$hops" -le 40 ] || return 1
+        # Preserve a trailing newline in the link target.
+        link=$(readlink "$file" && printf .) || return 1
+        link=${link%??}
+        case "$link" in
+            /*) file=$link ;;
+            *) file=${file%/*}/$link ;;
+        esac
+    done
+    parent=${file%/*}
+    if [ -d "$parent" ]; then
+        parent=$(CDPATH='' cd -P "$parent" && pwd -P) || return 1
+        file=$parent/${file##*/}
+    fi
+    inside_home "$parent" || return 1
+    # A file with several hard links can also be modified through a name outside HOME.
+    [ ! -e "$file" ] || { [ -f "$file" ] && [ -n "$(find "$file" -prune -links 1 -print)" ]; }
+)
+
+check_startup_files() {
+    shell=${SHELL:-}
+    while [ "$shell" != "${shell%/}" ]; do shell=${shell%/}; done
+    shell=${shell##*/}
+    case "${shell%.*}" in
+        bash)
+            # uv selects the first existing login file, or creates .bash_profile.
+            login=$profile/.bash_profile
+            for candidate in "$login" "$profile/.bash_login" "$profile/.profile"; do
+                if [ -f "$candidate" ]; then login=$candidate; break; fi
+            done
+            set -- "$login" "$profile/.bashrc" ;;
+        zsh) set -- "${ZDOTDIR:-$profile}/.zshenv" ;;
+        fish) set -- "${XDG_CONFIG_HOME:-$profile/.config}/fish/config.fish" ;;
+        ksh) set -- "$profile/.profile" "$profile/.kshrc" ;;
+        csh) set -- "$profile/.cshrc" "$profile/.login" ;;
+        *) fail 'cannot determine safe startup files for this shell' 'pass --no-modify-path' ;;
+    esac
+    # uv inserts the tool bin into double quotes in the startup file.
+    case "$bin" in
+        *'"'*|*\\*|*'$'*|*'`'*|*':'*|*'!'*|*'
+'*) fail 'the tool bin cannot safely be added to shell startup files' 'pass --no-modify-path' ;;
+    esac
+    for file do
+        startup_file_in_home "$file" ||
+            fail "cannot safely update startup file within the user profile: $file" \
+                'pass --no-modify-path'
+    done
+}
+
+[ "$skills" = no ] || fail 'Skill installation is unavailable in this build' 'use --no-skill'
+filename=${package##*/}
+case "$filename" in
+    openlinx-*-*.whl)
+        release=${filename#openlinx-}
+        selected=${release%%-*} ;;
+    *) fail 'this build requires a local OpenLinx wheel' 'use --package <wheel>' ;;
+esac
+[ -f "$package" ] || fail "wheel not found: $package" 'check the path supplied to --package'
+[ -n "$uv" ] || fail 'uv is required for this install' "install uv $MIN_UV_VERSION or newer"
+uv=$(absolute_path "$uv")
+uv_supported || fail 'uv is too old' "install uv $MIN_UV_VERSION or newer"
+
+bin=$("$uv" tool dir --bin) || fail 'cannot find the tool bin directory' 'check uv tool dir --bin'
+bin=$(absolute_path "$bin")
+profile=$(CDPATH='' cd -P "$HOME" && pwd -P) || fail 'cannot resolve HOME' 'check your home directory'
+tools=$("$uv" tool dir) || fail 'cannot find the tool directory' 'check uv tool dir'
+python_dir=$("$uv" python dir) || fail 'cannot find the Python directory' 'check uv python dir'
+cache=$("$uv" cache dir) || fail 'cannot find the cache directory' 'check uv cache dir'
+check_destination UV_TOOL_BIN_DIR "$bin"
+check_destination UV_TOOL_DIR "$tools/openlinx"
+check_destination UV_PYTHON_INSTALL_DIR "$python_dir"
+check_destination UV_CACHE_DIR "$cache"
+if [ -n "${UV_PYTHON_BIN_DIR:-}" ]; then
+    check_destination UV_PYTHON_BIN_DIR "$UV_PYTHON_BIN_DIR"
+fi
+path_missing=no
+case ":${PATH:-}:" in
+    *":$bin:"*) ;;
+    *)
+        path_missing=yes
+        if [ "$modify_path" = yes ]; then check_startup_files; fi ;;
+esac
+
+"$uv" tool install --python "$PYTHON_VERSION" --reinstall "$(absolute_path "$package")" ||
+    fail 'OpenLinx installation failed' "check the wheel and Python $PYTHON_VERSION"
+if [ "$path_missing" = yes ]; then
+    if [ "$modify_path" = yes ]; then
+        update_output=$(HOME="$profile" UV_TOOL_BIN_DIR="$bin" "$uv" tool update-shell 2>&1) ||
+            case "$update_output" in
+                *"configuration files are already up-to-date"*) ;;
+                *)
+                    printf '%s\n' "$update_output" >&2
+                    fail 'PATH update failed' 'check your shell startup files' ;;
+            esac
+        printf '%s\n' "$update_output"
+    fi
+    printf "export PATH=\"%s:\$PATH\"\n" "$(escape_for_quotes "$bin")"
+fi
+version=$("$bin/linx" --version) || fail 'linx --version failed' "check $bin/linx"
+[ "$version" = "OpenLinx $selected" ] ||
+    fail "expected OpenLinx $selected, got $version" "check $bin/linx"
+printf '%s\n' "$version"
+"$bin/linx" doctor --format table || exit 10

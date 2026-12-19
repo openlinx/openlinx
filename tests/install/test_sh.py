@@ -12,26 +12,12 @@ from pathlib import Path
 import pytest
 from packaging.requirements import Requirement
 
+from tests.support.installer import SCRIPT, run_sh
+
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer"),
 ]
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts/install.sh"
-
-
-def run_sh(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
-    shell = shutil.which("sh")
-    assert shell is not None
-    return subprocess.run(
-        [shell, str(SCRIPT), *args],
-        cwd=Path(env["HOME"]).parent,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=15,
-    )
 
 
 @pytest.mark.parametrize("on_path", [False, True], ids=["without-uv", "with-uv"])

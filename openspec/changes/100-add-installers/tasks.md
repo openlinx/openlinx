@@ -45,7 +45,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 
 ## 2. `install.sh` real runs
 
-- [ ] 2.1 Drive "Successful install" (install-and-packaging seam) by executing the plan.
+- [x] 2.1 Drive "Successful install" (install-and-packaging seam) by executing the plan.
 - [ ] 2.2 Drive "Step lines" (install-and-packaging seam).
 - [ ] 2.3 Drive "Install fails" (install-and-packaging seam, with a wheel path that does not exist): `error:` and `hint:` on stderr, and exit code 1.
 - [ ] 2.4 Drive "Codex hint on a blocked download" (install-and-packaging seam).

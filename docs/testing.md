@@ -167,6 +167,37 @@ for v in 0.12.24 0.13.4; do
 done
 ```
 
+For the [successful POSIX install](../tests/install/test_sh_install.py), run
+pytest with Python 3.14 and point `OPENLINX_TEST_WHEELHOUSE` at a directory
+containing the locked runtime wheels for that platform. With the variable
+unset, pytest skips this case. The test builds the OpenLinx wheel locally,
+exposes the real uv and Python 3.14 on a restricted PATH, and creates a fresh
+profile with all uv destinations under it and a temporary Workspace beside it.
+The tool bin starts off PATH. The test starts a new Bash session with the
+generated startup file and checks that `command -v linx` selects the installed
+executable and that it reports the wheel's version. uv uses the local
+wheelhouse with its index and Python downloads disabled.
+
+On Linux, the real Doctor process connects through a loopback proxy to a TLS
+fixture for `example.com`. It trusts the fixture CA through a process-local
+`SSL_CERT_FILE`. The test checks the CONNECT authority and Doctor's report.
+On macOS, set `OPENLINX_TEST_LIVE_DOCTOR=1` on a runner that can reach
+`https://example.com/` with its system trust store.
+
+```sh
+mkdir -p .cache
+install_tmp=$(mktemp -d "$PWD/.cache/install-test.XXXXXXXX")
+TMPDIR="$install_tmp" OPENLINX_TEST_WHEELHOUSE=/path/to/wheels \
+    uv run --locked --python 3.14 pytest tests/install --no-cov
+```
+
+The real POSIX path in this slice takes a local OpenLinx wheel and
+`--no-skill` with a supported uv already installed. When the tool bin is off
+PATH, the installer checks the startup files uv uses for Bash, Zsh, fish,
+Ksh or Csh before asking uv to update them. Startup files that resolve outside
+HOME or have multiple hard links require `--no-modify-path` or an existing
+PATH entry. `--no-modify-path` still prints the current-shell export instruction.
+
 ## Rules
 
 - **Test behaviour through public interfaces.** A test must survive a refactor that doesn't change behaviour.
