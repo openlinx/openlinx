@@ -62,11 +62,16 @@ can follow a different release or retain a previous constraint.
 
 **In short:** A plan must leave the home and cache trees unchanged.
 
-Ordinary `uv tool list` can create the uv cache in a clean profile. Use
-`uv tool list --no-cache` for discovery, with no network, and
-`uv tool dir --bin` for the bin path. Check empty and populated profiles
-before and after a dry run. Print the bootstrap or update plan without
-executing it. Use 0.9.0 as the minimum uv version. For an older uv, run
+Use `uv tool dir --bin` for the bin path. During a real install, read the
+inventory with `uv tool list --no-cache --offline`. Even with caching
+disabled, listing tools can start their interpreters and run startup
+hooks such as `sitecustomize.py`. A dry run must instead read the local
+uv receipt and installed package metadata without running those hooks.
+If the installed version is unclear, show the blocker in the plan.
+Check empty and populated profiles before and after a dry run.
+
+Print the bootstrap or update plan without executing it.
+Use 0.9.0 as the minimum uv version. For an older uv, run
 `uv self update` only during a real install, verify the result and explain
 how to update a package-managed uv if it refuses.
 
