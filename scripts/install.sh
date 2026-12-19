@@ -301,6 +301,23 @@ prepare_tool_path() {
     fi
 }
 
+update_shell() {
+    if update_output=$(HOME="$profile" UV_TOOL_BIN_DIR="$bin" "$uv" tool update-shell 2>&1); then
+        printf '%s\n' "$update_output"
+        return
+    fi
+
+    # uv reports an error when startup files already set PATH for future shells.
+    prefix="error: The executable directory \`$bin\` is not in PATH, but the"
+    for name in Bash Zsh Fish Ksh Csh; do
+        if [ "$update_output" = "$prefix $name configuration files are already up-to-date" ]; then
+            return 0
+        fi
+    done
+    printf '%s\n' "$update_output" >&2
+    fail 'PATH update failed' 'check your shell startup files'
+}
+
 step() {
     printf '==> %s\n' "$1"
 }
@@ -350,14 +367,7 @@ step 'Install OpenLinx'
 step 'Check PATH'
 if ! tool_bin_on_path; then
     if [ "$modify_path" = yes ]; then
-        update_output=$(HOME="$profile" UV_TOOL_BIN_DIR="$bin" "$uv" tool update-shell 2>&1) ||
-            case "$update_output" in
-                *"configuration files are already up-to-date"*) ;;
-                *)
-                    printf '%s\n' "$update_output" >&2
-                    fail 'PATH update failed' 'check your shell startup files' ;;
-            esac
-        printf '%s\n' "$update_output"
+        update_shell
     fi
     printf "export PATH=\"%s:\$PATH\"\n" "$(escape_for_quotes "$bin")"
 fi

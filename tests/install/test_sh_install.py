@@ -240,3 +240,29 @@ def test_requested_skill_fails_after_doctor(
         hint,
     )
     assert_installed_version(offline_install)
+
+
+def test_path_failure_is_not_an_unchanged_profile(
+    offline_install: dict[str, str], isolated_home: Path, wheel: Path, tmp_path: Path
+) -> None:
+    # uv includes the file path in its error. A directory name can look like a success message.
+    startup = isolated_home / "configuration files are already up-to-date" / ".zshenv"
+    startup.parent.mkdir()
+    startup.write_bytes(b"\xff\n")
+    offline_install.update(SHELL="/bin/zsh", ZDOTDIR=str(startup.parent))
+    # A missed failure must not let Doctor reach the network.
+    (tmp_path / "openlinx.toml").write_text("[store", encoding="utf-8")
+
+    result = run_sh(offline_install, "--no-skill", "--package", str(wheel), timeout=45)
+
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "error:" not in result.stdout
+    error, hint = failure_lines(result.stderr)
+    assert str(startup) in result.stderr
+    assert re.fullmatch(
+        r"error: (?:PATH update failed|(?:could not|cannot) update PATH)\.?", error, re.I
+    )
+    assert re.fullmatch(
+        r"hint: (?:check|inspect|verify) (?:your |the )?shell startup files\.?", hint, re.I
+    )
+    assert startup.read_bytes() == b"\xff\n"
