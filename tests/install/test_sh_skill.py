@@ -138,3 +138,46 @@ def test_preserve_an_existing_skill(
         assert not os.path.lexists(agents)
     else:
         assert _skill_files(agents / "skills/openlinx") == files
+
+
+def test_no_terminal_to_ask(
+    offline_install: dict[str, str],
+    wheel: Path,
+    tmp_path: Path,
+    isolated_home: Path,
+    doctor_proxy: ForwardProxy | None,
+) -> None:
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    (isolated_home / ".claude").mkdir()
+    shell = shutil.which("sh")
+    assert shell is not None
+    linx = Path(offline_install["UV_TOOL_BIN_DIR"]) / "linx"
+    assert not os.path.lexists(linx)
+
+    # Redirecting stdin alone still leaves the installer's /dev/tty available.
+    result = subprocess.run(
+        [shell, SCRIPT, "--package", wheel],
+        cwd=tmp_path,
+        env=offline_install,
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=45,
+    )
+
+    _assert_success(result, doctor_proxy)
+    assert not os.path.lexists(isolated_home / ".claude/skills/openlinx")
+    # Doctor can also mention the Command inside a table cell.
+    assert "linx skill install --target claude" in result.stdout.splitlines()
+    installed = subprocess.run(
+        [linx, "--version"],
+        cwd=tmp_path,
+        env=offline_install,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    assert installed.stdout.splitlines() == ["OpenLinx 0.1.0rc1"]

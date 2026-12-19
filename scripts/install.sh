@@ -138,6 +138,10 @@ offer_skill() {
         fi
         return
     fi
+    if [ "$accept" = no ]; then
+        printf 'linx skill install --target %s\n' "$1"
+        return
+    fi
     step "Install the OpenLinx Skill for $2"
     "$bin/linx" skill install --target "$1" ||
         fail "Skill installation failed for $2" "check the path and permissions for $3"
@@ -324,7 +328,8 @@ step() {
 
 if [ "$dry_run" = yes ]; then print_plan; fi
 
-if [ "$skills" = yes ] && [ "$accept" = no ]; then
+# A piped script can still have a controlling terminal.
+if [ "$skills" = yes ] && [ "$accept" = no ] && ( : <> /dev/tty ) 2>/dev/null; then
     fail 'interactive Skill installation is unavailable in this build' 'use --yes or --no-skill'
 fi
 case "$package" in

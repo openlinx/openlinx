@@ -217,6 +217,11 @@ including its permissions and empty directories, and that all six Codex
 files match the generated Skill. With `--yes --no-skill` it checks that the
 original tree stays intact and the Codex Skill remains absent.
 
+The no-terminal test starts a new session with no controlling terminal.
+It verifies the installed CLI, the absence of a Claude Code Skill and the
+standalone Command to install it later. Doctor may also mention that
+Command inside a table.
+
 ```sh
 mkdir -p .cache
 install_tmp=$(mktemp -d "$PWD/.cache/install-test.XXXXXXXX")
