@@ -178,7 +178,7 @@ print_plan() {
     if [ -n "$uv" ] && ! uv_supported; then
         printf '%s\n' 'would run: uv self update'
     fi
-    if [ -n "$uv" ] && [ -z "$package" ]; then
+    if [ -z "$package" ]; then
         prepare_tool_dir
         select_install
     fi
@@ -311,7 +311,16 @@ prepare_tool_path() {
 }
 
 prepare_tool_dir() {
-    tools=$("$uv" tool dir) || fail 'cannot find the tool directory' 'check uv tool dir'
+    if [ -n "$uv" ]; then
+        tools=$("$uv" tool dir) || fail 'cannot find the tool directory' 'check uv tool dir'
+    else
+        # A bootstrap plan can still find tools left by a previous uv installation.
+        case ${XDG_DATA_HOME:-} in
+            /*) data=$XDG_DATA_HOME ;;
+            *) data=$HOME/.local/share ;;
+        esac
+        tools=${UV_TOOL_DIR:-"$data/uv/tools"}
+    fi
     check_destination UV_TOOL_DIR "$tools/openlinx"
 }
 

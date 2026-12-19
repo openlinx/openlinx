@@ -124,6 +124,40 @@ def test_old_uv_plan_keeps_newer_cli(
     assert "uv tool install" not in result.stdout
 
 
+@pytest.mark.parametrize("newer_wheel", ["0.1.0"], indirect=True)
+@pytest.mark.parametrize("location", ["UV_TOOL_DIR", "XDG_DATA_HOME", "home"])
+def test_bootstrap_plan_keeps_newer_cli(
+    offline_install: dict[str, str],
+    isolated_home: Path,
+    uv_bin: Path,
+    newer_wheel: tuple[Path, str],
+    location: str,
+) -> None:
+    env = offline_install
+    if location == "UV_TOOL_DIR":
+        env["UV_TOOL_DIR"] = str(isolated_home / "custom tools")
+    else:
+        env.pop("UV_TOOL_DIR")
+        if location == "XDG_DATA_HOME":
+            env["XDG_DATA_HOME"] = str(isolated_home / "custom data")
+    _install_wheel(env, newer_wheel[0])
+    env["PATH"] = env["PATH"].removeprefix(f"{uv_bin}{os.pathsep}")
+    assert shutil.which("uv", path=env["PATH"]) is None
+    _assert_installed_version(env, "OpenLinx 0.1.0")
+    before = _profile_snapshot(isolated_home)
+
+    result = run_sh(env, "--dry-run")
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert _profile_snapshot(isolated_home) == before
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("would run: ")
+    assert "https://astral.sh/uv/install.sh" in lines[0]
+    assert "would run: linx --version" in lines[1:]
+    assert "uv tool install" not in result.stdout
+    _assert_installed_version(env, "OpenLinx 0.1.0")
+
+
 @pytest.mark.usefixtures("doctor_proxy")
 def test_upgrade_reported(old_install: dict[str, str], wheel: Path, tmp_path: Path) -> None:
     (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
