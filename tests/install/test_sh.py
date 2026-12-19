@@ -173,6 +173,68 @@ def test_missing_uv_with_dash_plans_bootstrap(
     assert profile_tree(isolated_home) == {}
 
 
+def bootstrap_blocker(env: dict[str, str], *options: str) -> tuple[str, str]:
+    home = Path(env["HOME"])
+    assert shutil.which("uv", path=env["PATH"]) is None
+    before = profile_tree(home.parent)
+    plan = run_sh(env, "--dry-run", *options)
+    assert plan.returncode == 0, (plan.stdout, plan.stderr)
+    assert plan.stderr == ""
+    assert profile_tree(home.parent) == before
+    assert "uv tool install" not in plan.stdout
+    assert "uv tool update-shell" not in plan.stdout
+    assert "export PATH=" not in plan.stdout
+    download, blocker = plan.stdout.splitlines()
+    assert download.startswith("would run: ")
+    assert "https://astral.sh/uv/install.sh" in download
+    assert blocker.startswith("would run: ")
+    shell = shutil.which("sh")
+    assert shell is not None
+    rejected = subprocess.run(
+        [shell, "-c", blocker.removeprefix("would run: ")],
+        cwd=home.parent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    assert rejected.returncode == 1
+    assert rejected.stdout == ""
+    assert profile_tree(home.parent) == before
+    error, hint = rejected.stderr.splitlines()
+    assert error.startswith("error:")
+    assert hint.startswith("hint:")
+    return error, hint
+
+
+def test_bootstrap_plan_rejects_colon_even_without_path_update(
+    installer_env: dict[str, str], isolated_home: Path
+) -> None:
+    installer_env["UV_TOOL_BIN_DIR"] = str(isolated_home / "tools:bin")
+    error, hint = bootstrap_blocker(installer_env, "--no-modify-path")
+    assert_colon_diagnostic(error, hint)
+
+
+def test_bootstrap_plan_rejects_bin_outside_home(
+    installer_env: dict[str, str], isolated_home: Path
+) -> None:
+    installer_env["UV_TOOL_BIN_DIR"] = str(isolated_home.parent / "outside")
+    error, hint = bootstrap_blocker(installer_env)
+    assert_bin_location_error(error, hint)
+
+
+def test_bootstrap_plan_rejects_zsh_startup_outside_home(
+    installer_env: dict[str, str], isolated_home: Path
+) -> None:
+    outside = isolated_home.parent / "outside"
+    outside.mkdir()
+    installer_env.update(SHELL="/bin/zsh", ZDOTDIR=str(outside))
+    error, hint = bootstrap_blocker(installer_env)
+    assert_startup_location_error(error, hint, str(outside / ".zshenv"))
+
+
 @pytest.mark.skipif(
     "OPENLINX_TEST_UV_OLD" not in os.environ,
     reason="set OPENLINX_TEST_UV_OLD to uv 0.8.0 from PyPI",
@@ -348,6 +410,10 @@ def test_colon_in_tool_bin_blocks_installation(
 ) -> None:
     with_uv["UV_TOOL_BIN_DIR"] = str(isolated_home / "tools:bin")
     error, hint = assert_path_blocker(with_uv, wheel, *options)
+    assert_colon_diagnostic(error, hint)
+
+
+def assert_colon_diagnostic(error: str, hint: str) -> None:
     assert re.fullmatch(
         r"error: (?:(?:a colon|colons) (?:separates?|delimits?) (?:the )?entries in PATH"
         r"|PATH entries are (?:separated|delimited) by (?:a colon|colons))"

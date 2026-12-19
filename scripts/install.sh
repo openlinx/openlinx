@@ -116,18 +116,6 @@ tool_bin_on_path() {
     esac
 }
 
-check_startup_shell() {
-    shell=${SHELL:-}
-    while [ "$shell" != "${shell%/}" ]; do shell=${shell%/}; done
-    shell=${shell##*/}
-    shell=${shell%.*}
-    case "$shell" in
-        bash|zsh|fish|ksh|csh) ;;
-        *) report_path_blocker 'cannot determine safe startup files for this shell' \
-            'pass --no-modify-path' ;;
-    esac
-}
-
 plan_skill() {
     [ -d "$HOME/.$1" ] || command -v "$1" >/dev/null || return 0
     detected=yes
@@ -144,11 +132,6 @@ plan_skill() {
 UV_INSTALLER=https://astral.sh/uv/install.sh
 uv=$(find_uv) || uv=
 print_plan() {
-    if [ -n "$uv" ]; then
-        prepare_installed_path
-    else
-        bin=${UV_TOOL_BIN_DIR:-${XDG_BIN_HOME:-"$HOME/.local/bin"}}
-    fi
     if [ -z "$uv" ]; then
         prefix=
         if [ "$modify_path" = no ]; then
@@ -156,7 +139,9 @@ print_plan() {
         fi
         printf "would run: s=\$(curl -fsSL %s) && [ -n \"\$s\" ] && %ssh -c \"\$s\" sh\n" \
             "$UV_INSTALLER" "$prefix"
-    elif ! uv_supported; then
+    fi
+    prepare_tool_path
+    if [ -n "$uv" ] && ! uv_supported; then
         printf '%s\n' 'would run: uv self update'
     fi
     if [ -n "$package" ]; then
@@ -232,7 +217,10 @@ startup_file_in_home() (
 )
 
 check_startup_files() {
-    check_startup_shell
+    shell=${SHELL:-}
+    while [ "$shell" != "${shell%/}" ]; do shell=${shell%/}; done
+    shell=${shell##*/}
+    shell=${shell%.*}
     case "$shell" in
         bash)
             # uv selects the first existing login file, or creates .bash_profile.
@@ -245,6 +233,11 @@ check_startup_files() {
         fish) set -- "${XDG_CONFIG_HOME:-$profile/.config}/fish/config.fish" ;;
         ksh) set -- "$profile/.profile" "$profile/.kshrc" ;;
         csh) set -- "$profile/.cshrc" "$profile/.login" ;;
+        *)
+            # Without uv we can plan the download, but cannot query its shell support.
+            [ -n "$uv" ] || return 0
+            report_path_blocker 'cannot determine safe startup files for this shell' \
+                'pass --no-modify-path' ;;
     esac
     # uv inserts the tool bin into double quotes in the startup file.
     case "$bin" in
@@ -265,8 +258,13 @@ check_startup_files() {
     done
 }
 
-prepare_installed_path() {
-    bin=$("$uv" tool dir --bin) || fail 'cannot find the tool bin directory' 'check uv tool dir --bin'
+prepare_tool_path() {
+    if [ -n "$uv" ]; then
+        bin=$("$uv" tool dir --bin) ||
+            fail 'cannot find the tool bin directory' 'check uv tool dir --bin'
+    else
+        bin=${UV_TOOL_BIN_DIR:-${XDG_BIN_HOME:-"$HOME/.local/bin"}}
+    fi
     bin=$(absolute_path "$bin")
     case "$bin" in
         *:*)
@@ -296,7 +294,7 @@ esac
 uv=$(absolute_path "$uv")
 uv_supported || fail 'uv is too old' "install uv $MIN_UV_VERSION or newer"
 
-prepare_installed_path
+prepare_tool_path
 tools=$("$uv" tool dir) || fail 'cannot find the tool directory' 'check uv tool dir'
 python_dir=$("$uv" python dir) || fail 'cannot find the Python directory' 'check uv python dir'
 cache=$("$uv" cache dir) || fail 'cannot find the cache directory' 'check uv cache dir'
