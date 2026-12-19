@@ -377,7 +377,9 @@ version=$("$bin/linx" --version) || fail 'linx --version failed' "check $bin/lin
     fail "expected OpenLinx $selected, got $version" "check $bin/linx"
 printf '%s\n' "$version"
 installed=${version#OpenLinx }
-if [ -n "$previous" ] && [ "$previous" != "$installed" ]; then
+if [ "$previous" = "$installed" ]; then
+    printf '%s\n' 'linx is already up to date'
+elif [ -n "$previous" ]; then
     printf 'linx %s -> %s\n' "$previous" "$installed"
 fi
 step 'Run Doctor'
