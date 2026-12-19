@@ -151,7 +151,7 @@ Release tests build offline from a temporary checkout using the exact `uv-build`
 `uv sync --locked` and an empty uv cache. Publication tests use a real local Git
 origin and a recording GitHub destination that checks the bytes it receives.
 
-The POSIX installer tests build one wheel with the locked backend and run
+The POSIX installer tests build local wheels with the locked backend and run
 offline. To repeat the version checks on Linux or macOS, prepare real uv
 binaries in an empty temporary directory outside the checkout. Without
 `OPENLINX_TEST_UV_OLD`, pytest skips the uv 0.8.0 check.
@@ -167,7 +167,8 @@ for v in 0.12.24 0.13.4; do
 done
 ```
 
-For the [POSIX installation tests](../tests/install/test_sh_install.py), run
+For the [POSIX installation tests](../tests/install/test_sh_install.py) and
+the [upgrade plan](../tests/install/test_sh_upgrade.py), run
 pytest with Python 3.14 and point `OPENLINX_TEST_WHEELHOUSE` at a directory
 containing the locked runtime wheels for that platform. With the variable
 unset, pytest skips the real installs. Each test uses a locally built wheel,
@@ -177,6 +178,10 @@ The tool bin starts off PATH. The successful install test starts a new Bash
 session with the generated startup file and checks that `command -v linx`
 selects the installed executable and that it reports the wheel's version.
 uv uses the local wheelhouse with its index and Python downloads disabled.
+
+The upgrade plan test builds OpenLinx 0.0.1 from a temporary source copy
+and installs it with uv. It checks the default `--dry-run` plan and verifies
+that the installed version and the entire profile, including uv's cache, stay unchanged.
 
 A separate install checks for at least four progress lines starting with
 `==> ` on stdout. The POSIX job requires both the successful install and the

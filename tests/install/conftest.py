@@ -13,6 +13,26 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture(scope="session")
 def wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _build_wheel(ROOT, tmp_path_factory)
+
+
+@pytest.fixture(scope="session")
+def old_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    source = tmp_path_factory.mktemp("old source")
+    for folder in ("src", "licenses"):
+        shutil.copytree(
+            ROOT / folder, source / folder, ignore=shutil.ignore_patterns("__pycache__")
+        )
+    for name in ("README.md", "LICENSE"):
+        shutil.copy2(ROOT / name, source / name)
+    project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    (source / "pyproject.toml").write_text(
+        project.replace('version = "0.1.0rc1"', 'version = "0.0.1"', 1), encoding="utf-8"
+    )
+    return _build_wheel(source, tmp_path_factory)
+
+
+def _build_wheel(source: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     output = tmp_path_factory.mktemp("local wheel")
     home = tmp_path_factory.mktemp("build-home")
     env = {k: v for k, v in os.environ.items() if not k.startswith("UV_")}
@@ -34,7 +54,7 @@ def wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "--out-dir",
             str(output),
         ],
-        cwd=ROOT,
+        cwd=source,
         env=env,
         check=True,
         timeout=45,
