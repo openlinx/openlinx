@@ -194,6 +194,13 @@ a comment to the generated `linx` script inside the temporary uv tool directory.
 Only the second run should print `linx is already up to date`. That run must
 replace the marked script and print no `error:` lines on stdout or stderr.
 
+A default rerun keeps the marked launcher for an equal or newer CLI.
+Trace a real install with `sh -x` first to check that the trace sees the
+`uv tool install` command, then require its absence on the rerun. An equal
+pin can leave the script unchanged even if the command ran. For a dry run,
+compare the whole profile before and after planning, including a tool whose
+`sitecustomize.py` leaves a marker on normal startup.
+
 A separate install checks for at least four progress lines starting with
 `==> ` on stdout. The POSIX job requires both the successful install and the
 progress test to run and pass exactly once in the pytest report.

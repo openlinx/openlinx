@@ -106,7 +106,7 @@ absolute_path() {
     esac
 }
 
-report_path_blocker() {
+report_blocker() {
     if [ "$dry_run" = yes ]; then
         message=$(escape_for_quotes "$1")
         hint=$(escape_for_quotes "$2")
@@ -164,6 +164,7 @@ offer_skills() {
 
 UV_INSTALLER=https://astral.sh/uv/install.sh
 uv=$(find_uv) || uv=
+action=install
 print_plan() {
     if [ -z "$uv" ]; then
         prefix=
@@ -177,13 +178,17 @@ print_plan() {
     if [ -n "$uv" ] && ! uv_supported; then
         printf '%s\n' 'would run: uv self update'
     fi
+    if [ -n "$uv" ] && [ -z "$package" ]; then
+        prepare_tool_dir
+        select_install
+    fi
     if [ -n "$package" ]; then
         case "$package" in
             *[!a-zA-Z0-9_./=+-]*) argument="\"$(escape_for_quotes "$package")\"" ;;
             *) argument=$package ;;
         esac
         printf 'would run: uv tool install --python %s --reinstall %s\n' "$PYTHON_VERSION" "$argument"
-    else
+    elif [ "$action" = install ]; then
         printf 'would run: uv tool install --python %s openlinx==%s\n' "$PYTHON_VERSION" "$OPENLINX_VERSION"
     fi
     if ! tool_bin_on_path; then
@@ -214,7 +219,7 @@ inside_home() (
 )
 
 check_destination() {
-    inside_home "$2" || report_path_blocker "$1 must be within the user profile" \
+    inside_home "$2" || report_blocker "$1 must be within the user profile" \
         "choose a folder under your home directory for $1"
 }
 
@@ -262,13 +267,13 @@ check_startup_files() {
         *)
             # Without uv we can plan the download, but cannot query its shell support.
             [ -n "$uv" ] || return 0
-            report_path_blocker 'cannot determine safe startup files for this shell' \
+            report_blocker 'cannot determine safe startup files for this shell' \
                 'pass --no-modify-path' ;;
     esac
     # uv inserts the tool bin into double quotes in the startup file.
     case "$bin" in
         *'"'*|*\\*|*'$'*|*'`'*|*'!'*|*'
-'*) report_path_blocker 'the tool bin cannot safely be added to shell startup files' \
+'*) report_blocker 'the tool bin cannot safely be added to shell startup files' \
         'pass --no-modify-path' ;;
     esac
     for file do
@@ -278,7 +283,7 @@ check_startup_files() {
                 *'
 '*) file=${file##*/} ;;
             esac
-            report_path_blocker "cannot safely update startup file within the user profile: $file" \
+            report_blocker "cannot safely update startup file within the user profile: $file" \
                 'pass --no-modify-path'
         fi
     done
@@ -294,15 +299,79 @@ prepare_tool_path() {
     bin=$(absolute_path "$bin")
     case "$bin" in
         *:*)
-            report_path_blocker 'a colon separates entries in PATH, so the uv tool bin cannot contain one' \
+            report_blocker 'a colon separates entries in PATH, so the uv tool bin cannot contain one' \
                 'set UV_TOOL_BIN_DIR to a full path under HOME without a colon and rerun' ;;
     esac
     profile=$(CDPATH='' cd -P "$HOME" && pwd -P) ||
-        report_path_blocker 'cannot resolve HOME' 'check your home directory'
+        report_blocker 'cannot resolve HOME' 'check your home directory'
     check_destination UV_TOOL_BIN_DIR "$bin"
     if [ "$modify_path" = yes ] && ! tool_bin_on_path; then
         check_startup_files
     fi
+}
+
+prepare_tool_dir() {
+    tools=$("$uv" tool dir) || fail 'cannot find the tool directory' 'check uv tool dir'
+    check_destination UV_TOOL_DIR "$tools/openlinx"
+}
+
+# Even offline, uv tool list runs each tool's Python with site hooks enabled.
+# Read only OpenLinx metadata during a plan, without processing .pth files or sitecustomize.
+tool_metadata() {
+    "$tools/openlinx/bin/python" -I -B -S -c '
+import sys
+import sysconfig
+from pathlib import Path
+
+tool = Path(sys.argv[1]).resolve(strict=True)
+lib = Path(sysconfig.get_path("purelib", scheme="venv", vars={"base": str(tool)}))
+lib.resolve(strict=True).relative_to(tool)
+if sys.argv[2] == "version":
+    import tomllib
+    from importlib.metadata import distributions
+
+    with (tool / "uv-receipt.toml").open("rb") as stream:
+        receipt = tomllib.load(stream)["tool"]
+    if not any(item["name"] == "openlinx" for item in receipt["requirements"]):
+        sys.exit(1)
+    if not any(item["name"] == "linx" for item in receipt["entrypoints"]):
+        sys.exit(1)
+    dist, = distributions(name="openlinx", path=[str(lib)])
+    print(dist.version)
+else:
+    (lib / "packaging").resolve(strict=True).relative_to(tool)
+    sys.path.append(str(lib))
+    from packaging.version import Version
+
+    print("keep" if Version(sys.argv[3]) >= Version(sys.argv[4]) else "install")
+' "$tools/openlinx" "$@" 2>/dev/null
+}
+
+select_install() {
+    previous=
+    [ -d "$tools/openlinx" ] || return 0
+    if [ "$dry_run" = yes ]; then
+        previous=$(tool_metadata version) || previous=
+    elif inventory=$("$uv" tool list --no-cache --offline --color never); then
+        previous=$(printf '%s\n' "$inventory" | awk '
+            $1 == "openlinx" && $2 ~ /^v[0-9][0-9A-Za-z.!+_-]*$/ { print substr($2, 2); exit }
+        ')
+    fi
+    [ -z "$package" ] || return 0
+    [ -n "$previous" ] || report_blocker 'cannot determine the installed OpenLinx version' \
+        'check uv tool list or pass --package to explicitly reinstall'
+
+    if [ "$previous" = "$OPENLINX_VERSION" ]; then
+        action=keep
+    else
+        action=$(tool_metadata compare "$previous" "$OPENLINX_VERSION") || action=
+    fi
+    case "$action" in
+        keep) selected=$previous ;;
+        install) ;;
+        *) report_blocker "cannot compare OpenLinx versions $previous and $OPENLINX_VERSION" \
+            'check packaging in the uv tool environment or pass --package to explicitly reinstall' ;;
+    esac
 }
 
 update_shell() {
@@ -337,38 +406,41 @@ case "$package" in
         [ -f "$package" ] ||
             install_failed "wheel not found: $package" 'check the path supplied to --package' ;;
 esac
-filename=${package##*/}
-case "$filename" in
-    openlinx-*-*.whl)
-        release=${filename#openlinx-}
-        selected=${release%%-*} ;;
-    *) fail 'this build requires a local OpenLinx wheel' 'use --package <wheel>' ;;
-esac
+if [ -z "$package" ]; then
+    selected=$OPENLINX_VERSION
+else
+    filename=${package##*/}
+    case "$filename" in
+        openlinx-*-*.whl)
+            release=${filename#openlinx-}
+            selected=${release%%-*} ;;
+        *) fail 'this build requires a local OpenLinx wheel' 'use --package <wheel>' ;;
+    esac
+fi
 [ -n "$uv" ] || fail 'uv is required for this install' "install uv $MIN_UV_VERSION or newer"
 uv=$(absolute_path "$uv")
 uv_supported || fail 'uv is too old' "install uv $MIN_UV_VERSION or newer"
 
 prepare_tool_path
-tools=$("$uv" tool dir) || fail 'cannot find the tool directory' 'check uv tool dir'
+prepare_tool_dir
 python_dir=$("$uv" python dir) || fail 'cannot find the Python directory' 'check uv python dir'
 cache=$("$uv" cache dir) || fail 'cannot find the cache directory' 'check uv cache dir'
-check_destination UV_TOOL_DIR "$tools/openlinx"
 check_destination UV_PYTHON_INSTALL_DIR "$python_dir"
 check_destination UV_CACHE_DIR "$cache"
 if [ -n "${UV_PYTHON_BIN_DIR:-}" ]; then
     check_destination UV_PYTHON_BIN_DIR "$UV_PYTHON_BIN_DIR"
 fi
 step 'uv is ready'
-# Read the previous version without executing the tool we are about to replace.
-previous=
-if [ -d "$tools/openlinx" ] && inventory=$("$uv" tool list --no-cache --offline --color never); then
-    previous=$(printf '%s\n' "$inventory" | awk '
-        $1 == "openlinx" && $2 ~ /^v[0-9][0-9A-Za-z.!+_-]*$/ { print substr($2, 2); exit }
-    ')
+select_install
+if [ -n "$package" ]; then
+    step 'Install OpenLinx'
+    "$uv" tool install --python "$PYTHON_VERSION" --reinstall "$(absolute_path "$package")" ||
+        install_failed 'OpenLinx installation failed' "check the wheel and Python $PYTHON_VERSION"
+elif [ "$action" = install ]; then
+    step 'Install OpenLinx'
+    "$uv" tool install --python "$PYTHON_VERSION" "openlinx==$OPENLINX_VERSION" ||
+        install_failed 'OpenLinx installation failed' "check the package and Python $PYTHON_VERSION"
 fi
-step 'Install OpenLinx'
-"$uv" tool install --python "$PYTHON_VERSION" --reinstall "$(absolute_path "$package")" ||
-    install_failed 'OpenLinx installation failed' "check the wheel and Python $PYTHON_VERSION"
 step 'Check PATH'
 if ! tool_bin_on_path; then
     if [ "$modify_path" = yes ]; then

@@ -54,7 +54,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 - [x] 2.6 Drive "Upgrade plan" (install-and-packaging seam, after installing a `0.0.1` wheel).
 - [x] 2.7 Drive "Upgrade reported" (install-and-packaging seam, with a second wheel built from a temporary copy of the checkout with the version set to `0.0.1`).
 - [x] 2.8 Drive "Already up to date" (install-and-packaging seam).
-- [ ] 2.8a Drive "Equal CLI on a default rerun" and "Keep a newer CLI" at seam 8 with real tools installed from temporary builds. Check the original executable and version.
+- [x] 2.8a Drive "Equal CLI on a default rerun" and "Keep a newer CLI" at seam 8 with real tools installed from temporary builds. Check the original executable and version.
 - [ ] 2.8b Drive "Wrong CLI version" at seam 8 using real executables from two different builds in a temporary tool directory. Verify the failure precedes any Skill write.
 - [x] 2.9 Drive "Skill installed on a real runner" (install-and-packaging seam).
 - [x] 2.9a Drive "Preserve an existing Skill" at seam 8 with edited reference bytes in one target and a missing second target. Verify all six new files. Repeat with `--yes --no-skill` and check both trees stay unchanged.

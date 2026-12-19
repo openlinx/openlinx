@@ -1,13 +1,16 @@
-"""Check POSIX upgrade plans and version reports when reinstalling a local wheel."""
+"""Check POSIX upgrade plans, explicit reinstalls and default version selection."""
 
 import hashlib
+import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from tests.support.installer import run_sh
+from tests.support.installer import SCRIPT, run_sh
 
 pytestmark = [
     pytest.mark.slow,
@@ -42,15 +45,19 @@ def _assert_installed_version(env: dict[str, str], expected: str) -> None:
     assert installed.stdout.splitlines() == [expected]
 
 
-@pytest.fixture
-def old_install(offline_install: dict[str, str], tmp_path: Path, old_wheel: Path) -> dict[str, str]:
+def _install_wheel(env: dict[str, str], wheel: Path) -> None:
     subprocess.run(
-        ["uv", "tool", "install", "--python", "3.14", str(old_wheel)],
-        cwd=tmp_path,
-        env=offline_install,
+        ["uv", "tool", "install", "--python", "3.14", str(wheel)],
+        cwd=Path(env["HOME"]).parent,
+        env=env,
         check=True,
         timeout=45,
     )
+
+
+@pytest.fixture
+def old_install(offline_install: dict[str, str], old_wheel: Path) -> dict[str, str]:
+    _install_wheel(offline_install, old_wheel)
     _assert_installed_version(offline_install, "OpenLinx 0.0.1")
     return offline_install
 
@@ -67,6 +74,54 @@ def test_upgrade_plan(old_install: dict[str, str], isolated_home: Path) -> None:
     assert (
         "would run: uv tool install --python 3.14 openlinx==0.1.0rc1" in result.stdout.splitlines()
     )
+
+
+@pytest.mark.parametrize("newer_wheel", ["0.1.0rc2"], indirect=True)
+def test_dry_run_does_not_load_tool_site(
+    offline_install: dict[str, str], isolated_home: Path, newer_wheel: tuple[Path, str]
+) -> None:
+    _install_wheel(offline_install, newer_wheel[0])
+    site = Path(offline_install["UV_TOOL_DIR"]) / "openlinx/lib/python3.14/site-packages"
+    assert site.resolve(strict=True).is_relative_to(isolated_home.resolve(strict=True))
+    marker = site / "site-loaded"
+    with (site / "sitecustomize.py").open("x", encoding="utf-8") as hook:
+        hook.write('from pathlib import Path\nPath(__file__).with_name("site-loaded").touch()\n')
+    # Prove this tool actually loads the hook on a normal launch.
+    _assert_installed_version(offline_install, "OpenLinx 0.1.0rc2")
+    assert marker.is_file()
+    marker.unlink()
+    before = _profile_snapshot(isolated_home)
+
+    result = run_sh(offline_install, "--dry-run")
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert not marker.exists()
+    assert _profile_snapshot(isolated_home) == before
+    assert "uv tool install" not in result.stdout
+    assert "would run: linx --version" in result.stdout.splitlines()
+
+
+@pytest.mark.skipif(
+    "OPENLINX_TEST_UV_OLD" not in os.environ,
+    reason="set OPENLINX_TEST_UV_OLD to uv 0.8.0 from PyPI",
+)
+@pytest.mark.parametrize("newer_wheel", ["0.1.0"], indirect=True)
+def test_old_uv_plan_keeps_newer_cli(
+    offline_install: dict[str, str], isolated_home: Path, newer_wheel: tuple[Path, str]
+) -> None:
+    _install_wheel(offline_install, newer_wheel[0])
+    _assert_installed_version(offline_install, "OpenLinx 0.1.0")
+    old_uv = Path(os.environ["OPENLINX_TEST_UV_OLD"]).resolve(strict=True)
+    offline_install["PATH"] = os.pathsep.join((str(old_uv.parent), offline_install["PATH"]))
+    before = _profile_snapshot(isolated_home)
+
+    result = run_sh(offline_install, "--dry-run")
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert _profile_snapshot(isolated_home) == before
+    lines = result.stdout.splitlines()
+    assert lines.index("would run: uv self update") < lines.index("would run: linx --version")
+    assert "uv tool install" not in result.stdout
 
 
 @pytest.mark.usefixtures("doctor_proxy")
@@ -91,6 +146,19 @@ def test_already_up_to_date(offline_install: dict[str, str], wheel: Path, tmp_pa
     _assert_installed_version(offline_install, "OpenLinx 0.1.0rc1")
     assert message not in first.stdout
 
+    linx, marked = _mark_launcher(offline_install, tmp_path)
+
+    second = run_sh(offline_install, *args, timeout=45)
+    assert second.returncode == 0, (second.stdout, second.stderr)
+    _assert_installed_version(offline_install, "OpenLinx 0.1.0rc1")
+    assert marked not in linx.read_bytes()
+    for channel, output in (("stdout", second.stdout), ("stderr", second.stderr)):
+        for line in output.splitlines():
+            assert not line.startswith("error:"), (channel, line)
+    assert message in second.stdout.splitlines()
+
+
+def _mark_launcher(offline_install: dict[str, str], tmp_path: Path) -> tuple[Path, bytes]:
     # The version alone cannot distinguish a reinstall from keeping the existing tool.
     tools = Path(offline_install["UV_TOOL_DIR"]).resolve(strict=True)
     assert tools.is_relative_to(tmp_path.resolve(strict=True))
@@ -102,12 +170,85 @@ def test_already_up_to_date(offline_install: dict[str, str], wheel: Path, tmp_pa
     with script.open("ab") as stream:
         stream.write(marker)
     assert marker in linx.read_bytes()
+    return linx, marker
 
-    second = run_sh(offline_install, *args, timeout=45)
-    assert second.returncode == 0, (second.stdout, second.stderr)
-    _assert_installed_version(offline_install, "OpenLinx 0.1.0rc1")
-    assert marker not in linx.read_bytes()
-    for channel, output in (("stdout", second.stdout), ("stderr", second.stderr)):
-        for line in output.splitlines():
-            assert not line.startswith("error:"), (channel, line)
-    assert message in second.stdout.splitlines()
+
+# uv can leave an equal tool untouched even when invoked. Shells quote spaced paths differently.
+_TOOL_INSTALL = re.compile(r"""^\++ (?:['"]?/.*/)?uv['"]? tool install(?: |$)""", re.M)
+
+
+def _trace(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+    shell = shutil.which("sh")
+    assert shell is not None
+    return subprocess.run(
+        [shell, "-x", str(SCRIPT), "--no-skill", *args],
+        cwd=Path(env["HOME"]).parent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=45,
+    )
+
+
+def _check_default_rerun(env: dict[str, str], tmp_path: Path, wheel: Path, expected: str) -> None:
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    first = _trace(env, "--no-modify-path", "--package", str(wheel))
+    assert first.returncode == 0, (first.stdout, first.stderr)
+    assert _TOOL_INSTALL.search(first.stderr), first.stderr
+    linx, _ = _mark_launcher(env, tmp_path)
+    original = linx.resolve(strict=True)
+    marked = original.read_bytes()
+    _assert_installed_version(env, expected)
+
+    result = _trace(env)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert not _TOOL_INSTALL.search(result.stderr), result.stderr
+    assert linx.resolve(strict=True) == original
+    assert original.read_bytes() == marked
+    _assert_installed_version(env, expected)
+    assert expected in result.stdout.splitlines()
+    assert "linx is already up to date" in result.stdout.splitlines()
+    assert re.search(r"\btls\s*│\s*ok\b", result.stdout)
+
+
+@pytest.mark.usefixtures("doctor_proxy")
+def test_equal_cli_on_a_default_rerun(
+    offline_install: dict[str, str], tmp_path: Path, wheel: Path
+) -> None:
+    _check_default_rerun(offline_install, tmp_path, wheel, "OpenLinx 0.1.0rc1")
+
+
+@pytest.mark.usefixtures("doctor_proxy")
+def test_keep_a_newer_cli(
+    offline_install: dict[str, str], tmp_path: Path, newer_wheel: tuple[Path, str]
+) -> None:
+    wheel, version = newer_wheel
+    _check_default_rerun(offline_install, tmp_path, wheel, f"OpenLinx {version}")
+
+
+def test_default_rerun_preserves_tool_with_broken_receipt(
+    old_install: dict[str, str], isolated_home: Path
+) -> None:
+    # uv can omit a malformed tool from a successful listing while linx still works.
+    receipt = Path(old_install["UV_TOOL_DIR"]) / "openlinx" / "uv-receipt.toml"
+    assert receipt.resolve(strict=True).is_relative_to(isolated_home.resolve(strict=True))
+    receipt.write_text("[broken\n", encoding="utf-8")
+    _assert_installed_version(old_install, "OpenLinx 0.0.1")
+    before = _profile_snapshot(isolated_home)
+
+    result = _trace(old_install, "--no-modify-path")
+
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert re.search(
+        r"^error: (?:cannot|could not|unable to) (?:determine|read|identify|find) "
+        r"(?:the )?installed OpenLinx version\.?$",
+        result.stderr,
+        re.M | re.I,
+    ), result.stderr
+    assert re.search(r"^hint: .+", result.stderr, re.M), result.stderr
+    assert not _TOOL_INSTALL.search(result.stderr), result.stderr
+    assert _profile_snapshot(isolated_home) == before
+    _assert_installed_version(old_install, "OpenLinx 0.0.1")

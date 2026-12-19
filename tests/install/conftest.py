@@ -25,7 +25,19 @@ def wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="session")
 def old_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    source = tmp_path_factory.mktemp("old source")
+    return _versioned_wheel(tmp_path_factory, "0.0.1")
+
+
+@pytest.fixture(scope="session", params=["0.1.0rc2", "0.1.0"])
+def newer_wheel(
+    tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest
+) -> tuple[Path, str]:
+    version: str = request.param
+    return _versioned_wheel(tmp_path_factory, version), version
+
+
+def _versioned_wheel(tmp_path_factory: pytest.TempPathFactory, version: str) -> Path:
+    source = tmp_path_factory.mktemp("versioned source")
     for folder in ("src", "licenses"):
         shutil.copytree(
             ROOT / folder, source / folder, ignore=shutil.ignore_patterns("__pycache__")
@@ -34,7 +46,7 @@ def old_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
         shutil.copy2(ROOT / name, source / name)
     project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     (source / "pyproject.toml").write_text(
-        project.replace('version = "0.1.0rc1"', 'version = "0.0.1"', 1), encoding="utf-8"
+        project.replace('version = "0.1.0rc1"', f'version = "{version}"', 1), encoding="utf-8"
     )
     return _build_wheel(source, tmp_path_factory)
 
