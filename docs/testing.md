@@ -193,6 +193,13 @@ fixture for `example.com`. It trusts the fixture CA through a process-local
 On macOS, set `OPENLINX_TEST_LIVE_DOCTOR=1` on a runner that can reach
 `https://example.com/` with its system trust store.
 
+The [Claude Code Skill test](../tests/install/test_sh_skill.py) creates
+`~/.claude` in the temporary profile and runs the installer with
+`--yes --package <wheel>` and the same Doctor checks. It runs
+[`scripts/generate_skill.py`](../scripts/generate_skill.py) in a separate
+directory with the installed tool's `python -I` and compares the six
+relative paths and file contents byte for byte.
+
 ```sh
 mkdir -p .cache
 install_tmp=$(mktemp -d "$PWD/.cache/install-test.XXXXXXXX")

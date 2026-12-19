@@ -2,11 +2,18 @@
 
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import trustme
+
+from tests.fixture_site.hosts import FixtureResolver
+from tests.fixture_site.plugin import StartSite
+from tests.fixture_site.routes import Site
+from tests.support.proxy import ForwardProxy, StartProxy
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -126,3 +133,23 @@ def offline_install(with_uv: dict[str, str], tmp_path: Path) -> dict[str, str]:
         UV_PYTHON_DOWNLOADS="never",
     )
     return with_uv
+
+
+@pytest.fixture
+def doctor_proxy(
+    offline_install: dict[str, str], fixture_site: StartSite, fixture_proxy: StartProxy
+) -> ForwardProxy | None:
+    if sys.platform != "linux":
+        if os.environ.get("OPENLINX_TEST_LIVE_DOCTOR") != "1":
+            pytest.skip("set OPENLINX_TEST_LIVE_DOCTOR=1 for the live Doctor check")
+        return None
+    else:
+        ca = trustme.CA()
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ca.issue_cert("example.com").configure_cert(tls)
+        origin = fixture_site(Site({}), tls)
+        proxy = fixture_proxy(FixtureResolver({("example.com", 443): origin}))
+        anchor = Path(offline_install["HOME"]) / "doctor-ca.pem"
+        ca.cert_pem.write_to_path(anchor)
+        offline_install.update(HTTPS_PROXY=proxy.url, SSL_CERT_FILE=str(anchor))
+        return proxy
