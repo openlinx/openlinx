@@ -65,7 +65,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 - [x] 2.12b Drive "Bootstrap respects the PATH option" at seam 8 in a fresh profile with no discoverable uv.
 - [x] 2.13 Drive "Root warning" (install-and-packaging seam, on Linux with `sudo -E`).
 - [x] 2.14 Drive "No elevation in the scripts" (install-and-packaging seam) with a static text test over the sh script. Add `shellcheck -s sh` to CI.
-- [ ] 2.15 Docs: add "What the installer changes on your machine", "Exit codes" (0, 1, 2, 10) and "Uninstall" to `docs/installation.md`.
+- [x] 2.15 Docs: add "What the installer changes on your machine", "Exit codes" (0, 1, 2, 10) and "Uninstall" to `docs/installation.md`.
 - [ ] 2.16 Review: run the code-review skill on group 2's commits, then refactor with the whole suite green.
 
 ## 3. `install.ps1`

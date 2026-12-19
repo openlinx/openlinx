@@ -55,3 +55,72 @@ sh -s -- --dry-run --no-modify-path --package "./openlinx-0.1.0rc1-py3-none-any.
 A default run keeps an equal or newer uv installation of OpenLinx.
 The plan checks for uv on PATH, in `UV_INSTALL_DIR` and `XDG_BIN_HOME`,
 then in `~/.local/bin`. For uv older than 0.9.0 it proposes an update.
+
+## What the installer changes on your machine
+
+Run the installer as your regular user. It needs no administrator rights.
+With `--dry-run`, it inspects the local installation and prints a plan.
+It leaves your home folder and cache unchanged and downloads nothing.
+
+If uv is missing, the script downloads Astral's installer and installs uv
+in your user profile. The installer requires uv 0.9.0 or later.
+
+For an older version, `--dry-run` lists `uv self update`. A real install
+runs that command only if uv is inside your profile and passes the safety
+checks. It then checks the version again. If the older uv is outside your
+profile or its executable is a link, the installer exits with code 1
+without attempting an update. If uv refuses to update itself, the installer
+also exits with code 1. In either case, update uv with the package manager
+you used to install it, then rerun the installer.
+
+uv installs OpenLinx in its own tool environment. It can download Python 3.14
+and cache packages under your home folder. To find the folder that holds
+`linx`, run `uv tool dir --bin`. The default is `~/.local/bin`.
+
+If that folder is missing from PATH, the installer runs `uv tool update-shell`
+to update your shell startup files for new terminals. Pass `--no-modify-path`
+to leave those files unchanged, even when installing uv. In either case,
+run the printed `export PATH` command to use `linx` in the current terminal.
+
+The installer runs `linx --version` and `linx doctor --format table` from
+the tool bin folder. Doctor checks the current Workspace and tests network
+and TLS access to `https://example.com/`.
+
+For each detected agent, the installer offers to add the missing
+[Skill](skill.md) to your user profile. It leaves existing Skills and
+project copies alone.
+
+## Exit codes
+
+These codes belong to the installer. See [CLI exit codes](cli.md#exit-codes)
+when running `linx` directly.
+
+| Code | Result | Details |
+|---|---|---|
+| 0 | Success | OpenLinx is installed and Doctor reported no failed checks. |
+| 1 | Installation failure | A download, uv operation, package install, PATH update, version check or requested Skill install failed. |
+| 2 | Invalid options | An option is unknown or a required value is missing. |
+| 10 | Doctor failure | OpenLinx is installed and all other requested steps succeeded. |
+
+`--help` and a completed `--dry-run` also return 0. Check the plan for
+anything that would block a real install.
+
+The installer continues to the Skill step even if `linx doctor` fails.
+If `linx skill install` also fails, the installer returns 1.
+
+## Uninstall
+
+Run `uv tool uninstall openlinx` to remove the CLI. To remove the Skill,
+delete its folders from your profile and any projects where you installed it.
+
+| Item | After uninstall | Locations |
+|---|---|---|
+| Claude Code Skill | Remove manually | `~/.claude/skills/openlinx` or `%USERPROFILE%\.claude\skills\openlinx` on Windows |
+| Codex Skill | Remove manually | `~/.agents/skills/openlinx` or `%USERPROFILE%\.agents\skills\openlinx` on Windows |
+| Project copies | Remove manually | `.claude/skills/openlinx` and `.agents/skills/openlinx` |
+| Crawl data | Kept | `~/.openlinx/` and each project's `.openlinx/` folder |
+
+Crawl data stays on disk until you delete it. Uninstalling the CLI also
+leaves your [Workspace settings](workspace.md) in `openlinx.toml` intact.
+
+To remove uv itself, follow [uv's uninstall instructions](https://docs.astral.sh/uv/getting-started/installation/#uninstallation).

@@ -1,6 +1,7 @@
 """Check installer commands as readers see them in the guide."""
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -30,6 +31,77 @@ def test_posix_install_examples_use_the_candidate_and_document_the_options() -> 
         "--help",
     ):
         assert f"`{option}`" in guide
+
+
+def _guide_section(guide: str, title: str) -> str:
+    match = re.search(rf"^## {re.escape(title)}[ \t]*\n(.*?)(?=^## |\Z)", guide, re.M | re.S)
+    assert match is not None, f"Missing guide section: {title}"
+    return match[1]
+
+
+def _guide_rows(section: str) -> list[tuple[str, str, str]]:
+    rows = [line.strip("|").split("|") for line in section.splitlines() if line.startswith("|")]
+    return [(key.strip(), result.strip(), details.strip()) for key, result, details in rows[2:]]
+
+
+def test_guide_explains_installer_changes_exit_codes_and_uninstall() -> None:
+    guide = GUIDE.read_text(encoding="utf-8")
+    changes = _guide_section(guide, "What the installer changes on your machine")
+    assert "Python 3.14" in changes
+    assert "Skill" in changes
+    for literal in (
+        "--dry-run",
+        "uv tool dir --bin",
+        "uv tool update-shell",
+        "--no-modify-path",
+        "export PATH",
+        "linx --version",
+        "linx doctor --format table",
+    ):
+        assert f"`{literal}`" in changes
+
+    (path_effect,) = re.findall(r"^\| *`--no-modify-path` *\| *([^|\n]+)", guide, re.M)
+    assert "startup files" in path_effect.lower()
+    assert re.search(r"\b(unchanged|untouched|preserve[sd]?)\b", path_effect, re.I)
+
+    exit_codes = _guide_section(guide, "Exit codes")
+    codes = _guide_rows(exit_codes)
+    assert sorted((int(code), result) for code, result, _ in codes) == [
+        (0, "Success"),
+        (1, "Installation failure"),
+        (2, "Invalid options"),
+        (10, "Doctor failure"),
+    ]
+    details = {code: text for code, _, text in codes}
+    assert "Doctor" in details["0"]
+    assert "Skill" in details["1"]
+    assert any(
+        "`linx doctor`" in paragraph
+        and "`linx skill install`" in paragraph
+        and re.search(r"\b1\b", paragraph)
+        for paragraph in exit_codes.split("\n\n")
+    )
+
+    uninstall = _guide_section(guide, "Uninstall")
+    assert "`uv tool uninstall openlinx`" in uninstall
+    assert "(https://docs.astral.sh/uv/getting-started/installation/#uninstallation)" in uninstall
+    locations = {
+        item: (action, set(re.findall(r"`([^`]+)`", paths)))
+        for item, action, paths in _guide_rows(uninstall)
+    }
+    assert locations["Claude Code Skill"] == (
+        "Remove manually",
+        {"~/.claude/skills/openlinx", r"%USERPROFILE%\.claude\skills\openlinx"},
+    )
+    assert locations["Codex Skill"] == (
+        "Remove manually",
+        {"~/.agents/skills/openlinx", r"%USERPROFILE%\.agents\skills\openlinx"},
+    )
+    assert locations["Project copies"] == (
+        "Remove manually",
+        {".claude/skills/openlinx", ".agents/skills/openlinx"},
+    )
+    assert locations["Crawl data"] == ("Kept", {"~/.openlinx/", ".openlinx/"})
 
 
 def _run_guide_command(
