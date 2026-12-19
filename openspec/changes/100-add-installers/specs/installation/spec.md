@@ -110,7 +110,7 @@ anything or writing any files.
 When no uv is found, the scripts SHALL check for a complete, nonempty download of Astral's official installer before executing it. They SHALL verify the result and use uv by absolute path for the rest of the run.
 
 The minimum uv version is 0.9.0. For an older uv, the scripts SHALL run
-`uv self update` unless the POSIX check below blocks it. If the update
+`uv self update` unless a POSIX check below blocks it. If the update
 fails, they SHALL exit with code 1 and a hint.
 
 On POSIX, before planning or running `uv self update`, `install.sh` SHALL
@@ -118,10 +118,21 @@ verify that the discovered uv executable is a regular file inside `$HOME`.
 It SHALL reject a symbolic link even if its target is inside `$HOME`, and
 a file whose parent directory resolves outside `$HOME`.
 
-If this check fails, `install.sh` SHALL explain the refusal and advise
-updating uv with the package manager. With `--dry-run`, it SHALL show
-the refusal in the plan and exit 0 without planning the update or any
-later step. A real run SHALL exit 1 without attempting the update or
+If this executable check fails, `install.sh` SHALL advise updating uv
+with the package manager.
+
+Before planning or running the update on POSIX, `install.sh` SHALL also
+apply the same safety checks to all update and installation destinations
+in both modes. These include `uvx`, the uv receipt, the tool, Python, bin
+and cache directories and any required shell startup file changes.
+It SHALL refuse unsafe writes, including a symbolic link at
+`uv/uv-receipt.json` even within `$HOME`, or a cache directory that
+resolves outside `$HOME`.
+
+For either kind of refusal, `install.sh` SHALL explain the cause and give
+a hint specific to it. With `--dry-run`, it SHALL show the refusal in the
+plan and exit 0 without changing any files or listing `uv self update` or
+any later step. A real run SHALL exit 1 before attempting the update or
 writing any files.
 
 #### Scenario: uv missing on macOS or Linux
@@ -151,7 +162,24 @@ writing any files.
 
 #### Scenario: uv too old
 - **WHEN** `sh scripts/install.sh --dry-run` runs with the real uv 0.8.0 from PyPI installed as a regular file in a temporary folder under `$HOME` that comes first on PATH
+- **AND** all update and installation destinations and any required PATH change are safe
 - **THEN** stdout contains the line `would run: uv self update`
+
+#### Scenario: uv self update rejects receipt link to bashrc
+- **WHEN** `sh scripts/install.sh --dry-run` finds the real uv 0.8.0 from PyPI as a regular
+  file under `$HOME` first on PATH and `$HOME/.config/uv/uv-receipt.json` links to `$HOME/.bashrc`
+- **THEN** the script exits 0 and the plan explains why the receipt is unsafe without listing
+  `uv self update` or any later step
+- **AND** the same invocation without `--dry-run` exits 1 before attempting the update or writing
+  any files, and both runs leave the link and `.bashrc` unchanged
+
+#### Scenario: uv self update rejects cache outside home
+- **WHEN** `sh scripts/install.sh --dry-run` finds the real uv 0.8.0 from PyPI as a regular
+  file under `$HOME` first on PATH and `UV_CACHE_DIR` resolves outside `$HOME`
+- **THEN** the script exits 0 and the plan explains why `UV_CACHE_DIR` is unsafe without listing
+  `uv self update` or any later step
+- **AND** the same invocation without `--dry-run` exits 1 before attempting the update or writing
+  any files, and both runs leave the profile and cache unchanged
 
 #### Scenario: POSIX plan refuses to update uv through a symbolic link
 - **WHEN** `sh scripts/install.sh --dry-run` finds a symbolic link under `$HOME` to uv 0.8.0 also inside `$HOME`
