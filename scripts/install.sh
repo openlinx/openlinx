@@ -72,6 +72,14 @@ fail() {
     exit 1
 }
 
+install_failed() {
+    if [ "${CODEX_SANDBOX_NETWORK_DISABLED:-}" = 1 ]; then
+        advice='For downloads, approve network access in Codex or set network_access = true'
+        fail "$1" "$2. $advice"
+    fi
+    fail "$1" "$2"
+}
+
 uv_supported() {
     info=$("$uv" --version) || fail 'cannot read uv version' 'check your uv installation'
     awk -v line="$info" -v minimum="$MIN_UV_VERSION" 'BEGIN {
@@ -289,7 +297,7 @@ if [ "$dry_run" = yes ]; then print_plan; fi
 case "$package" in
     *.whl)
         [ -f "$package" ] ||
-            fail "wheel not found: $package" 'check the path supplied to --package' ;;
+            install_failed "wheel not found: $package" 'check the path supplied to --package' ;;
 esac
 filename=${package##*/}
 case "$filename" in
@@ -315,7 +323,7 @@ fi
 step 'uv is ready'
 step 'Install OpenLinx'
 "$uv" tool install --python "$PYTHON_VERSION" --reinstall "$(absolute_path "$package")" ||
-    fail 'OpenLinx installation failed' "check the wheel and Python $PYTHON_VERSION"
+    install_failed 'OpenLinx installation failed' "check the wheel and Python $PYTHON_VERSION"
 step 'Check PATH'
 if ! tool_bin_on_path; then
     if [ "$modify_path" = yes ]; then

@@ -6,10 +6,12 @@ import shutil
 import ssl
 import subprocess
 import sys
+from importlib.metadata import requires
 from pathlib import Path
 
 import pytest
 import trustme
+from packaging.requirements import Requirement
 
 from tests.fixture_site.hosts import FixtureResolver
 from tests.fixture_site.plugin import StartSite
@@ -146,3 +148,55 @@ def assert_missing_wheel(error: str, missing: Path) -> None:
     reason, _, path = error.removeprefix("error: ").partition(": ")
     assert re.fullmatch(r"wheel not found|missing wheel|wheel does not exist", reason, re.I)
     assert path == str(missing)
+
+
+def test_codex_hint_on_a_blocked_download(with_uv: dict[str, str], tmp_path: Path) -> None:
+    with_uv["CODEX_SANDBOX_NETWORK_DISABLED"] = "1"
+    missing = tmp_path / "missing.whl"
+    result = run_sh(with_uv, "--no-skill", "--package", str(missing))
+    assert result.returncode == 1
+    error, hint = failure_lines(result.stderr)
+    assert_missing_wheel(error, missing)
+    path_hint, _, network_hint = hint.partition(". ")
+    assert_path_hint(path_hint)
+    assert "network_access = true" in network_hint
+    assert_network_hint(network_hint)
+
+
+def assert_network_hint(advice: str) -> None:
+    assert re.fullmatch(
+        r"(?:(?:for downloads|to download packages), )?"
+        r"(?:(?:approve|allow) network access in Codex(?: or (?:set|enable) network_access = true)?"
+        r"|(?:set|enable) network_access = true)\.?",
+        advice,
+        re.I,
+    )
+
+
+@pytest.mark.parametrize("disabled", ["0", "1"])
+def test_codex_hint_when_uv_cannot_resolve_dependencies(
+    offline_install: dict[str, str], wheel: Path, tmp_path: Path, disabled: str
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    offline_install.update(UV_FIND_LINKS=str(empty), CODEX_SANDBOX_NETWORK_DISABLED=disabled)
+    result = run_sh(offline_install, "--no-skill", "--package", str(wheel), timeout=45)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert not (Path(offline_install["UV_TOOL_BIN_DIR"]) / "linx").exists()
+    error, hint = failure_lines(result.stderr)
+    uv_error = result.stderr.rpartition(error)[0]
+    unavailable = re.search(
+        r"\b([\w.-]+) (?:was not found in|is missing from|is absent from) the cache\b",
+        uv_error,
+        re.I,
+    )
+    assert unavailable, uv_error
+    assert unavailable[1] in {Requirement(dep).name for dep in requires("openlinx") or ()}
+    assert re.fullmatch(
+        r"error: (?:OpenLinx installation failed|failed to install OpenLinx)\.?", error, re.I
+    )
+    if disabled == "1":
+        assert_network_hint(hint.partition(". ")[2])
+    else:
+        assert "network_access" not in hint
+        assert "network access" not in hint.lower()
