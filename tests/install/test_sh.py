@@ -20,6 +20,15 @@ pytestmark = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def bash_startup(installer_env: dict[str, str], tmp_path: Path) -> None:
+    installer_env["SHELL"] = "/bin/bash"
+    for name in ("find", "readlink"):
+        utility = shutil.which(name)
+        assert utility is not None
+        (tmp_path / "bin" / name).symlink_to(utility)
+
+
 @pytest.mark.parametrize("on_path", [False, True], ids=["without-uv", "with-uv"])
 @pytest.mark.parametrize("package", [False, True], ids=["alone", "after-package"])
 def test_unknown_option_in_sh(
@@ -149,6 +158,21 @@ def test_uv_missing_on_macos_or_linux(
     assert profile_tree(isolated_home) == before
 
 
+def test_missing_uv_with_dash_plans_bootstrap(
+    installer_env: dict[str, str], isolated_home: Path
+) -> None:
+    installer_env["SHELL"] = "/bin/dash"
+    assert shutil.which("uv", path=installer_env["PATH"]) is None
+    assert profile_tree(isolated_home) == {}
+    result = run_sh(installer_env, "--dry-run")
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("would run: ")
+    assert "https://astral.sh/uv/install.sh" in lines[0]
+    assert "would run: uv tool install --python 3.14 openlinx==0.1.0rc1" in lines[1:]
+    assert profile_tree(isolated_home) == {}
+
+
 @pytest.mark.skipif(
     "OPENLINX_TEST_UV_OLD" not in os.environ,
     reason="set OPENLINX_TEST_UV_OLD to uv 0.8.0 from PyPI",
@@ -198,34 +222,53 @@ def test_verification_commands(with_uv: dict[str, str]) -> None:
     assert install < version < lines.index("would run: linx doctor --format table")
 
 
-@pytest.mark.parametrize("already_on_path", [False, True])
+@pytest.mark.parametrize(
+    ("already_on_path", "startup_shell"),
+    [(False, None), (True, None), (True, "/bin/dash")],
+    ids=["False", "True", "dash-already-on-path"],
+)
 def test_path_update_planned(
-    with_uv: dict[str, str], isolated_home: Path, *, already_on_path: bool
+    with_uv: dict[str, str],
+    isolated_home: Path,
+    *,
+    already_on_path: bool,
+    startup_shell: str | None,
 ) -> None:
     tools = str(isolated_home / "tool bin")
     with_uv["UV_TOOL_BIN_DIR"] = tools
+    if startup_shell is not None:
+        with_uv["SHELL"] = startup_shell
     if already_on_path:
         with_uv["PATH"] += os.pathsep + tools
     result = run_sh(with_uv, "--dry-run")
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     update = "would run: uv tool update-shell"
+    install = lines.index("would run: uv tool install --python 3.14 openlinx==0.1.0rc1")
+    version = lines.index("would run: linx --version")
     if already_on_path:
+        assert install < version
         assert update not in lines
         assert "export PATH=" not in result.stdout
     else:
-        install = lines.index("would run: uv tool install --python 3.14 openlinx==0.1.0rc1")
-        assert install < lines.index(update) < lines.index("would run: linx --version")
+        assert install < lines.index(update) < version
         assert f'would run: export PATH="{tools}:$PATH"' in lines
 
 
-def test_path_left_alone_on_request(with_uv: dict[str, str], isolated_home: Path) -> None:
+@pytest.mark.parametrize("startup_shell", [None, "/bin/dash"], ids=["default", "dash"])
+def test_path_left_alone_on_request(
+    with_uv: dict[str, str], isolated_home: Path, startup_shell: str | None
+) -> None:
     tools = str(isolated_home / 'my "$tool" bin')
     with_uv["UV_TOOL_BIN_DIR"] = tools
+    if startup_shell is not None:
+        with_uv["SHELL"] = startup_shell
     result = run_sh(with_uv, "--dry-run", "--no-modify-path")
     assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert "would run: uv tool install --python 3.14 openlinx==0.1.0rc1" in lines
     assert "uv tool update-shell" not in result.stdout
-    (instruction,) = (line for line in result.stdout.splitlines() if "export PATH=" in line)
+    (instruction,) = (line for line in lines if "export PATH=" in line)
     command = instruction.removeprefix("would run: ")
     shell = shutil.which("sh")
     assert shell is not None
@@ -239,6 +282,161 @@ def test_path_left_alone_on_request(with_uv: dict[str, str], isolated_home: Path
     )
     assert applied.stdout == f"{tools}:{with_uv['PATH']}"
     assert profile_tree(isolated_home) == {}
+
+
+def assert_path_blocker(
+    env: dict[str, str], wheel: Path, *options: str, unset_shell: bool = False
+) -> tuple[str, str]:
+    home = Path(env["HOME"])
+    (home / ".profile").write_bytes(b"# keep this profile\n")
+    cache = Path(env["UV_CACHE_DIR"])
+    cache.mkdir(parents=True)
+    (cache / "marker").write_bytes(b"keep the cache too\n")
+    shell = shutil.which("sh")
+    assert shell is not None
+    cwd = home.parent
+    launcher = [shell, str(SCRIPT)]
+    if unset_shell:
+        env.pop("SHELL")
+        # Bash may initialize SHELL on startup, so unset it in the shell that runs the script.
+        launcher = [shell, "-c", 'unset SHELL; . "$0"', str(SCRIPT)]
+    before = profile_tree(cwd)
+    args = ("--no-skill", "--package", str(wheel), *options)
+
+    def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=15,
+        )
+
+    plan = run([*launcher, "--dry-run", *args])
+    assert plan.returncode == 0, (plan.stdout, plan.stderr)
+    assert plan.stderr == ""
+    assert profile_tree(cwd) == before
+    assert "export PATH=" not in plan.stdout
+    assert "uv tool update-shell" not in plan.stdout
+    lines = plan.stdout.splitlines()
+    assert len(lines) == 1, plan.stdout
+    (instruction,) = lines
+    assert instruction.startswith("would run: ")
+
+    planned = run([shell, "-c", instruction.removeprefix("would run: ")])
+    assert planned.returncode == 1
+    assert planned.stdout == ""
+    assert profile_tree(cwd) == before
+
+    actual = run([*launcher, *args])
+    assert actual.returncode == 1, (actual.stdout, actual.stderr)
+    assert actual.stdout == ""
+    assert actual.stderr == planned.stderr
+    assert profile_tree(cwd) == before
+    error, hint = actual.stderr.splitlines()
+    assert error.startswith("error:")
+    assert hint.startswith("hint:")
+    return error, hint
+
+
+@pytest.mark.parametrize("options", [(), ("--no-modify-path",)], ids=["update", "no-update"])
+def test_colon_in_tool_bin_blocks_installation(
+    with_uv: dict[str, str], isolated_home: Path, wheel: Path, options: tuple[str, ...]
+) -> None:
+    with_uv["UV_TOOL_BIN_DIR"] = str(isolated_home / "tools:bin")
+    error, hint = assert_path_blocker(with_uv, wheel, *options)
+    assert re.fullmatch(
+        r"error: (?:(?:a colon|colons) (?:separates?|delimits?) (?:the )?entries in PATH"
+        r"|PATH entries are (?:separated|delimited) by (?:a colon|colons))"
+        r"(?:, so the (?:uv )?tool bin cannot contain (?:one|a colon))?\.?",
+        error,
+        re.I,
+    )
+    assert "UV_TOOL_BIN_DIR" in hint
+    assert re.search(r"\b(?:without (?:a )?colon|no colon|colon-free)\b", hint, re.I)
+
+
+@pytest.mark.parametrize("startup_shell", ["/bin/dash", None], ids=["unsupported", "missing"])
+def test_unavailable_shell_blocks_startup_update(
+    with_uv: dict[str, str], wheel: Path, startup_shell: str | None
+) -> None:
+    if startup_shell is not None:
+        with_uv["SHELL"] = startup_shell
+    error, hint = assert_path_blocker(with_uv, wheel, unset_shell=startup_shell is None)
+    assert re.search(r"\b(?:cannot|unable to)\b.*\bsafe\b.*\bstartup files\b.*\bshell\b", error)
+    assert "--no-modify-path" in hint
+
+
+def test_dollar_in_tool_bin_blocks_startup_update(
+    with_uv: dict[str, str], isolated_home: Path, wheel: Path
+) -> None:
+    with_uv["UV_TOOL_BIN_DIR"] = str(isolated_home / "tools$bin")
+    error, hint = assert_path_blocker(with_uv, wheel)
+    assert re.search(r"\btool bin\b.*\bsafely\b.*\bstartup files\b", error)
+    assert "--no-modify-path" in hint
+
+
+def assert_bin_location_error(error: str, hint: str) -> None:
+    assert re.fullmatch(
+        r"error: UV_TOOL_BIN_DIR (?:must|needs to) be (?:within|inside) (?:the|your) "
+        r"(?:user profile|home directory)\.?",
+        error,
+        re.I,
+    )
+    assert re.fullmatch(
+        r"hint: (?:choose|use|select) (?:a )?(?:folder|directory) (?:under|within|inside) "
+        r"(?:the|your) (?:home directory|user profile) for UV_TOOL_BIN_DIR\.?",
+        hint,
+        re.I,
+    )
+
+
+def assert_startup_location_error(error: str, hint: str, file: str) -> None:
+    message, target = error.removeprefix("error: ").split(": ", 1)
+    assert target == file
+    assert re.fullmatch(
+        r"(?:cannot|unable to) safely update (?:the )?startup file (?:within|inside) "
+        r"(?:the|your) (?:user profile|home directory)",
+        message,
+        re.I,
+    )
+    assert re.fullmatch(r"hint: (?:pass|use|specify) --no-modify-path\.?", hint, re.I)
+
+
+def test_tool_bin_outside_home_blocks_installation(
+    with_uv: dict[str, str], isolated_home: Path, wheel: Path
+) -> None:
+    with_uv["UV_TOOL_BIN_DIR"] = str(isolated_home.parent / "outside")
+    error, hint = assert_path_blocker(with_uv, wheel)
+    assert_bin_location_error(error, hint)
+
+
+@pytest.mark.parametrize("symlink", [True, False], ids=["symlink", "hardlink"])
+def test_startup_file_link_outside_home_blocks_update(
+    with_uv: dict[str, str], isolated_home: Path, wheel: Path, *, symlink: bool
+) -> None:
+    outside = isolated_home.parent / "outside"
+    outside.write_bytes(b"# do not edit outside HOME\n")
+    startup = isolated_home / ".bashrc"
+    if symlink:
+        startup.symlink_to(outside)
+    else:
+        startup.hardlink_to(outside)
+    error, hint = assert_path_blocker(with_uv, wheel)
+    assert_startup_location_error(error, hint, str(startup))
+
+
+def test_startup_path_with_newline_has_one_plan_line(
+    with_uv: dict[str, str], isolated_home: Path, wheel: Path
+) -> None:
+    outside = isolated_home.parent / "outside\nzsh"
+    outside.mkdir()
+    with_uv.update(SHELL="/bin/zsh", ZDOTDIR=str(outside))
+    error, hint = assert_path_blocker(with_uv, wheel)
+    assert_startup_location_error(error, hint, ".zshenv")
 
 
 @pytest.mark.parametrize("yes", ["--yes", "-y"])

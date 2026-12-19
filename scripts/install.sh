@@ -91,6 +91,43 @@ escape_for_quotes() {
     printf '%s\n' "$1" | sed 's/["$`\\]/\\&/g'
 }
 
+absolute_path() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$PWD" "$1" ;;
+    esac
+}
+
+report_path_blocker() {
+    if [ "$dry_run" = yes ]; then
+        message=$(escape_for_quotes "$1")
+        hint=$(escape_for_quotes "$2")
+        printf '%s\n' \
+            "would run: (printf 'error: %s\\nhint: %s\\n' \"$message\" \"$hint\" >&2; exit 1)"
+        exit 0
+    fi
+    fail "$1" "$2"
+}
+
+tool_bin_on_path() {
+    case ":${PATH:-}:" in
+        *":$bin:"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+check_startup_shell() {
+    shell=${SHELL:-}
+    while [ "$shell" != "${shell%/}" ]; do shell=${shell%/}; done
+    shell=${shell##*/}
+    shell=${shell%.*}
+    case "$shell" in
+        bash|zsh|fish|ksh|csh) ;;
+        *) report_path_blocker 'cannot determine safe startup files for this shell' \
+            'pass --no-modify-path' ;;
+    esac
+}
+
 plan_skill() {
     [ -d "$HOME/.$1" ] || command -v "$1" >/dev/null || return 0
     detected=yes
@@ -106,7 +143,12 @@ plan_skill() {
 
 UV_INSTALLER=https://astral.sh/uv/install.sh
 uv=$(find_uv) || uv=
-if [ "$dry_run" = yes ]; then
+print_plan() {
+    if [ -n "$uv" ]; then
+        prepare_installed_path
+    else
+        bin=${UV_TOOL_BIN_DIR:-${XDG_BIN_HOME:-"$HOME/.local/bin"}}
+    fi
     if [ -z "$uv" ]; then
         prefix=
         if [ "$modify_path" = no ]; then
@@ -126,21 +168,14 @@ if [ "$dry_run" = yes ]; then
     else
         printf 'would run: uv tool install --python %s openlinx==%s\n' "$PYTHON_VERSION" "$OPENLINX_VERSION"
     fi
-    if [ -n "$uv" ]; then
-        bin=$("$uv" tool dir --bin) || fail 'cannot find the tool bin directory' 'check uv tool dir --bin'
-    else
-        bin=${UV_TOOL_BIN_DIR:-${XDG_BIN_HOME:-"$HOME/.local/bin"}}
+    if ! tool_bin_on_path; then
+        if [ "$modify_path" = yes ]; then
+            printf '%s\n' 'would run: uv tool update-shell'
+        fi
+        # The user may paste this line into a shell that expands the real PATH.
+        escaped=$(escape_for_quotes "$bin")
+        printf "would run: export PATH=\"%s:\$PATH\"\n" "$escaped"
     fi
-    case ":$PATH:" in
-        *":$bin:"*) ;;
-        *)
-            if [ "$modify_path" = yes ]; then
-                printf '%s\n' 'would run: uv tool update-shell'
-            fi
-            # The user may paste this line into a shell that expands the real PATH.
-            escaped=$(escape_for_quotes "$bin")
-            printf "would run: export PATH=\"%s:\$PATH\"\n" "$escaped" ;;
-    esac
     printf '%s\n' 'would run: linx --version' 'would run: linx doctor --format table'
     if [ "$skills" = yes ]; then
         detected=no
@@ -151,13 +186,6 @@ if [ "$dry_run" = yes ]; then
         fi
     fi
     exit 0
-fi
-
-absolute_path() {
-    case "$1" in
-        /*) printf '%s\n' "$1" ;;
-        *) printf '%s/%s\n' "$PWD" "$1" ;;
-    esac
 }
 
 # Resolve the deepest existing parent before uv creates missing directories.
@@ -175,7 +203,7 @@ inside_home() (
 )
 
 check_destination() {
-    inside_home "$2" || fail "$1 must be within the user profile" \
+    inside_home "$2" || report_path_blocker "$1 must be within the user profile" \
         "choose a folder under your home directory for $1"
 }
 
@@ -204,10 +232,8 @@ startup_file_in_home() (
 )
 
 check_startup_files() {
-    shell=${SHELL:-}
-    while [ "$shell" != "${shell%/}" ]; do shell=${shell%/}; done
-    shell=${shell##*/}
-    case "${shell%.*}" in
+    check_startup_shell
+    case "$shell" in
         bash)
             # uv selects the first existing login file, or creates .bash_profile.
             login=$profile/.bash_profile
@@ -219,19 +245,43 @@ check_startup_files() {
         fish) set -- "${XDG_CONFIG_HOME:-$profile/.config}/fish/config.fish" ;;
         ksh) set -- "$profile/.profile" "$profile/.kshrc" ;;
         csh) set -- "$profile/.cshrc" "$profile/.login" ;;
-        *) fail 'cannot determine safe startup files for this shell' 'pass --no-modify-path' ;;
     esac
     # uv inserts the tool bin into double quotes in the startup file.
     case "$bin" in
-        *'"'*|*\\*|*'$'*|*'`'*|*':'*|*'!'*|*'
-'*) fail 'the tool bin cannot safely be added to shell startup files' 'pass --no-modify-path' ;;
+        *'"'*|*\\*|*'$'*|*'`'*|*'!'*|*'
+'*) report_path_blocker 'the tool bin cannot safely be added to shell startup files' \
+        'pass --no-modify-path' ;;
     esac
     for file do
-        startup_file_in_home "$file" ||
-            fail "cannot safely update startup file within the user profile: $file" \
+        if ! startup_file_in_home "$file"; then
+            # Keep the diagnostic on one line even when a startup directory contains LF.
+            case "$file" in
+                *'
+'*) file=${file##*/} ;;
+            esac
+            report_path_blocker "cannot safely update startup file within the user profile: $file" \
                 'pass --no-modify-path'
+        fi
     done
 }
+
+prepare_installed_path() {
+    bin=$("$uv" tool dir --bin) || fail 'cannot find the tool bin directory' 'check uv tool dir --bin'
+    bin=$(absolute_path "$bin")
+    case "$bin" in
+        *:*)
+            report_path_blocker 'a colon separates entries in PATH, so the uv tool bin cannot contain one' \
+                'set UV_TOOL_BIN_DIR to a full path under HOME without a colon and rerun' ;;
+    esac
+    profile=$(CDPATH='' cd -P "$HOME" && pwd -P) ||
+        report_path_blocker 'cannot resolve HOME' 'check your home directory'
+    check_destination UV_TOOL_BIN_DIR "$bin"
+    if [ "$modify_path" = yes ] && ! tool_bin_on_path; then
+        check_startup_files
+    fi
+}
+
+if [ "$dry_run" = yes ]; then print_plan; fi
 
 [ "$skills" = no ] || fail 'Skill installation is unavailable in this build' 'use --no-skill'
 filename=${package##*/}
@@ -246,30 +296,19 @@ esac
 uv=$(absolute_path "$uv")
 uv_supported || fail 'uv is too old' "install uv $MIN_UV_VERSION or newer"
 
-bin=$("$uv" tool dir --bin) || fail 'cannot find the tool bin directory' 'check uv tool dir --bin'
-bin=$(absolute_path "$bin")
-profile=$(CDPATH='' cd -P "$HOME" && pwd -P) || fail 'cannot resolve HOME' 'check your home directory'
+prepare_installed_path
 tools=$("$uv" tool dir) || fail 'cannot find the tool directory' 'check uv tool dir'
 python_dir=$("$uv" python dir) || fail 'cannot find the Python directory' 'check uv python dir'
 cache=$("$uv" cache dir) || fail 'cannot find the cache directory' 'check uv cache dir'
-check_destination UV_TOOL_BIN_DIR "$bin"
 check_destination UV_TOOL_DIR "$tools/openlinx"
 check_destination UV_PYTHON_INSTALL_DIR "$python_dir"
 check_destination UV_CACHE_DIR "$cache"
 if [ -n "${UV_PYTHON_BIN_DIR:-}" ]; then
     check_destination UV_PYTHON_BIN_DIR "$UV_PYTHON_BIN_DIR"
 fi
-path_missing=no
-case ":${PATH:-}:" in
-    *":$bin:"*) ;;
-    *)
-        path_missing=yes
-        if [ "$modify_path" = yes ]; then check_startup_files; fi ;;
-esac
-
 "$uv" tool install --python "$PYTHON_VERSION" --reinstall "$(absolute_path "$package")" ||
     fail 'OpenLinx installation failed' "check the wheel and Python $PYTHON_VERSION"
-if [ "$path_missing" = yes ]; then
+if ! tool_bin_on_path; then
     if [ "$modify_path" = yes ]; then
         update_output=$(HOME="$profile" UV_TOOL_BIN_DIR="$bin" "$uv" tool update-shell 2>&1) ||
             case "$update_output" in
