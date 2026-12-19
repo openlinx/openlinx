@@ -81,10 +81,24 @@ how to update a package-managed uv if it refuses.
 
 A `.claude` or `.codex` directory under the home folder works even when the
 corresponding executable is off PATH. Also accept `claude` or `codex` on PATH.
-Skip a target whose destination already exists. The direct Command can replace
-a generated Skill of the same version, including user edits. Leave that
-decision to the user. Never pass `--force` or `--project`. Apply
-`--no-skill` before detection, including when `--yes` is set.
+Apply `--no-skill` or `-NoSkill` before detection even with automatic acceptance.
+Skip destinations already present when deciding which Skills to offer.
+Check again immediately before invoking the CLI, after any prompt. If the
+destination now exists, skip it without error. This preserves a Skill
+created while the user answered.
+
+The last check cannot protect a Skill that appears while the CLI starts.
+Even a generated Skill of the same version can contain local edits. For an
+accepted target still missing at the last check, use the verified executable
+to run `linx skill install --target claude --require-missing` or
+`linx skill install --target codex --require-missing`. The [Skill Command](../080-add-agent-skill/design.md)
+enforces absence at the final rename. Keep the flag in both platforms' plans
+and deferred commands, including `linx skill install --require-missing` when
+no agent is detected. Never pass `--force` or `--project`.
+
+Once the installer hands the request to the CLI, a destination conflict or
+an unrecognised flag fails the installation with exit 1. Never retry the
+Command. A retry without the flag could replace the user's edits.
 
 ### D6. Keep answers separate from script input
 

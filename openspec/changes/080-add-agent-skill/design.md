@@ -89,7 +89,21 @@ without consent can discard local edits.
 - **No off switch.** Environment variables are not settings, and a flag on every Command would be noise. Updating or removing the outdated Skill ends the notice.
 - *Alternative:* a field in the stdout JSON. That would change the output contract, and CSV and table output have no place for it.
 
-### D5. Staged replacement for install
+### D5. Staged installation
+
+**In short:** Stage a complete Skill and commit it according to the requested replacement policy.
+
+With `--require-missing`, stage the same complete tree outside the skills folder.
+Never move an existing entry to a backup. Commit with one atomic rename that fails
+if the destination exists. An existence check followed by a POSIX rename can
+still replace an empty directory created between the two operations. Use
+`RENAME_NOREPLACE` on Linux, `RENAME_EXCL` on macOS and a rename without
+replacement on Windows. Fail if the filesystem cannot provide this guarantee.
+On conflict, leave the destination in place and clean up only this install's
+staging folder.
+
+Without `--require-missing`, keep the staged swap for replacements.
+
 1. The new Skill is rendered into `incoming` in a private staging folder next to the skills folder (`~/.claude/.openlinx-staging-<random>/incoming`). Agents load any folder under `skills/` that holds a `SKILL.md`, so a stray copy there would be loaded as a second Skill.
 2. The old folder is moved to `previous` inside that staging folder.
 3. Renaming `incoming` to the destination commits the installation.
@@ -101,7 +115,13 @@ A cleanup failure after the commit is exceptional. The target retains `installed
 - *Alternative:* overwrite file by file. A failure then leaves a mix of versions and a misleading stamp.
 
 ### D6. Refusal rules
-- `skill install` refuses a newer stamp or an unstamped folder unless `--force` is given. An older CLI should not silently downgrade a Skill, and a hand-made `openlinx` Skill is the user's own work.
+
+**In short:** Check the requested policy before deciding whether a stamp permits replacement.
+
+- Reject `--require-missing` with `--force` before writing either target. With
+  `--require-missing`, any occupied destination fails for that target regardless
+  of its stamp. An installer cannot grant consent to discard local edits.
+- Without `--require-missing`, `skill install` refuses a newer stamp or an unstamped folder unless `--force` is given. An older CLI should not silently downgrade a Skill, and a hand-made `openlinx` Skill is the user's own work.
 - `scripts/generate_skill.py` refuses only a non-empty unstamped folder. It is a release tool, so downgrades are normal there, but a mistaken target must not wipe a folder.
 
 ### D7. The repository copy changes only in release commits

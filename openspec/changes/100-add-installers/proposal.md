@@ -17,8 +17,12 @@ the generated Skill instructions.
 - Find or bootstrap uv, select Python 3.14 and install `openlinx==0.1.0rc1`
   for this release. Keep a newer CLI on a default rerun. Set up PATH,
   check `linx --version` and `linx doctor --format table`, then offer
-  `linx skill install --target claude` or `--target codex` for missing Skills.
-- Expose matching script options. These add no CLI Commands, CLI flags or MCP tools.
+  `linx skill install --target claude --require-missing` or
+  `linx skill install --target codex --require-missing` for missing user Skills.
+  Preserve existing Skills even if one appears while the CLI starts. A conflict
+  or a CLI that rejects the flag stops the requested installation without a retry.
+- Expose matching script options. The [Skill change](../080-add-agent-skill/proposal.md)
+  owns the CLI flag `--require-missing`. The scripts add no CLI Commands or MCP tools.
 
 | POSIX sh | PowerShell | Effect |
 |---|---|---|

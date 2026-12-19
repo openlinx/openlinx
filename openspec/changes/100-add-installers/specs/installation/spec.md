@@ -260,21 +260,45 @@ After installing, upgrading or keeping the current version, the scripts SHALL ru
 
 **In short:** Install only missing Skills for agents that accepted the offer.
 
-Unless `--no-skill` is given, the scripts SHALL detect two agents:
+Unless `--no-skill` or `-NoSkill` is given, the scripts SHALL check for both agents.
 - Claude Code: a `~/.claude` folder, or a `claude` command on PATH
 - Codex: a `~/.codex` folder, or a `codex` command on PATH
 
-The scripts SHALL preserve any existing user Skill destination and leave
-project copies alone. For each missing user Skill, ask
-`Install the OpenLinx Skill for <Claude Code|Codex>? [Y/n]`. Enter means yes.
-Read from the terminal (`/dev/tty` in sh). For each yes, use the verified
-executable to run `linx skill install --target claude` or `--target codex`.
-Never request forced replacement.
+The scripts SHALL preserve existing user Skill destinations and leave
+project copies alone. Skip any destination already present when deciding
+which Skills to offer. For each missing user Skill, ask
+`Install the OpenLinx Skill for <Claude Code|Codex>? [Y/n]`.
+Enter means yes. Read from the terminal (`/dev/tty` in sh). With `--yes`
+or `-Yes`, accept without prompting. With `--no-skill` or `-NoSkill`,
+skip all offers and writes even with automatic acceptance.
 
-With `--yes` install missing Skills without prompting. With `--no-skill`
-skip all offers and writes even if `--yes` is present. When no terminal is
-available and `--yes` is absent, or no agent was detected, print the Command
-to run later. A failed requested install SHALL exit 1.
+On a real run, both scripts SHALL check the destination for each accepted
+target immediately before invoking the CLI, after any prompt. If the
+destination exists at this last check, they SHALL skip it without error
+or modification. Otherwise they SHALL use the verified executable and
+the arguments of the matching Command below. They SHALL never request
+`--force` or `--project`.
+
+| Agent | Command |
+|---|---|
+| Claude Code | `linx skill install --target claude --require-missing` |
+| Codex | `linx skill install --target codex --require-missing` |
+
+With automatic acceptance, a dry run SHALL print each matching Command as
+`would run: <exact command>`. Without automatic acceptance, a dry run SHALL
+show the question for each missing Skill. On a real run with neither a terminal
+nor automatic acceptance, the scripts SHALL print the matching Command
+for each missing Skill to run later.
+
+When Skill offers are enabled and neither agent is detected, the hint SHALL use
+`linx skill install --require-missing`. A dry run SHALL plan to print
+that hint without scheduling a Skill install.
+
+If the destination appears after the last check, as the CLI starts or
+before it can put the Skill in place, the scripts SHALL preserve that
+destination and fail the request. If the CLI rejects `--require-missing`,
+the request SHALL also fail. A failed request SHALL end the installation
+with exit 1 without retrying the Command.
 
 #### Scenario: Preserve an existing Skill
 - **WHEN** `--yes` finds a generated Claude Code Skill stamped `0.1.0rc1` with an edited reference and a missing Codex Skill for a detected Codex
@@ -284,9 +308,37 @@ to run later. A failed requested install SHALL exit 1.
 - **WHEN** `-Yes` runs with `Test User\.codex` present and an edited `.agents\skills\openlinx\SKILL.md`
 - **THEN** the existing Skill directory remains byte-identical
 
+#### Scenario: Preserve a Skill created while waiting for an answer
+- **WHEN** Doctor succeeds and an edited Claude Code Skill appears while
+  `sh scripts/install.sh --package <wheel>` waits for an answer
+- **AND** the user accepts by pressing Enter
+- **THEN** the installer skips that Skill, leaves its entire tree unchanged and exits 0
+
+#### Scenario: Late Skill conflict in sh
+- **WHEN** `sh scripts/install.sh --yes --package <wheel>` requests a missing Claude Code Skill
+- **AND** a Skill with the CLI's stamp and an edited reference appears as the CLI starts
+- **THEN** the installer exits 1 after one attempt and preserves the entire tree byte for byte
+
+#### Scenario: Late Skill conflict in PowerShell
+- **WHEN** `scripts/install.ps1 -Yes -Package <wheel>` requests a missing Codex Skill
+  in either supported host
+- **AND** a Skill with the CLI's stamp and an edited reference appears as the CLI starts
+- **THEN** the installer returns 1 after one attempt and the new Codex tree stays byte-identical
+
+#### Scenario: Older CLI rejects the Skill flag in sh
+- **WHEN** `sh scripts/install.sh --yes --package <wheel>` requests a missing Claude Code Skill
+  and the verified CLI rejects `--require-missing` as an unknown option
+- **THEN** the installer exits 1 after one attempt and the Claude Code Skill remains absent
+
+#### Scenario: Older CLI rejects the Skill flag in PowerShell
+- **WHEN** `scripts/install.ps1 -Yes -Package <wheel>` requests a missing Codex Skill in either
+  supported host and the verified CLI rejects `--require-missing` as an unknown option
+- **THEN** the installer returns 1 after one attempt and the Codex Skill remains absent
+
 #### Scenario: Claude Code detected with --yes
 - **WHEN** `sh scripts/install.sh --dry-run --yes` runs with a home folder that holds a `.claude` folder and no `.codex` folder, and with no `claude` or `codex` command on PATH
-- **THEN** stdout contains the line `would run: linx skill install --target claude` and no line containing `--target codex`
+- **THEN** stdout contains the line `would run: linx skill install --target claude --require-missing`
+  and no line containing `--target codex`
 
 #### Scenario: Codex detected by its folder
 - **WHEN** `sh scripts/install.sh --dry-run` runs with a home folder that holds only a `.codex` folder
@@ -298,7 +350,19 @@ to run later. A failed requested install SHALL exit 1.
 
 #### Scenario: No terminal to ask
 - **WHEN** `sh scripts/install.sh --package <wheel>` runs without `--yes`, in a new session without a controlling terminal, with a home folder that holds a `.claude` folder
-- **THEN** `<home>/.claude/skills/openlinx` does not exist after the run, and stdout contains `linx skill install --target claude`
+- **THEN** `<home>/.claude/skills/openlinx` does not exist after the run and stdout contains
+  the line `linx skill install --target claude --require-missing`
+
+#### Scenario: Deferred Codex Skill in PowerShell
+- **WHEN** `scripts/install.ps1 -Package <wheel>` runs in either supported host with redirected
+  input, a detected Codex, no Codex Skill and no automatic acceptance
+- **THEN** stdout contains the line `linx skill install --target codex --require-missing`
+  and the Codex Skill remains absent
+
+#### Scenario: Plan with no agents shows the command for later
+- **WHEN** a dry run with Skill offers enabled detects neither agent on POSIX or Windows
+- **THEN** the plan shows a message with `linx skill install --require-missing` and schedules
+  no Skill installation
 
 #### Scenario: Answer read from the terminal when piped
 - **WHEN** on a Linux runner `cat scripts/install.sh | sh -s -- --package <wheel>` runs under a pseudo-terminal that answers `n`, with a home folder that holds a `.claude` folder
@@ -408,7 +472,8 @@ and failure. `-File` SHALL return the same process exit code. A child
 
 #### Scenario: Profile path with a space
 - **WHEN** `scripts/install.ps1 -DryRun -Yes` runs on Windows with `USERPROFILE` set to `<tmp>\Test User`, which holds a `.claude` folder, and uv 0.12 on PATH
-- **THEN** the exit code is 0, and stdout contains the line `would run: linx skill install --target claude`
+- **THEN** the exit code is 0 and stdout contains the line
+  `would run: linx skill install --target claude --require-missing`
 
 ### Requirement: Uninstall instructions
 

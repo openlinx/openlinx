@@ -285,7 +285,7 @@ In v0.2, the Guardrails SHALL also tell the agent to run `linx crawl --dry-run` 
 
 #### Scenario: Flags of skill install
 - **WHEN** the `## linx skill install` section of `references/commands.md` is read
-- **THEN** it lists `--target` with the accepted values `claude`, `codex` and `all` and the default `all`, and it lists `--project` and `--force`
+- **THEN** it lists `--target` with the accepted values `claude`, `codex` and `all` and the default `all`, and it lists `--project`, `--force` and `--require-missing` with default `false`
 
 ### Requirement: Columns reference
 `references/columns.md` SHALL list every column of the `pages` table that `linx schema pages --format json` reports, with its type and description. For each column that stays null until a later release, it SHALL name that release, as its schema description does. In v0.2, it SHALL also list the `segment` field accepted by `linx pages --fields`.
@@ -438,7 +438,20 @@ Every line in a fenced code block of any generated file that starts with `linx `
 - **THEN** `targets[0].path` in the JSON result is `<tmp>\Ana Lopez\.claude\skills\openlinx`, and `SKILL.md` exists in that folder
 
 ### Requirement: Replacing an installed Skill
-When the destination folder already exists, `linx skill install` SHALL act as follows:
+**In short:** `--require-missing` permits creation only. By default the stamp determines replacement.
+
+With `--require-missing`, `linx skill install` SHALL install the complete generated
+Skill only if the destination is absent when the Skill is put in place. This
+condition SHALL hold atomically for each selected target. Any occupied destination,
+including an empty folder or an edited Skill with the current stamp, SHALL remain
+in place and unchanged. If the destination is occupied or atomic creation without
+replacement is unavailable, the target SHALL report `failed` with `skill_write_failed`.
+In either case the Command SHALL report `skill_install_incomplete` and exit 1.
+
+Combining `--require-missing` and `--force` SHALL produce `usage_error` and exit 2
+with empty stdout before writing any target.
+
+Without `--require-missing`, the following rules SHALL apply to an existing folder.
 - **Generated Skill, same or older version:** replace it. The folder SHALL then contain exactly the generated files.
 - **Stamp names a newer version than the CLI:** leave the folder unchanged, and report the target as `skipped` with reason `newer_installed`.
 - **No OpenLinx stamp:** leave the folder unchanged, and report the target as `skipped` with reason `not_generated`.
@@ -447,13 +460,39 @@ When the destination folder already exists, `linx skill install` SHALL act as fo
 
 After the complete new Skill is renamed into place, a cleanup failure SHALL retain the complete new Skill and its `installed` or `updated` status. For each affected target the Command SHALL write a `skill_cleanup_failed` warning to stderr, with the remaining staging path in `details.path` and a hint to review and remove that folder manually. This warning SHALL leave the exit code unchanged. An install SHALL only clean up its own staging folders.
 
+#### Scenario: Require missing creates a Skill
+- **WHEN** `linx skill install --target claude --require-missing` runs in an empty home folder
+- **THEN** it exits 0, reports `installed` and writes exactly the six generated files
+  under `<home>/.claude/skills/openlinx`
+
+#### Scenario: Require missing refuses an edited Skill
+- **WHEN** `linx skill install --target claude --require-missing` finds a generated Skill
+  stamped with the CLI version and an edited `references/recipes.md`
+- **THEN** it exits 1 with `skill_install_incomplete`, reports the target as `failed`
+  with `skill_write_failed` and leaves the entire tree byte-for-byte unchanged
+
+#### Scenario: Require missing preserves a late empty directory on POSIX
+- **WHEN** an empty directory appears at `<home>/.agents/skills/openlinx` just as
+  `linx skill install --target codex --require-missing` attempts the final rename on POSIX
+- **THEN** it exits 1, reports `failed` and leaves the very same directory empty and in place
+
+#### Scenario: Require missing preserves a late Skill on Windows
+- **WHEN** a generated Skill with an edited reference appears at
+  `<home>\.agents\skills\openlinx` while `linx skill install --target codex --require-missing`
+  is preparing a new Skill on Windows
+- **THEN** it exits 1, reports `failed` and preserves the entire tree byte for byte
+
+#### Scenario: Require missing conflicts with force
+- **WHEN** `linx skill install --require-missing --force` runs in an empty home folder
+- **THEN** it exits 2, reports `usage_error` on stderr, leaves stdout empty and writes nothing
+
 #### Scenario: Upgrade replaces an older Skill and removes stale files
 - **WHEN** `<home>/.claude/skills/openlinx/` holds a `SKILL.md` stamped `0.0.1` and an extra file `references/old.md`, and `linx skill install --target claude` runs
 - **THEN** the folder holds exactly the six generated files, and the target reports `status` `"updated"` with `previous_version` `"0.0.1"`
 
 #### Scenario: An older generated Skill has a plain description with spaces
 - **WHEN** an older Skill has a single-line unquoted `description` with spaces and a direct generated stamp in block or inline metadata
-- **THEN** the installer recognises the older stamp and upgrades the Skill
+- **THEN** the default install recognises the older stamp and upgrades the Skill
 
 #### Scenario: Newer Skill is kept
 - **WHEN** `<home>/.agents/skills/openlinx/SKILL.md` is stamped `999.0.0` and `linx skill install --target codex` runs
@@ -473,11 +512,11 @@ After the complete new Skill is renamed into place, a cleanup failure SHALL reta
 
 #### Scenario: A nested metadata map resembles a generated stamp
 - **WHEN** `metadata` contains a nested map with `generator` and `version` instead of direct entries
-- **THEN** installation without `--force` reports `not_generated` and keeps the existing files
+- **THEN** the default install reports `not_generated` and keeps the existing files
 
 #### Scenario: An inline metadata value resembles a generated stamp
 - **WHEN** a quoted value in an inline `metadata` map contains commas and text resembling `generator` and `version` entries
-- **THEN** installation without `--force` reports `not_generated` and keeps the existing files byte-for-byte
+- **THEN** the default install reports `not_generated` and keeps the existing files byte-for-byte
 
 #### Scenario: The old Skill includes an unwritable directory (POSIX)
 - **WHEN** a previously installed Skill contains a directory whose files cannot be removed

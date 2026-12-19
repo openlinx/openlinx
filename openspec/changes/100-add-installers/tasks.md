@@ -58,7 +58,17 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 - [x] 2.8b Drive "Wrong CLI version" at seam 8 using real executables from two different builds in a temporary tool directory. Verify the failure precedes any Skill write.
 - [x] 2.9 Drive "Skill installed on a real runner" (install-and-packaging seam).
 - [x] 2.9a Drive "Preserve an existing Skill" at seam 8 with edited reference bytes in one target and a missing second target. Verify all six new files. Repeat with `--yes --no-skill` and check both trees stay unchanged.
+- [ ] 2.9b Drive "Late Skill conflict in sh" at seam 8 with the real CLI from
+  [080](../080-add-agent-skill/tasks.md). Introduce the edited tree at CLI startup.
+  Verify one attempt with `--require-missing`, exit 1 and every byte. Keep
+  "Preserve a Skill created while waiting for an answer" green with exit 0
+  when the last check sees the new Skill. Retain the initial skip and `--no-skill` checks.
+- [ ] 2.9c Drive "Older CLI rejects the Skill flag in sh" at seam 8 with a real wheel
+  built from `4f4f0d26`. Check the unknown option, exit 1, no retry and no Skill write.
 - [x] 2.10 Drive "No terminal to ask" (install-and-packaging seam, in a new session without a controlling terminal).
+- [ ] 2.10a Drive "Plan with no agents shows the command for later" at seam 8 on POSIX.
+  Recheck "Claude Code detected with --yes" and "No terminal to ask". Match the exact
+  commands with `--require-missing` for both targets and the hint without a target.
 - [x] 2.11 Drive "Answer read from the terminal when piped" (install-and-packaging seam, on Linux under `script`, with the answer `n`).
 - [x] 2.12 Drive "uv installed into the home folder" (install-and-packaging seam).
 - [x] 2.12a Drive "Incomplete download in sh" at seams 3 and 8 with the command from the guide and a truncated loopback response. Check that the partial file never runs.
@@ -87,6 +97,16 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 - [ ] 3.13a Drive "Windows keeps a later candidate", "Upgrade reported" and "Already up to date" at seam 8 in both hosts with real installed tools.
 - [ ] 3.13b Drive "Windows preserves an existing Skill" and the `-Yes -NoSkill` case at seam 8. Check the full destination tree before and after each run.
 - [ ] 3.13c Drive "Bootstrap respects the PATH option" on disposable Windows runners at seam 8. Check persistent user PATH as well as startup files.
+- [ ] 3.13d Drive "Late Skill conflict in PowerShell" at seam 8 in both hosts. Introduce
+  the edited tree as the real CLI starts. Check one attempt with `--require-missing`,
+  status 1 and all original bytes. When the last check already sees the Skill after
+  a prompt, verify a successful skip. Retain the initial skip and `-NoSkill` checks.
+- [ ] 3.13e Drive "Older CLI rejects the Skill flag in PowerShell" at seam 8 in both hosts
+  with a real wheel built from `4f4f0d26`. Check the unknown option, status 1, no retry
+  and no Skill write.
+- [ ] 3.13f Drive "Deferred Codex Skill in PowerShell" at seam 8 in both hosts. Recheck
+  "Profile path with a space" and "Plan with no agents shows the command for later".
+  Match the exact commands with `--require-missing` for both agents and the general hint.
 - [ ] 3.14 Docs: add the Windows section to `docs/installation.md`, with the one-liner and the script-block form for passing options.
 - [ ] 3.15 Review: run the code-review skill on group 3's commits, then refactor with the whole suite green.
 

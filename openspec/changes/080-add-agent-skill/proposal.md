@@ -32,9 +32,10 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
 - **Generated references** in `references/`: `commands.md`, `columns.md`, `rules.md`, `sql-schema.md` and `recipes.md`.
   - `sql-schema.md` lists every table, column and index as `linx schema` describes them (nullability, keys, references, allowed values), a joins section, and three written sections: URL and address, Pages and Resources, and the cost of queries (materialised or live Issues, `status` rather than `summary` for polling, which filters scan). It states that reading a crawl file needs SQLite 3.37 or later.
   - `recipes.md` answers common questions with SQL, a `json_each` recipe for `response_headers` included, and each recipe is checked by the rows it returns on the fixture Crawl.
-- **New Command `linx skill install [--target claude|codex|all] [--project] [--force]`.**
+- **New Command `linx skill install [--target claude|codex|all] [--project] [--force | --require-missing]`.**
   - It writes the Skill to `~/.claude/skills/openlinx/` and `~/.agents/skills/openlinx/`. With `--project` it writes to `.claude/skills/openlinx/` and `.agents/skills/openlinx/` in the current folder.
-  - It replaces older generated copies. It will not replace a newer or hand-made Skill unless `--force` is given.
+  - By default it replaces generated copies of the same or an older version. Replacing a newer or hand-made Skill requires `--force`.
+  - `--require-missing` creates a Skill only at an unoccupied destination. The installers use it to preserve edits even when another process creates the Skill during installation.
   - It prints a JSON result that lists every path it wrote. A target that fails carries an error in the full diagnostic shape.
 - **Outdated-Skill notice.** When an installed Skill is older than the CLI, a Command writes one `skill_outdated` warning diagnostic to stderr. `skill install`, `doctor` and the background process of a detached Crawl never print it. `090-add-mcp-server` adds `mcp` to that list in v0.1.1. There is no environment variable to turn it off.
 - **Repository copy and plugin marketplace.** The repository copy ships in v0.1. The marketplace manifests follow in v0.2.
@@ -73,7 +74,7 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
   - `diff`, `duplicates`, `structured-data`: **v0.3**
 - The plugin's MCP server config (`.mcp.json`) belongs to `090-add-mcp-server`, in **v0.1.1**. The install scripts behind the one-liners belong to `100-add-installers` (v0.1), and the release pipeline to `085-add-release` (v0.1).
 - No `linx skill generate` Command. Generation for the repository is a developer script, as the maintainer decided on 2026-09-27.
-- Local edits to an installed Skill are not preserved. Reinstalling replaces the whole folder. No release plans a merge.
+- Replacing a Skill discards local edits to the folder. No release plans a merge.
 - There is no `linx skill uninstall` in v0.1. The uninstall steps are documented by `100-add-installers`.
 - `doctor` does not check PyPI for newer versions and makes no request other than to its target URL. This keeps the no-telemetry principle, and no release plans such a check.
 - Agents other than those that read `.claude/skills` or `.agents/skills` use `npx skills add` until **v1.0** documents them.
