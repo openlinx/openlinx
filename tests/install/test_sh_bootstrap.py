@@ -16,6 +16,7 @@ from tests.support.proxy import ForwardProxy
 
 pytestmark = [
     pytest.mark.slow,
+    pytest.mark.timeout(180),
     pytest.mark.skipif(
         os.environ.get("OPENLINX_TEST_UV_BOOTSTRAP") != "1",
         reason="set OPENLINX_TEST_UV_BOOTSTRAP=1 to download uv from Astral",
@@ -64,13 +65,13 @@ def _version(executable: Path, env: dict[str, str]) -> str:
     return result.stdout.strip()
 
 
-@pytest.mark.timeout(180)
-def test_uv_installed_into_the_home_folder(
+def _assert_bootstrap(
     offline_install: dict[str, str],
     isolated_home: Path,
     tmp_path: Path,
     wheel: Path,
     doctor_proxy: ForwardProxy | None,
+    *options: str,
 ) -> None:
     env = offline_install.copy()
     env["PATH"] = _bootstrap_path(tmp_path / "bin")
@@ -84,7 +85,7 @@ def test_uv_installed_into_the_home_folder(
     assert shutil.which("linx", path=env["PATH"]) is None
     assert not bin_dir.exists()
 
-    result = run_sh(env, "--yes", "--package", str(wheel), timeout=120)
+    result = run_sh(env, "--yes", *options, "--package", str(wheel), timeout=120)
 
     assert result.returncode == 0, (result.stdout, result.stderr)
     uv_version = _version(bin_dir / "uv", env).split()
@@ -99,3 +100,51 @@ def test_uv_installed_into_the_home_folder(
         tunnels = {(request.method, request.target) for request in doctor_proxy.connect_requests}
         assert tunnels == {("CONNECT", "example.com:443")}
         assert doctor_proxy.requests == ()
+
+
+def test_uv_installed_into_the_home_folder(
+    offline_install: dict[str, str],
+    isolated_home: Path,
+    tmp_path: Path,
+    wheel: Path,
+    doctor_proxy: ForwardProxy | None,
+) -> None:
+    _assert_bootstrap(offline_install, isolated_home, tmp_path, wheel, doctor_proxy)
+
+
+def test_bootstrap_respects_the_path_option(
+    offline_install: dict[str, str],
+    isolated_home: Path,
+    tmp_path: Path,
+    wheel: Path,
+    doctor_proxy: ForwardProxy | None,
+) -> None:
+    startup = {
+        ".bashrc": b"# interactive Bash settings\n",
+        ".profile": b"# login settings\n",
+        ".zshrc": b"# interactive Zsh settings\n",
+    }
+    for name, content in startup.items():
+        (isolated_home / name).write_bytes(content)
+
+    _assert_bootstrap(
+        offline_install, isolated_home, tmp_path, wheel, doctor_proxy, "--no-modify-path"
+    )
+
+    for name, content in startup.items():
+        path = isolated_home / name
+        assert not path.is_symlink(), name
+        assert path.read_bytes() == content, name
+    for name in (
+        ".bash_profile",
+        ".bash_login",
+        ".zshenv",
+        ".zprofile",
+        ".zlogin",
+        ".kshrc",
+        ".cshrc",
+        ".login",
+        ".config/fish/config.fish",
+    ):
+        assert not (isolated_home / name).exists(follow_symlinks=False), name
+    assert not list((isolated_home / ".config/fish/conf.d").glob("*.fish"))

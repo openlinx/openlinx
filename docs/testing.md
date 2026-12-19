@@ -249,9 +249,11 @@ TMPDIR="$install_tmp" OPENLINX_TEST_WHEELHOUSE=/path/to/wheels \
 The dedicated POSIX job also sets `OPENLINX_TEST_UV_BOOTSTRAP=1`. Add it
 to the command above to exercise the live Astral download. The test starts
 with no uv on PATH or in the temporary home. It verifies the new uv and
-the CLI in that profile, runs Doctor and checks the exit code. The job
-rejects a missing or skipped bootstrap result. The OpenLinx wheel and its
-dependencies still come from local files.
+the CLI in that profile, runs Doctor and checks the exit code. A second
+profile starts with shell startup files. With `--no-modify-path`, those
+files must keep their original bytes and no new startup file may appear.
+The job requires both tests to pass exactly once. The OpenLinx wheel and
+its dependencies still come from local files.
 
 Use `--no-skill` to skip Skills or `--yes` to install missing user
 Skills for detected agents. The failure test places a file at

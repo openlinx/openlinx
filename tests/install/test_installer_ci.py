@@ -79,6 +79,7 @@ _REQUIRED_INSTALLS = {
     "test_successful_install": "test_sh_install",
     "test_step_lines": "test_sh_install",
     "test_uv_installed_into_the_home_folder": "test_sh_bootstrap",
+    "test_bootstrap_respects_the_path_option": "test_sh_bootstrap",
 }
 
 
