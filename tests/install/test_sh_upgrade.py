@@ -159,10 +159,48 @@ def test_bootstrap_plan_keeps_newer_cli(
 
 
 @pytest.mark.usefixtures("doctor_proxy")
-def test_upgrade_reported(old_install: dict[str, str], wheel: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("pin", "expected"),
+    [
+        ("openlinx==0.0.1", "OpenLinx 0.0.1"),
+        ("OpenLinx==0.1.0RC1", "OpenLinx 0.1.0rc1"),
+        ("openlinx==0.1rc1", "OpenLinx 0.1.0rc1"),
+    ],
+)
+def test_install_pinned_requirement(
+    offline_install: dict[str, str],
+    tmp_path: Path,
+    old_wheel: Path,
+    wheel: Path,
+    pin: str,
+    expected: str,
+) -> None:
+    # Keep both releases available so ignoring the older pin yields the wrong CLI.
+    links = tmp_path / "wheels"
+    links.mkdir()
+    for candidate in (old_wheel, wheel, *Path(offline_install["UV_FIND_LINKS"]).glob("*.whl")):
+        (links / candidate.name).symlink_to(candidate)
+    env = dict(offline_install, UV_FIND_LINKS=links.as_uri())
     (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
 
-    result = run_sh(old_install, "--no-skill", "--package", str(wheel), timeout=45)
+    result = _trace(env, "--package", pin)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    _assert_installed_version(env, expected)
+    assert any(
+        _TOOL_INSTALL.match(line) and "--reinstall" in line.split()
+        for line in result.stderr.splitlines()
+    ), result.stderr
+
+
+@pytest.mark.usefixtures("doctor_proxy")
+def test_upgrade_reported(old_install: dict[str, str], wheel: Path, tmp_path: Path) -> None:
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    relative_wheel = Path("openlinx==archive") / wheel.name
+    (tmp_path / relative_wheel.parent).mkdir()
+    shutil.copyfile(wheel, tmp_path / relative_wheel)
+
+    result = run_sh(old_install, "--no-skill", "--package", str(relative_wheel), timeout=45)
 
     assert result.returncode == 0, (result.stdout, result.stderr)
     _assert_installed_version(old_install, "OpenLinx 0.1.0rc1")

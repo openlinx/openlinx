@@ -80,6 +80,11 @@ install_failed() {
     fail "$1" "$2"
 }
 
+invalid_package() {
+    fail 'expected a local OpenLinx wheel or an exact OpenLinx version' \
+        'use --package <wheel> or --package openlinx==<version>'
+}
+
 uv_supported() {
     info=$("$uv" --version) || fail 'cannot read uv version' 'check your uv installation'
     awk -v line="$info" -v minimum="$MIN_UV_VERSION" 'BEGIN {
@@ -411,9 +416,12 @@ from pathlib import Path
 tool = Path(sys.argv[1]).resolve(strict=True)
 lib = Path(sysconfig.get_path("purelib", scheme="venv", vars={"base": str(tool)}))
 lib.resolve(strict=True).relative_to(tool)
+if sys.argv[2] in ("version", "pin"):
+    from importlib.metadata import distributions
+
+    dist, = distributions(name="openlinx", path=[str(lib)])
 if sys.argv[2] == "version":
     import tomllib
-    from importlib.metadata import distributions
 
     with (tool / "uv-receipt.toml").open("rb") as stream:
         receipt = tomllib.load(stream)["tool"]
@@ -421,14 +429,18 @@ if sys.argv[2] == "version":
         sys.exit(1)
     if not any(item["name"] == "linx" for item in receipt["entrypoints"]):
         sys.exit(1)
-    dist, = distributions(name="openlinx", path=[str(lib)])
     print(dist.version)
 else:
     (lib / "packaging").resolve(strict=True).relative_to(tool)
     sys.path.append(str(lib))
     from packaging.version import Version
 
-    print("keep" if Version(sys.argv[3]) >= Version(sys.argv[4]) else "install")
+    if sys.argv[2] == "pin":
+        if Version(dist.version) != Version(sys.argv[3]):
+            sys.exit(1)
+        print(dist.version)
+    else:
+        print("keep" if Version(sys.argv[3]) >= Version(sys.argv[4]) else "install")
 ' "$tools/openlinx" "$@" 2>/dev/null
 }
 
@@ -490,22 +502,26 @@ else
 fi
 if [ "$dry_run" = yes ]; then print_plan; fi
 
+pin=
 case "$package" in
+    '') selected=$OPENLINX_VERSION ;;
     *.whl)
         [ -f "$package" ] ||
-            install_failed "wheel not found: $package" 'check the path supplied to --package' ;;
+            install_failed "wheel not found: $package" 'check the path supplied to --package'
+        filename=${package##*/}
+        case "$filename" in openlinx-*-*.whl) ;; *) invalid_package ;; esac
+        release=${filename#openlinx-}
+        selected=${release%%-*}
+        package=$(absolute_path "$package") ;;
+    *)
+        # Restrict the input to one exact OpenLinx requirement. uv validates the version.
+        LC_ALL=C PIN="$package" awk 'BEGIN {
+            spec = tolower(ENVIRON["PIN"])
+            if (!sub(/^[[:blank:]]*openlinx[[:blank:]]*==[[:blank:]]*/, "", spec)) exit 1
+            exit (spec !~ /^v?[0-9][a-z0-9.!+_-]*[[:blank:]]*$/)
+        }' || invalid_package
+        pin=${package#*==} ;;
 esac
-if [ -z "$package" ]; then
-    selected=$OPENLINX_VERSION
-else
-    filename=${package##*/}
-    case "$filename" in
-        openlinx-*-*.whl)
-            release=${filename#openlinx-}
-            selected=${release%%-*} ;;
-        *) fail 'this build requires a local OpenLinx wheel' 'use --package <wheel>' ;;
-    esac
-fi
 if [ -z "$uv" ]; then bootstrap_uv; fi
 uv_supported || fail 'uv is too old' "install uv $MIN_UV_VERSION or newer"
 
@@ -514,8 +530,12 @@ step 'uv is ready'
 select_install
 if [ -n "$package" ]; then
     step 'Install OpenLinx'
-    "$uv" tool install --python "$PYTHON_VERSION" --reinstall "$(absolute_path "$package")" ||
-        install_failed 'OpenLinx installation failed' "check the wheel and Python $PYTHON_VERSION"
+    "$uv" tool install --python "$PYTHON_VERSION" --reinstall "$package" ||
+        install_failed 'OpenLinx installation failed' "check the package and Python $PYTHON_VERSION"
+    if [ -n "$pin" ]; then
+        selected=$(tool_metadata pin "$pin") ||
+            fail "cannot verify installed version for $package" "check $bin/linx"
+    fi
 elif [ "$action" = install ]; then
     step 'Install OpenLinx'
     "$uv" tool install --python "$PYTHON_VERSION" "openlinx==$OPENLINX_VERSION" ||
