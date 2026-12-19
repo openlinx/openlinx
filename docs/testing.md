@@ -234,6 +234,11 @@ It verifies the installed CLI, the absence of a Claude Code Skill and the
 standalone Command to install it later. Doctor may also mention that
 Command inside a table.
 
+On Linux, `script -qec` provides a controlling terminal while a pipe
+carries the installer to `sh -s`. Wait for the question before answering.
+After `n` the Skill must be absent. After Enter all six files must match
+the Skill generated from the installed wheel.
+
 ```sh
 mkdir -p .cache
 install_tmp=$(mktemp -d "$PWD/.cache/install-test.XXXXXXXX")

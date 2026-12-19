@@ -2,6 +2,8 @@
 
 import os
 import re
+import select
+import shlex
 import shutil
 import stat
 import subprocess
@@ -181,3 +183,62 @@ def test_no_terminal_to_ask(
         timeout=15,
     )
     assert installed.stdout.splitlines() == ["OpenLinx 0.1.0rc1"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux script -qec")
+@pytest.mark.parametrize("answer", ["n\n", "\n"], ids=["decline", "enter"])
+def test_answer_read_from_the_terminal_when_piped(
+    offline_install: dict[str, str],
+    wheel: Path,
+    tmp_path: Path,
+    isolated_home: Path,
+    doctor_proxy: ForwardProxy | None,
+    answer: str,
+) -> None:
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    (isolated_home / ".claude").mkdir()
+    script = shutil.which("script")
+    cat = shutil.which("cat")
+    shell = shutil.which("sh")
+    assert script is not None
+    assert cat is not None
+    assert shell is not None
+    # Keep the host's bin directories off PATH so only the profile detects Claude Code.
+    source = shlex.join([cat, str(SCRIPT)])
+    install = shlex.join([shell, "-s", "--", "--package", str(wheel)])
+
+    prompt = "Install the OpenLinx Skill for Claude Code? [Y/n]"
+    command = [script, "-qec", f"{source} | {install}", os.devnull]
+    with subprocess.Popen(
+        command,
+        cwd=tmp_path,
+        env={**offline_install, "TERM": "dumb", "NO_COLOR": "1"},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    ) as process:
+        try:
+            # Sending the answer in advance would also pass if the installer read before asking.
+            assert process.stdout is not None
+            output = bytearray()
+            while prompt.encode() not in output:
+                ready, _, _ = select.select([process.stdout], [], [], 45)
+                assert ready, output
+                chunk = os.read(process.stdout.fileno(), 4096)
+                assert chunk, output
+                output.extend(chunk)
+            rest, _ = process.communicate(answer.encode(), timeout=45)
+        finally:
+            if process.poll() is None:
+                process.kill()
+    stdout = (output + rest).decode()
+    _assert_success(
+        subprocess.CompletedProcess(command, process.returncode, stdout, ""), doctor_proxy
+    )
+    assert stdout.count(prompt) == 1
+    destination = isolated_home / ".claude/skills/openlinx"
+    if answer == "n\n":
+        assert not os.path.lexists(destination)
+    else:
+        expected = _skill_files(_generate_skill(offline_install, tmp_path))
+        assert _skill_files(destination) == expected

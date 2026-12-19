@@ -59,7 +59,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 - [x] 2.9 Drive "Skill installed on a real runner" (install-and-packaging seam).
 - [x] 2.9a Drive "Preserve an existing Skill" at seam 8 with edited reference bytes in one target and a missing second target. Verify all six new files. Repeat with `--yes --no-skill` and check both trees stay unchanged.
 - [x] 2.10 Drive "No terminal to ask" (install-and-packaging seam, in a new session without a controlling terminal).
-- [ ] 2.11 Drive "Answer read from the terminal when piped" (install-and-packaging seam, on Linux under `script`, with the answer `n`).
+- [x] 2.11 Drive "Answer read from the terminal when piped" (install-and-packaging seam, on Linux under `script`, with the answer `n`).
 - [ ] 2.12 Drive "uv installed into the home folder" (install-and-packaging seam).
 - [x] 2.12a Drive "Incomplete download in sh" at seams 3 and 8 with the command from the guide and a truncated loopback response. Check that the partial file never runs.
 - [ ] 2.12b Drive "Bootstrap respects the PATH option" at seam 8 in a fresh profile with no discoverable uv.
