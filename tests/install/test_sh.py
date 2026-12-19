@@ -221,14 +221,20 @@ def test_missing_uv_with_dash_plans_bootstrap(
     installer_env: dict[str, str], isolated_home: Path
 ) -> None:
     installer_env["SHELL"] = "/bin/dash"
+    tools = installer_env["UV_TOOL_BIN_DIR"]
+    assert tools not in installer_env["PATH"].split(os.pathsep)
     assert shutil.which("uv", path=installer_env["PATH"]) is None
+    assert shutil.which("curl", path=installer_env["PATH"]) is None
     assert profile_tree(isolated_home) == {}
-    result = run_sh(installer_env, "--dry-run")
+    # With dash, the installer cannot safely choose startup files to edit.
+    result = run_sh(installer_env, "--dry-run", "--no-modify-path")
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     assert lines[0].startswith("would run: ")
     assert "https://astral.sh/uv/install.sh" in lines[0]
     assert "would run: uv tool install --python 3.14 openlinx==0.1.0rc1" in lines[1:]
+    assert "uv tool update-shell" not in result.stdout
+    assert f'would run: export PATH="{tools}:$PATH"' in lines
     assert profile_tree(isolated_home) == {}
 
 
@@ -243,9 +249,9 @@ def bootstrap_blocker(env: dict[str, str], *options: str) -> tuple[str, str]:
     assert "uv tool install" not in plan.stdout
     assert "uv tool update-shell" not in plan.stdout
     assert "export PATH=" not in plan.stdout
-    download, blocker = plan.stdout.splitlines()
-    assert download.startswith("would run: ")
-    assert "https://astral.sh/uv/install.sh" in download
+    (blocker,) = plan.stdout.splitlines()
+    assert "https://astral.sh/" not in blocker
+    assert "curl" not in shlex.shlex(blocker, posix=True, punctuation_chars=True)
     return run_plan_blocker(env, blocker, before)
 
 
@@ -275,6 +281,41 @@ def run_plan_blocker(
     return error, hint
 
 
+@pytest.mark.parametrize(
+    "blocker",
+    [
+        "dash",
+        "UV_TOOL_BIN_DIR",
+        "UV_TOOL_DIR",
+        "UV_PYTHON_INSTALL_DIR",
+        "UV_PYTHON_BIN_DIR",
+        "UV_CACHE_DIR",
+    ],
+)
+def test_bootstrap_plan_omits_download_when_installation_stops_before_it(
+    installer_env: dict[str, str], isolated_home: Path, blocker: str
+) -> None:
+    if blocker == "dash":
+        installer_env["SHELL"] = "/bin/dash"
+    else:
+        installer_env[blocker] = str(isolated_home.parent / "outside")
+    assert installer_env["UV_TOOL_BIN_DIR"] not in installer_env["PATH"].split(os.pathsep)
+    assert shutil.which("curl", path=installer_env["PATH"]) is None
+    assert profile_tree(isolated_home) == {}
+    before = profile_tree(isolated_home.parent)
+
+    error, hint = bootstrap_blocker(installer_env)
+    actual = run_sh(installer_env)
+    assert actual.returncode == 1, (actual.stdout, actual.stderr)
+    assert actual.stdout == ""
+    assert actual.stderr.splitlines() == [error, hint]
+    assert profile_tree(isolated_home.parent) == before
+    if blocker == "dash":
+        assert_unavailable_shell_error(error, hint)
+    else:
+        assert_destination_error(error, hint, blocker)
+
+
 def test_bootstrap_plan_rejects_colon_even_without_path_update(
     installer_env: dict[str, str], isolated_home: Path
 ) -> None:
@@ -296,8 +337,8 @@ def test_bootstrap_plan_rejects_bin_outside_home(
     installer_env: dict[str, str], isolated_home: Path
 ) -> None:
     installer_env["UV_TOOL_BIN_DIR"] = str(isolated_home.parent / "outside")
-    error, hint = bootstrap_blocker(installer_env)
-    assert_bin_location_error(error, hint)
+    error, hint = bootstrap_blocker(installer_env, "--no-modify-path")
+    assert_destination_error(error, hint, "UV_TOOL_BIN_DIR")
 
 
 def test_bootstrap_plan_rejects_zsh_startup_outside_home(
@@ -706,8 +747,18 @@ def test_unavailable_shell_blocks_startup_update(
     if startup_shell is not None:
         with_uv["SHELL"] = startup_shell
     error, hint = assert_path_blocker(with_uv, wheel, unset_shell=startup_shell is None)
-    assert re.search(r"\b(?:cannot|unable to)\b.*\bsafe\b.*\bstartup files\b.*\bshell\b", error)
-    assert "--no-modify-path" in hint
+    assert_unavailable_shell_error(error, hint)
+
+
+def assert_unavailable_shell_error(error: str, hint: str) -> None:
+    verb = r"(?:determine|identify|choose|select|find)"
+    assert re.fullmatch(
+        rf"error: (?:cannot|unable to) (?:{verb} (?:the )?safe |safely {verb} (?:the )?)"
+        r"startup files for (?:this|the|the current) shell\.?",
+        error,
+        re.I,
+    )
+    assert re.fullmatch(r"hint: (?i:pass|use|specify) --no-modify-path\.?", hint)
 
 
 def test_dollar_in_tool_bin_blocks_startup_update(
@@ -719,16 +770,17 @@ def test_dollar_in_tool_bin_blocks_startup_update(
     assert "--no-modify-path" in hint
 
 
-def assert_bin_location_error(error: str, hint: str) -> None:
+def assert_destination_error(error: str, hint: str, variable: str) -> None:
+    name = re.escape(variable)
     assert re.fullmatch(
-        r"error: UV_TOOL_BIN_DIR (?:must|needs to) be (?:within|inside) (?:the|your) "
+        rf"error: (?-i:{name}) (?:must|needs to) be (?:within|inside|under) (?:the|your) "
         r"(?:user profile|home directory)\.?",
         error,
         re.I,
     )
     assert re.fullmatch(
         r"hint: (?:choose|use|select) (?:a )?(?:folder|directory) (?:under|within|inside) "
-        r"(?:the|your) (?:home directory|user profile) for UV_TOOL_BIN_DIR\.?",
+        rf"(?:the|your) (?:home directory|user profile) for (?-i:{name})\.?",
         hint,
         re.I,
     )
@@ -751,7 +803,7 @@ def test_tool_bin_outside_home_blocks_installation(
 ) -> None:
     with_uv["UV_TOOL_BIN_DIR"] = str(isolated_home.parent / "outside")
     error, hint = assert_path_blocker(with_uv, wheel)
-    assert_bin_location_error(error, hint)
+    assert_destination_error(error, hint, "UV_TOOL_BIN_DIR")
 
 
 @pytest.mark.parametrize("symlink", [True, False], ids=["symlink", "hardlink"])

@@ -189,20 +189,23 @@ offer_skills() {
 UV_INSTALLER=https://astral.sh/uv/install.sh
 action=install
 print_plan() {
-    update_needed=no
     if [ -z "$uv" ]; then
+        check_install_destinations
         printf "would run: s=\$(curl -fsSL %s) && [ -n \"\$s\" ] && UV_NO_MODIFY_PATH=1 sh -c \"\$s\" sh\n" \
             "$UV_INSTALLER"
-    elif ! uv_supported; then
-        check_uv_update
-        update_needed=yes
-    fi
-    prepare_tool_path
-    if [ "$update_needed" = yes ]; then
-        printf '%s\n' 'would run: uv self update'
+    else
+        update_needed=no
+        if ! uv_supported; then
+            check_uv_update
+            update_needed=yes
+        fi
+        prepare_tool_path
+        if [ "$update_needed" = yes ]; then
+            printf '%s\n' 'would run: uv self update'
+        fi
+        if [ -z "$package" ]; then prepare_tool_dir; fi
     fi
     if [ -z "$package" ]; then
-        prepare_tool_dir
         select_install
     fi
     if [ -n "$package" ]; then
@@ -291,8 +294,6 @@ check_startup_files() {
         ksh) set -- "$profile/.profile" "$profile/.kshrc" ;;
         csh) set -- "$profile/.cshrc" "$profile/.login" ;;
         *)
-            # Without uv we can plan the download, but cannot query its shell support.
-            [ -n "$uv" ] || return 0
             report_blocker 'cannot determine safe startup files for this shell' \
                 'pass --no-modify-path' ;;
     esac
