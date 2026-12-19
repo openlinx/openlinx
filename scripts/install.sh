@@ -189,21 +189,17 @@ offer_skills() {
 UV_INSTALLER=https://astral.sh/uv/install.sh
 action=install
 print_plan() {
-    if [ -z "$uv" ]; then
+    if [ -n "$uv" ] && ! uv_supported; then
+        check_uv_update
+        prepare_tool_path
+        printf '%s\n' 'would run: uv self update'
+        if [ -z "$package" ]; then prepare_tool_dir; fi
+    else
         check_install_destinations
+    fi
+    if [ -z "$uv" ]; then
         printf "would run: s=\$(curl -fsSL %s) && [ -n \"\$s\" ] && UV_NO_MODIFY_PATH=1 sh -c \"\$s\" sh\n" \
             "$UV_INSTALLER"
-    else
-        update_needed=no
-        if ! uv_supported; then
-            check_uv_update
-            update_needed=yes
-        fi
-        prepare_tool_path
-        if [ "$update_needed" = yes ]; then
-            printf '%s\n' 'would run: uv self update'
-        fi
-        if [ -z "$package" ]; then prepare_tool_dir; fi
     fi
     if [ -z "$package" ]; then
         select_install

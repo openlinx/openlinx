@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from packaging.requirements import Requirement
+from packaging.version import Version
 
 from tests.support.installer import SCRIPT, run_sh
 
@@ -551,6 +552,43 @@ def test_package_spec(with_uv: dict[str, str], wheel: Path) -> None:
     (command,) = (line for line in result.stdout.splitlines() if line.startswith(prefix))
     assert shlex.split(command.removeprefix(prefix)) == [str(wheel)]
     assert "openlinx==" not in result.stdout
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["default", "package"])
+@pytest.mark.parametrize(
+    "variable", ["UV_TOOL_DIR", "UV_PYTHON_INSTALL_DIR", "UV_PYTHON_BIN_DIR", "UV_CACHE_DIR"]
+)
+def test_supported_uv_plan_rejects_destination_outside_home(
+    with_uv: dict[str, str], isolated_home: Path, wheel: Path, variable: str, *, explicit: bool
+) -> None:
+    version = subprocess.check_output(
+        ["uv", "--version"], env=with_uv, cwd=isolated_home.parent, text=True, timeout=15
+    ).split()
+    assert version[0] == "uv"
+    assert Version(version[1]) >= Version("0.9.0")
+
+    with_uv[variable] = str(isolated_home.parent / "outside")
+    args = ("--package", str(wheel)) if explicit else ()
+    (isolated_home / ".bashrc").write_bytes(b"# keep this file\n")
+    assert not Path(with_uv["UV_CACHE_DIR"]).exists(follow_symlinks=False)
+    before = profile_tree(isolated_home.parent)
+
+    actual = run_sh(with_uv, *args)
+    assert actual.returncode == 1, (actual.stdout, actual.stderr)
+    assert actual.stdout == ""
+    assert profile_tree(isolated_home.parent) == before
+    error, hint = actual.stderr.splitlines()
+    assert_destination_error(error, hint, variable)
+
+    plan = run_sh(with_uv, "--dry-run", *args)
+    assert plan.returncode == 0, (plan.stdout, plan.stderr)
+    assert plan.stderr == ""
+    assert profile_tree(isolated_home.parent) == before
+    assert "uv tool install" not in plan.stdout
+    assert "uv tool update-shell" not in plan.stdout
+    assert "export PATH=" not in plan.stdout
+    (blocker,) = plan.stdout.splitlines()
+    assert run_plan_blocker(with_uv, blocker, before) == (error, hint)
 
 
 @pytest.mark.parametrize(
