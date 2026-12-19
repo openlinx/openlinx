@@ -56,6 +56,10 @@ if [ "$show_help" = yes ]; then
     exit 0
 fi
 
+if user_id=$(id -u 2>/dev/null) && [ "$user_id" = 0 ]; then
+    printf '%s\n' 'warning: running as root; OpenLinx will be installed for the root user only' >&2
+fi
+
 find_uv() {
     command -v uv && return
     for dir in "${UV_INSTALL_DIR:-}" "${XDG_BIN_HOME:-}" "$HOME/.local/bin"; do

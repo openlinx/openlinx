@@ -103,6 +103,60 @@ def test_dry_run_changes_nothing(with_uv: dict[str, str], isolated_home: Path) -
     assert profile_tree(isolated_home) == before
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux root warning")
+@pytest.mark.skipif(
+    os.environ.get("OPENLINX_TEST_ROOT_WARNING") != "1",
+    reason="opt in with OPENLINX_TEST_ROOT_WARNING=1 on a disposable Linux runner",
+)
+def test_root_warning(installer_env: dict[str, str], isolated_home: Path, tmp_path: Path) -> None:
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        pytest.fail("the root check requires a disposable GitHub-hosted runner")
+    if sys.platform == "linux":
+        assert os.geteuid() != 0, "the control must run as an unprivileged user"
+    assert not any(isolated_home.iterdir())
+    # Keep uv and download tools off PATH even if sudo applies secure_path or resets HOME.
+    tools = tmp_path / "root-bin"
+    tools.mkdir()
+    for name in ("awk", "find", "id", "readlink", "sed"):
+        (tools / name).symlink_to(f"/usr/bin/{name}")
+    env = {**installer_env, "PATH": str(tools)}
+    warning = "warning: running as root; OpenLinx will be installed for the root user only"
+
+    def plan(*prefix: str) -> list[str]:
+        result = subprocess.run(
+            [
+                *prefix,
+                "/usr/bin/env",
+                "-i",
+                *(f"{key}={value}" for key, value in env.items()),
+                "/bin/sh",
+                str(SCRIPT),
+                "--dry-run",
+            ],
+            cwd=tmp_path,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        assert result.returncode == 0, result.stderr
+        assert not any(isolated_home.iterdir())
+        assert warning not in result.stdout
+        lines = result.stdout.splitlines()
+        install = lines.index("would run: uv tool install --python 3.14 openlinx==0.1.0rc1")
+        export = lines.index(f'would run: export PATH="{isolated_home}/.local/bin:$PATH"')
+        version = lines.index("would run: linx --version")
+        assert install < export < version < lines.index("would run: linx doctor --format table")
+        return result.stderr.splitlines()
+
+    unprivileged = plan()
+    assert warning not in unprivileged
+    privileged = plan("/usr/bin/sudo", "-n", "-E", "-u", "root")
+    assert warning in privileged
+
+
 def test_dry_run_preserves_a_populated_profile(
     with_uv: dict[str, str], isolated_home: Path, wheel: Path
 ) -> None:

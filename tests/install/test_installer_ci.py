@@ -1,5 +1,6 @@
 """Check the POSIX installer's privilege boundary and its dedicated CI job."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -75,11 +76,18 @@ def test_posix_install_job_checks_the_script_and_runs_the_install_tests(
     assert env["OPENLINX_TEST_UV_BOOTSTRAP"] == "1"
 
 
+def test_posix_ci_enables_root_warning_only_on_linux(install_step: dict[str, Any]) -> None:
+    assert install_step["env"].get("OPENLINX_TEST_ROOT_WARNING") == (
+        "${{ runner.os == 'Linux' && '1' || '0' }}"
+    )
+
+
 _REQUIRED_INSTALLS = {
     "test_successful_install": "test_sh_install",
     "test_step_lines": "test_sh_install",
     "test_uv_installed_into_the_home_folder": "test_sh_bootstrap",
     "test_bootstrap_respects_the_path_option": "test_sh_bootstrap",
+    "test_root_warning": "test_sh",
 }
 
 
@@ -105,12 +113,21 @@ def test_posix_ci_requires_a_successful_install_result(
         encoding="utf-8",
     )
     checker = "\n".join(install_step["run"].splitlines()[2:-1])
-    result = subprocess.run(
-        [sys.executable, "-", str(report)],
-        input=checker,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
-    assert result.returncode == exit_code, result.stderr
+    for runner_os in ("Linux", "macOS"):
+        result = subprocess.run(
+            [sys.executable, "-", str(report)],
+            env={
+                **os.environ,
+                "RUNNER_OS": runner_os,
+                "OPENLINX_TEST_ROOT_WARNING": "1" if runner_os == "Linux" else "0",
+            },
+            input=checker,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        if required == "test_root_warning" and runner_os == "macOS":
+            assert result.returncode == 0, (runner_os, result.stderr)
+        else:
+            assert result.returncode == exit_code, (runner_os, result.stderr)

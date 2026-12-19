@@ -63,7 +63,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 - [x] 2.12 Drive "uv installed into the home folder" (install-and-packaging seam).
 - [x] 2.12a Drive "Incomplete download in sh" at seams 3 and 8 with the command from the guide and a truncated loopback response. Check that the partial file never runs.
 - [x] 2.12b Drive "Bootstrap respects the PATH option" at seam 8 in a fresh profile with no discoverable uv.
-- [ ] 2.13 Drive "Root warning" (install-and-packaging seam, on Linux with `sudo -E`).
+- [x] 2.13 Drive "Root warning" (install-and-packaging seam, on Linux with `sudo -E`).
 - [x] 2.14 Drive "No elevation in the scripts" (install-and-packaging seam) with a static text test over the sh script. Add `shellcheck -s sh` to CI.
 - [ ] 2.15 Docs: add "What the installer changes on your machine", "Exit codes" (0, 1, 2, 10) and "Uninstall" to `docs/installation.md`.
 - [ ] 2.16 Review: run the code-review skill on group 2's commits, then refactor with the whole suite green.
