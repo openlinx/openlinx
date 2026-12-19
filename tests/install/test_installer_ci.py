@@ -74,24 +74,25 @@ def test_posix_install_job_checks_the_script_and_runs_the_install_tests(
     assert env["OPENLINX_TEST_LIVE_DOCTOR"] == "${{ runner.os == 'macOS' && '1' || '0' }}"
 
 
+@pytest.mark.parametrize("required", ["test_successful_install", "test_step_lines"])
 @pytest.mark.parametrize(
     ("outcome", "exit_code"),
     [("", 0), ("<skipped/>", 1), (None, 1)],
     ids=["passed", "skipped", "missing"],
 )
 def test_posix_ci_requires_a_successful_install_result(
-    install_step: dict[str, Any], tmp_path: Path, outcome: str | None, exit_code: int
+    install_step: dict[str, Any], tmp_path: Path, required: str, outcome: str | None, exit_code: int
 ) -> None:
     report = tmp_path / "pytest-install-posix.xml"
-    case = (
-        '<testcase classname="tests.install.test_sh_install" name="test_successful_install">'
-        f"{outcome}</testcase>"
-        if outcome is not None
-        else ""
+    cases = "".join(
+        f'<testcase classname="tests.install.test_sh_install" name="{name}">'
+        f"{outcome if name == required else ''}</testcase>"
+        for name in ("test_successful_install", "test_step_lines")
+        if name != required or outcome is not None
     )
     report.write_text(
         '<testsuites><testsuite><testcase name="test_windows_install"><skipped/></testcase>'
-        f"{case}</testsuite></testsuites>",
+        f"{cases}</testsuite></testsuites>",
         encoding="utf-8",
     )
     checker = "\n".join(install_step["run"].splitlines()[2:-1])

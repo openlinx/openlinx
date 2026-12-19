@@ -139,12 +139,14 @@ jobs:
           from sys import argv
           from xml.etree import ElementTree
 
-          cases = ElementTree.parse(argv[1]).findall(
-              ".//testcase[@classname='tests.install.test_sh_install']"
-              "[@name='test_successful_install']"
-          )
-          if len(cases) != 1 or any(
-              child.tag in {"skipped", "failure", "error"} for child in cases[0]
-          ):
-              raise SystemExit("test_successful_install must run and pass exactly once")
+          report = ElementTree.parse(argv[1])
+          for name in ("test_successful_install", "test_step_lines"):
+              cases = report.findall(
+                  ".//testcase[@classname='tests.install.test_sh_install']"
+                  f"[@name='{name}']"
+              )
+              if len(cases) != 1 or any(
+                  child.tag in {"skipped", "failure", "error"} for child in cases[0]
+              ):
+                  raise SystemExit(f"{name} must run and pass exactly once")
           PY

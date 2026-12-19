@@ -167,16 +167,20 @@ for v in 0.12.24 0.13.4; do
 done
 ```
 
-For the [successful POSIX install](../tests/install/test_sh_install.py), run
+For the [POSIX installation tests](../tests/install/test_sh_install.py), run
 pytest with Python 3.14 and point `OPENLINX_TEST_WHEELHOUSE` at a directory
 containing the locked runtime wheels for that platform. With the variable
-unset, pytest skips this case. The test builds the OpenLinx wheel locally,
+unset, pytest skips the real installs. Each test uses a locally built wheel,
 exposes the real uv and Python 3.14 on a restricted PATH, and creates a fresh
 profile with all uv destinations under it and a temporary Workspace beside it.
-The tool bin starts off PATH. The test starts a new Bash session with the
-generated startup file and checks that `command -v linx` selects the installed
-executable and that it reports the wheel's version. uv uses the local
-wheelhouse with its index and Python downloads disabled.
+The tool bin starts off PATH. The successful install test starts a new Bash
+session with the generated startup file and checks that `command -v linx`
+selects the installed executable and that it reports the wheel's version.
+uv uses the local wheelhouse with its index and Python downloads disabled.
+
+A separate install checks for at least four progress lines starting with
+`==> ` on stdout. The POSIX job requires both the successful install and the
+progress test to run and pass exactly once in the pytest report.
 
 On Linux, the real Doctor process connects through a loopback proxy to a TLS
 fixture for `example.com`. It trusts the fixture CA through a process-local

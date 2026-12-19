@@ -101,3 +101,15 @@ def test_successful_install(
         tunnels = {(request.method, request.target) for request in doctor_proxy.connect_requests}
         assert tunnels == {("CONNECT", "example.com:443")}
         assert doctor_proxy.requests == ()
+
+
+@pytest.mark.usefixtures("doctor_proxy")
+def test_step_lines(offline_install: dict[str, str], wheel: Path, tmp_path: Path) -> None:
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    result = run_sh(offline_install, "--no-skill", "--package", str(wheel), timeout=45)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert (Path(offline_install["UV_TOOL_BIN_DIR"]) / "linx").is_file()
+    assert "OpenLinx 0.1.0rc1" in result.stdout.splitlines()
+    steps = [line[4:].strip() for line in result.stdout.splitlines() if line.startswith("==> ")]
+    assert len(steps) >= 4
+    assert all(steps)

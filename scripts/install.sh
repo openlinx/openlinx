@@ -279,6 +279,10 @@ prepare_tool_path() {
     fi
 }
 
+step() {
+    printf '==> %s\n' "$1"
+}
+
 if [ "$dry_run" = yes ]; then print_plan; fi
 
 [ "$skills" = no ] || fail 'Skill installation is unavailable in this build' 'use --no-skill'
@@ -304,8 +308,11 @@ check_destination UV_CACHE_DIR "$cache"
 if [ -n "${UV_PYTHON_BIN_DIR:-}" ]; then
     check_destination UV_PYTHON_BIN_DIR "$UV_PYTHON_BIN_DIR"
 fi
+step 'uv is ready'
+step 'Install OpenLinx'
 "$uv" tool install --python "$PYTHON_VERSION" --reinstall "$(absolute_path "$package")" ||
     fail 'OpenLinx installation failed' "check the wheel and Python $PYTHON_VERSION"
+step 'Check PATH'
 if ! tool_bin_on_path; then
     if [ "$modify_path" = yes ]; then
         update_output=$(HOME="$profile" UV_TOOL_BIN_DIR="$bin" "$uv" tool update-shell 2>&1) ||
@@ -319,8 +326,10 @@ if ! tool_bin_on_path; then
     fi
     printf "export PATH=\"%s:\$PATH\"\n" "$(escape_for_quotes "$bin")"
 fi
+step 'Verify the CLI'
 version=$("$bin/linx" --version) || fail 'linx --version failed' "check $bin/linx"
 [ "$version" = "OpenLinx $selected" ] ||
     fail "expected OpenLinx $selected, got $version" "check $bin/linx"
 printf '%s\n' "$version"
+step 'Run Doctor'
 "$bin/linx" doctor --format table || exit 10
