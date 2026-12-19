@@ -21,27 +21,27 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 
 ## 1. `install.sh` options and dry-run plan
 
-- [ ] 1.1 Drive "Unknown option in sh" (install-and-packaging seam). Build the harness:
+- [x] 1.1 Drive "Unknown option in sh" (install-and-packaging seam). Build the harness:
   - a session-scoped `<wheel>` built with `uv build`
   - the temporary home folder
   - PATH with and without uv
 
   Then write a POSIX `sh` skeleton with option parsing, a usage line and exit code 2.
-- [ ] 1.2 Drive "sh help" (install-and-packaging seam), including the uninstall steps.
-- [ ] 1.3 Drive "First install plan" (install-and-packaging seam) with the `--dry-run` plan printer and the `PYTHON_VERSION=3.14` constant.
-- [ ] 1.4 Drive "Dry run changes nothing" and "Dry run preserves a populated profile" at seam 8. Compare all files, directories and cache contents with real uv 0.13.4.
-- [ ] 1.5 Drive "uv missing on macOS or Linux" (install-and-packaging seam). Look for uv on PATH, then in `$UV_INSTALL_DIR` and `$XDG_BIN_HOME`, then in `~/.local/bin`, and show the checked download before execution.
-- [ ] 1.6 Drive "uv too old" (install-and-packaging seam, with uv 0.8.0 installed from PyPI into a temporary folder), using the minimum-version constant 0.9.0.
-- [ ] 1.7 Drive "Package spec" (install-and-packaging seam).
-- [ ] 1.8 Drive "Verification commands" (install-and-packaging seam).
-- [ ] 1.9 Drive "PATH update planned" (install-and-packaging seam).
-- [ ] 1.10 Drive "PATH left alone on request" (install-and-packaging seam).
-- [ ] 1.11 Drive "Claude Code detected with --yes" (install-and-packaging seam).
-- [ ] 1.12 Drive "Codex detected by its folder" (install-and-packaging seam).
-- [ ] 1.13 Drive "--no-skill" (install-and-packaging seam).
-- [ ] 1.14 Drive "No colour without a terminal" (install-and-packaging seam).
-- [ ] 1.15 Docs: write the macOS/Linux section of `docs/installation.md`, with the tagged command, download-and-inspect alternative, `sh -s -- <options>` and every option.
-- [ ] 1.16 Review: run the code-review skill on group 1's commits, then refactor with the whole suite green.
+- [x] 1.2 Drive "sh help" (install-and-packaging seam), including the uninstall steps.
+- [x] 1.3 Drive "First install plan" (install-and-packaging seam) with the `--dry-run` plan printer and the `PYTHON_VERSION=3.14` constant.
+- [x] 1.4 Drive "Dry run changes nothing" and "Dry run preserves a populated profile" at seam 8. Compare all files, directories and cache contents with real uv 0.13.4.
+- [x] 1.5 Drive "uv missing on macOS or Linux" (install-and-packaging seam). Look for uv on PATH, then in `$UV_INSTALL_DIR` and `$XDG_BIN_HOME`, then in `~/.local/bin`, and show the checked download before execution.
+- [x] 1.6 Drive "uv too old" (install-and-packaging seam, with uv 0.8.0 installed from PyPI into a temporary folder), using the minimum-version constant 0.9.0.
+- [x] 1.7 Drive "Package spec" (install-and-packaging seam).
+- [x] 1.8 Drive "Verification commands" (install-and-packaging seam).
+- [x] 1.9 Drive "PATH update planned" (install-and-packaging seam).
+- [x] 1.10 Drive "PATH left alone on request" (install-and-packaging seam).
+- [x] 1.11 Drive "Claude Code detected with --yes" (install-and-packaging seam).
+- [x] 1.12 Drive "Codex detected by its folder" (install-and-packaging seam).
+- [x] 1.13 Drive "--no-skill" (install-and-packaging seam).
+- [x] 1.14 Drive "No colour without a terminal" (install-and-packaging seam).
+- [x] 1.15 Docs: write the macOS/Linux section of `docs/installation.md`, with the tagged command, download-and-inspect alternative, `sh -s -- <options>` and every option.
+- [x] 1.16 Review: run the code-review skill on group 1's commits, then refactor with the whole suite green.
 
 ## 2. `install.sh` real runs
 
