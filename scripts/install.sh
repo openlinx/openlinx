@@ -189,12 +189,16 @@ offer_skills() {
 UV_INSTALLER=https://astral.sh/uv/install.sh
 action=install
 print_plan() {
+    update_needed=no
     if [ -z "$uv" ]; then
         printf "would run: s=\$(curl -fsSL %s) && [ -n \"\$s\" ] && UV_NO_MODIFY_PATH=1 sh -c \"\$s\" sh\n" \
             "$UV_INSTALLER"
+    elif ! uv_supported; then
+        check_uv_update
+        update_needed=yes
     fi
     prepare_tool_path
-    if [ -n "$uv" ] && ! uv_supported; then
+    if [ "$update_needed" = yes ]; then
         printf '%s\n' 'would run: uv self update'
     fi
     if [ -z "$package" ]; then
@@ -438,13 +442,23 @@ bootstrap_uv() {
     fi
 }
 
-update_uv() {
+check_uv_update() {
     update_hint="update uv to $MIN_UV_VERSION or newer with your package manager"
     # A linked executable can put the updater's sibling files in a different directory.
-    if [ -L "$uv" ] || ! file_in_home "$uv"; then
-        fail 'cannot safely update uv within the user profile' "$update_hint"
+    if [ -L "$uv" ]; then
+        report_blocker 'cannot update uv through a symbolic link' "$update_hint"
     fi
     uv_dir=${uv%/*}
+    if [ ! -f "$uv" ] || [ ! -x "$uv" ] || ! file_in_home "$uv"; then
+        inside_home "$uv_dir" ||
+            report_blocker 'cannot update uv outside the user profile' "$update_hint"
+        report_blocker 'updating uv requires a regular executable with no other hard links' \
+            "$update_hint"
+    fi
+}
+
+update_uv() {
+    check_uv_update
     check_uv_installer_files
     check_install_destinations
     step 'Update uv'

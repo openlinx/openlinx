@@ -52,9 +52,9 @@ sh -s -- --dry-run --no-modify-path --package "./openlinx-0.1.0rc1-py3-none-any.
 | `--no-modify-path` | Keep startup files unchanged. Use the printed PATH command in the current terminal. |
 | `--help` | Show usage and removal instructions. |
 
-A default run keeps an equal or newer uv installation of OpenLinx.
+A default run keeps an equal or newer version of OpenLinx installed by uv.
 The plan checks for uv on PATH, in `UV_INSTALL_DIR` and `XDG_BIN_HOME`,
-then in `~/.local/bin`. For uv older than 0.9.0 it proposes an update.
+then in `~/.local/bin`.
 
 ## What the installer changes on your machine
 
@@ -63,15 +63,20 @@ With `--dry-run`, it inspects the local installation and prints a plan.
 It leaves your home folder and cache unchanged and downloads nothing.
 
 If uv is missing, the script downloads Astral's installer and installs uv
-in your user profile. The installer requires uv 0.9.0 or later.
+in your user profile. On Linux and macOS, the installer uses an existing
+uv 0.9.0 or later without updating it.
 
-For an older version, `--dry-run` lists `uv self update`. A real install
-runs that command only if uv is inside your profile and passes the safety
-checks. It then checks the version again. If the older uv is outside your
-profile or its executable is a link, the installer exits with code 1
-without attempting an update. If uv refuses to update itself, the installer
-also exits with code 1. In either case, update uv with the package manager
-you used to install it, then rerun the installer.
+For older versions, `--dry-run` lists `uv self update` only if the
+installer verifies that the executable is a regular file under `$HOME`.
+A real install runs that command after the safety checks and then
+checks the version again.
+
+If the older executable is a symbolic link or lies outside `$HOME`,
+`--dry-run` omits the update, explains why and exits with code 0.
+A real install exits with code 1 without writing any files. Both tell
+you to update uv with the package manager you used to install it.
+If uv refuses to update itself, the installer also exits with code 1
+and gives the same advice. After updating uv, rerun the installer.
 
 uv installs OpenLinx in its own tool environment. It can download Python 3.14
 and cache packages under your home folder. To find the folder that holds

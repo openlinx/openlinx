@@ -315,19 +315,20 @@ def test_bootstrap_plan_rejects_zsh_startup_outside_home(
     reason="set OPENLINX_TEST_UV_OLD to uv 0.8.0 from PyPI",
 )
 def test_uv_too_old(installer_env: dict[str, str], isolated_home: Path, tmp_path: Path) -> None:
-    old_uv = Path(os.environ["OPENLINX_TEST_UV_OLD"]).resolve(strict=True)
-    (Path(installer_env["PATH"]) / "uv").symlink_to(old_uv)
+    uv, _ = copy_old_uv(installer_env, isolated_home)
+    installer_env["PATH"] = os.pathsep.join((str(uv.parent), installer_env["PATH"]))
     version = subprocess.run(
         ["uv", "--version"], env=installer_env, cwd=tmp_path, check=True, capture_output=True
     )
     assert version.stdout.split()[:2] == [b"uv", b"0.8.0"]
+    before = profile_tree(isolated_home)
     result = run_sh(installer_env, "--dry-run")
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     assert lines.index("would run: uv self update") < lines.index(
         "would run: uv tool install --python 3.14 openlinx==0.1.0rc1"
     )
-    assert profile_tree(isolated_home) == {}
+    assert profile_tree(isolated_home) == before
 
 
 requires_old_uv = pytest.mark.skipif(
@@ -395,6 +396,58 @@ def assert_uv_update_blocked(
     assert error.startswith("error: ")
     assert hint.startswith("hint: ")
     return error, hint
+
+
+def assert_uv_update_hint(hint: str) -> None:
+    assert re.fullmatch(
+        r"hint: (?:(?:update|upgrade) uv(?: to 0\.9\.0 or (?:newer|later))? "
+        r"(?:with|using|via) (?:your|the) package manager"
+        r"|use (?:your|the) package manager to (?:update|upgrade) uv)\.?",
+        hint,
+        re.I,
+    )
+
+
+@requires_old_uv
+@pytest.mark.parametrize("explicit", [False, True], ids=["default", "package"])
+def test_uv_self_update_rejects_a_symlink_to_uv_inside_home(
+    installer_env: dict[str, str], isolated_home: Path, wheel: Path, *, explicit: bool
+) -> None:
+    uv, _ = copy_old_uv(installer_env, isolated_home)
+    target = uv.rename(isolated_home / "uv")
+    uv.symlink_to(target)
+    assert uv.resolve(strict=True).is_relative_to(isolated_home.resolve(strict=True))
+
+    error, hint = assert_path_blocker(installer_env, wheel if explicit else None)
+    assert re.fullmatch(
+        r"error: (?:cannot|unable to|refusing to) (?:safely )?(?:update|upgrade) uv "
+        r"(?:through|via|using) a (?:symlink|symbolic link)\.?",
+        error,
+        re.I,
+    )
+    assert_uv_update_hint(hint)
+
+
+@requires_old_uv
+@pytest.mark.parametrize("explicit", [False, True], ids=["default", "package"])
+def test_uv_self_update_rejects_a_regular_executable_outside_home(
+    installer_env: dict[str, str], isolated_home: Path, wheel: Path, *, explicit: bool
+) -> None:
+    uv, _ = copy_old_uv(installer_env, isolated_home)
+    outside = uv.rename(Path(installer_env["PATH"]) / "uv")
+    assert outside.is_file()
+    assert not outside.is_symlink()
+    assert not outside.resolve(strict=True).is_relative_to(isolated_home.resolve(strict=True))
+    assert shutil.which("uv", path=installer_env["PATH"]) == str(outside)
+
+    error, hint = assert_path_blocker(installer_env, wheel if explicit else None)
+    assert re.fullmatch(
+        r"error: (?:cannot|unable to|refusing to) (?:safely )?(?:update|upgrade) uv "
+        r"outside (?:the |your )?(?:user profile|home(?: directory| folder)?)\.?",
+        error,
+        re.I,
+    )
+    assert_uv_update_hint(hint)
 
 
 @requires_old_uv
@@ -528,7 +581,7 @@ def test_path_left_alone_on_request(
 
 
 def assert_path_blocker(
-    env: dict[str, str], wheel: Path, *options: str, unset_shell: bool = False
+    env: dict[str, str], wheel: Path | None, *options: str, unset_shell: bool = False
 ) -> tuple[str, str]:
     home = Path(env["HOME"])
     (home / ".profile").write_bytes(b"# keep this profile\n")
@@ -544,7 +597,7 @@ def assert_path_blocker(
         # Bash may initialize SHELL on startup, so unset it in the shell that runs the script.
         launcher = [shell, "-c", 'unset SHELL; . "$0"', str(SCRIPT)]
     before = profile_tree(cwd)
-    args = ("--no-skill", "--package", str(wheel), *options)
+    args = ("--no-skill", "--package", str(wheel), *options) if wheel is not None else options
 
     def run(command: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.run(

@@ -111,8 +111,14 @@ def test_old_uv_plan_keeps_newer_cli(
 ) -> None:
     _install_wheel(offline_install, newer_wheel[0])
     _assert_installed_version(offline_install, "OpenLinx 0.1.0")
-    old_uv = Path(os.environ["OPENLINX_TEST_UV_OLD"]).resolve(strict=True)
+    old_uv = isolated_home / "old uv/uv"
+    old_uv.parent.mkdir()
+    shutil.copy(os.environ["OPENLINX_TEST_UV_OLD"], old_uv)
     offline_install["PATH"] = os.pathsep.join((str(old_uv.parent), offline_install["PATH"]))
+    version = subprocess.run(
+        ["uv", "--version"], env=offline_install, cwd=isolated_home, check=True, capture_output=True
+    )
+    assert version.stdout.split()[:2] == [b"uv", b"0.8.0"]
     before = _profile_snapshot(isolated_home)
 
     result = run_sh(offline_install, "--dry-run")
