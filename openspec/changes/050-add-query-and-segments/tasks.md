@@ -3,7 +3,7 @@
 Each implementation task below is **one red → green slice** for one scenario, or for a trivial pair. Scenarios are named `Requirement › Scenario`, as in `specs/`.
 1. Write the test at the named seam (docs/testing.md), with the literal expected values from the spec, and watch it fail for the right reason.
 2. Write only enough code to pass it.
-3. Run ruff, the strict type checker and pytest with coverage.
+3. Run the [quick checks](../../../CONTRIBUTING.md#checks) and the affected tests.
 4. Make one commit whose message names the scenario.
 
 **The thin slice** (ROADMAP, Build order) is group 1: `issues` and `issues <rule-id>` over `040`'s Issues reader, ending with the cross-OS end-to-end test. It needs no `--where`, no `pages` and no `summary`. Groups 2–8 widen the change to the rest of v0.1, except task 3.9. Task 3.9 and groups 9–13 are v0.2.
@@ -47,7 +47,7 @@ Release qualification also requires the integrated 10,000-Page HTTP comparison, 
 - [ ] 1.13 Drive `Issue list › Issues of a fixture Crawl on every OS` (CLI and 3, real subprocesses on the Windows, macOS and Linux CI jobs, through `run_cli_process`), after `040`'s group 4 (`internal-4xx` and `title-missing` with their queries) and `030`'s group 2 (the title columns): add the `/e2e/` fixture pages, with `/e2e/gone` a `Status(404)` route; `linx crawl` then `linx issues`. This is the thin slice's end-to-end test. Verify: red → green on all three OSes; one commit.
 - [x] 1.14 Docs: in `docs/querying.md`, document `linx issues` and `linx issues <rule-id>`: the order, the filters, `affected_count`, `detail`, `reproduce_sql`, and that a `running`, `failed` or `interrupted` Crawl's Issues are computed live on every call. Until group 6, Affected URLs come in `url` order. Verify: every flag is documented.
 - [x] 1.15 Review: run the code-review skill on group 1's commits, then refactor with the whole suite green. Verify: suite green; one commit.
-- [ ] 1.16 Check continuation of a running Crawl's Issue list with a real Writer and CLI. Reject a changed order or membership, retain a cursor when only counts change, and document how to restart the list. Verify the failing case and the fix with the full gate before committing.
+- [ ] 1.16 Check continuation of a running Crawl's Issue list with a real Writer and CLI. Reject a changed order or membership, retain a cursor when only counts change, and document how to restart the list. Verify the failing case and the fix, then run the [quick checks](../../../CONTRIBUTING.md#checks) before committing.
 
 ## 2. The basic `--where` language (seam 4: Pure-logic)
 

@@ -15,8 +15,12 @@ OpenLinx is an open-source, agent-first SEO crawler, run as the `linx` command: 
 1. Run `uv sync --locked` once. It installs Python 3.14 and the locked dependencies.
 2. **Test first, at an agreed seam** ([docs/testing.md](docs/testing.md#seams)). Red, then green, then commit: one green slice per commit.
 3. While you work, run `uv run pytest <test file> --no-cov`.
-4. Before each commit, run `uv run scripts/check.py`. It runs ruff, the format check, strict mypy for three platforms, the whole suite with the 90% coverage gate, and then OpenSpec and Node checks when they are installed. The suite runs for minutes, so when several agents share one machine, run one check at a time.
-5. When a check fails, fix the cause it points at. Never weaken a test, a guard or a lint rule to get green.
+4. Before each commit, run the [quick checks](CONTRIBUTING.md#checks) and the affected tests.
+   Verify that the required scenarios ran and passed. Keep each green slice in its own commit.
+5. Review each task group for Standards and Spec. Run `uv run scripts/check.py` on the clean
+   commit after review and fixes, and before a pull request. Reuse a successful full check
+   only for the same clean commit. Run one full check at a time on a shared machine.
+6. When a check fails, fix the cause it points at. Never weaken a test, a guard or a lint rule to get green.
 
 ## Rules a check enforces (its message says the fix)
 

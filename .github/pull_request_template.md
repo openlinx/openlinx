@@ -8,7 +8,7 @@
 
 ## Checklist
 
-- [ ] `uv run scripts/check.py` ends with "All checks passed." locally, and CI is green on every OS
+- [ ] `uv run scripts/check.py` passed locally on this clean commit (record the SHA) and CI is green on every OS
 - [ ] Every new behaviour has a test at an agreed seam (docs/testing.md), named after its scenario, that failed before the code
 - [ ] A reviewer checked each changed test against the contract at its seam, including its expected values, boundary doubles and parameterized cases. Moved tests retain their collected cases.
 - [ ] Changed comments explain a current decision, invariant or non-obvious reason.

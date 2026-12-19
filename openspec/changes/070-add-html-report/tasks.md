@@ -3,7 +3,7 @@
 Each implementation task below is **one red → green slice** for one scenario, or for a trivial pair. Scenarios are named `Requirement › Scenario` from `specs/reporting/spec.md`.
 1. Write the test at the named seam (docs/testing.md), with the literal expected values from the spec, and watch it fail for the right reason.
 2. Write only enough code to pass it.
-3. Run ruff, the strict type checker and pytest with coverage.
+3. Run the [quick checks](../../../CONTRIBUTING.md#checks) and the affected tests.
 4. Make one commit whose message names the scenario.
 
 Crawl stores come from 050's `crawl_store` factory, which writes documented tables only, or from real Crawls of the local fixture site. The only boundary doubles are the OS process-spawn call (for `--open`) and the injectable clock.

@@ -3,7 +3,7 @@
 Every task is one red → green slice and one commit whose message names its scenario:
 1. Write the failing test at the named seam (docs/testing.md) and watch it fail for the right reason.
 2. Write only enough code to make it pass.
-3. Run the full suite.
+3. Run the [quick checks](../../../CONTRIBUTING.md#checks) and the affected tests.
 
 `<home>` and `<cwd>` are temporary folders. On Windows, `<home>` is set through `USERPROFILE`. The Skill's content is read from the folder that `linx skill install` wrote.
 

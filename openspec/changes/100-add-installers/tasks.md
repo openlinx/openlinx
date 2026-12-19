@@ -9,7 +9,7 @@ and Spec axes in CONTRIBUTING.md.
 Every task is one red → green slice and one commit whose message names its scenario:
 1. Write the failing test at the named seam (docs/testing.md) and watch it fail for the right reason.
 2. Write only enough code to make it pass.
-3. Run `uv run scripts/check.py` before committing.
+3. Run the [quick checks](../../../CONTRIBUTING.md#checks) and the affected tests before committing.
 
 Installer tests live in `tests/install/` and run in the CI install job on Windows, macOS and Linux. Each run uses:
 - the real scripts
