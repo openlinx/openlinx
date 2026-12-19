@@ -187,6 +187,8 @@ installed version and the entire profile, including uv's cache, stay unchanged.
 The real upgrade runs `--no-skill --package <wheel>` with Doctor and checks
 both the exact line `linx 0.0.1 -> 0.1.0rc1` on stdout and the new version
 reported by `linx --version` in uv's tool bin.
+The default upgrade test verifies that the installer upgrades OpenLinx
+from 0.0.1 to 0.1.0rc1 without `--reinstall` even when 0.1.0 is also available.
 
 The reinstall test runs `--no-skill --package <wheel>` twice with the same
 wheel and checks the installed version after each run. Between runs it adds

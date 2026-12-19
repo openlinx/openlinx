@@ -200,6 +200,37 @@ def test_install_pinned_requirement(
 
 
 @pytest.mark.usefixtures("doctor_proxy")
+@pytest.mark.parametrize("newer_wheel", ["0.1.0"], indirect=True)
+def test_default_upgrade(
+    old_install: dict[str, str],
+    wheel: Path,
+    newer_wheel: tuple[Path, str],
+    tmp_path: Path,
+) -> None:
+    # A stable release is also available, so an unpinned upgrade would pick the wrong CLI.
+    links = tmp_path / "wheels"
+    links.mkdir()
+    stable, _ = newer_wheel
+    for candidate in (wheel, stable, *Path(old_install["UV_FIND_LINKS"]).glob("*.whl")):
+        (links / candidate.name).symlink_to(candidate)
+    env = dict(old_install, UV_FIND_LINKS=links.as_uri())
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+
+    result = _trace(env)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    _assert_installed_version(env, "OpenLinx 0.1.0rc1")
+    assert "linx 0.0.1 -> 0.1.0rc1" in result.stdout.splitlines()
+    # Count a second install even when a global flag such as --offline precedes the subcommand.
+    installs = re.findall(
+        r"""^\++ (?:['"]?/.*/)?uv['"]? ((?:-\S+ )*tool install(?: .*)?)$""",
+        result.stderr,
+        re.M,
+    )
+    assert installs == ["tool install --python 3.14 openlinx==0.1.0rc1"]
+
+
+@pytest.mark.usefixtures("doctor_proxy")
 def test_upgrade_reported(old_install: dict[str, str], wheel: Path, tmp_path: Path) -> None:
     (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
     relative_wheel = Path("openlinx==archive") / wheel.name
