@@ -1,0 +1,106 @@
+"""Check the POSIX installer's privilege boundary and its dedicated CI job."""
+
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_no_elevation_in_the_scripts() -> None:
+    script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8").lower()
+    assert "sudo" not in script
+    assert "runas" not in script
+
+
+@pytest.fixture
+def posix_job() -> dict[str, Any]:
+    workflow: dict[str, Any] = yaml.safe_load(
+        (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    )
+    assert "install-posix" in workflow["jobs"]
+    job: dict[str, Any] = workflow["jobs"]["install-posix"]
+    return job
+
+
+@pytest.fixture
+def install_step(posix_job: dict[str, Any]) -> dict[str, Any]:
+    steps: list[dict[str, Any]] = posix_job["steps"]
+    (step,) = (step for step in steps if "OPENLINX_TEST_WHEELHOUSE" in step.get("env", {}))
+    return step
+
+
+def test_posix_install_job_checks_the_script_and_runs_the_install_tests(
+    posix_job: dict[str, Any], install_step: dict[str, Any]
+) -> None:
+    assert posix_job["runs-on"] == "${{ matrix.os }}"
+    assert posix_job["strategy"]["matrix"] == {"os": ["ubuntu-latest", "macos-latest"]}
+    assert "if" not in posix_job
+    assert not posix_job.get("continue-on-error")
+    assert posix_job["defaults"]["run"]["shell"] == "bash"
+
+    steps = posix_job["steps"]
+    shellcheck = "shellcheck -s sh scripts/install.sh"
+    for step in steps:
+        label = step.get("name", step.get("uses"))
+        assert not step.get("continue-on-error"), label
+        if step.get("run") == shellcheck:
+            assert step.get("if") == "runner.os == 'Linux'", label
+        else:
+            assert "if" not in step, label
+
+    [setup_uv] = [step for step in steps if step.get("uses", "").startswith("astral-sh/setup-uv@")]
+    assert setup_uv["with"]["python-version"] == "3.14"
+    assert setup_uv["with"]["version"] == "0.13.4"
+
+    commands = {step["run"].strip(): step for step in steps if "run" in step}
+    assert shellcheck in commands
+    assert (
+        "bash scripts/prepare_installer_wheels.sh\n"
+        'uv pip install --target "$RUNNER_TEMP/old" --only-binary=:all: --no-deps uv==0.8.0'
+    ) in commands
+    report = '"$RUNNER_TEMP/pytest-install-posix.xml"'
+    run = install_step["run"].splitlines()
+    assert run[0] == f"uv run pytest tests/install --no-cov --junitxml={report}"
+    assert run[1] == f"uv run python - {report} <<'PY'"
+    assert run[-1] == "PY"
+    env = install_step["env"]
+    assert env["OPENLINX_TEST_UV_OLD"] == "${{ runner.temp }}/old/bin/uv"
+    assert env["OPENLINX_TEST_WHEELHOUSE"] == "${{ runner.temp }}/wheels"
+    assert env["OPENLINX_TEST_LIVE_DOCTOR"] == "${{ runner.os == 'macOS' && '1' || '0' }}"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "exit_code"),
+    [("", 0), ("<skipped/>", 1), (None, 1)],
+    ids=["passed", "skipped", "missing"],
+)
+def test_posix_ci_requires_a_successful_install_result(
+    install_step: dict[str, Any], tmp_path: Path, outcome: str | None, exit_code: int
+) -> None:
+    report = tmp_path / "pytest-install-posix.xml"
+    case = (
+        '<testcase classname="tests.install.test_sh_install" name="test_successful_install">'
+        f"{outcome}</testcase>"
+        if outcome is not None
+        else ""
+    )
+    report.write_text(
+        '<testsuites><testsuite><testcase name="test_windows_install"><skipped/></testcase>'
+        f"{case}</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    checker = "\n".join(install_step["run"].splitlines()[2:-1])
+    result = subprocess.run(
+        [sys.executable, "-", str(report)],
+        input=checker,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == exit_code, result.stderr

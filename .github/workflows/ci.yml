@@ -97,3 +97,54 @@ jobs:
 
       - name: Report script (seam 9)
         run: node --test "tests/js/**/*.test.mjs"
+
+  install-posix:
+    name: POSIX installer / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          python-version: "3.14"
+          version: "0.13.4"
+
+      - name: Check POSIX sh
+        if: runner.os == 'Linux'
+        run: shellcheck -s sh scripts/install.sh
+
+      - name: Prepare offline dependencies and the older uv
+        run: |
+          bash scripts/prepare_installer_wheels.sh
+          uv pip install --target "$RUNNER_TEMP/old" --only-binary=:all: --no-deps uv==0.8.0
+
+      - name: Exercise the installer in fresh profiles
+        env:
+          OPENLINX_TEST_UV_OLD: ${{ runner.temp }}/old/bin/uv
+          OPENLINX_TEST_WHEELHOUSE: ${{ runner.temp }}/wheels
+          OPENLINX_TEST_LIVE_DOCTOR: ${{ runner.os == 'macOS' && '1' || '0' }}
+        run: |
+          uv run pytest tests/install --no-cov --junitxml="$RUNNER_TEMP/pytest-install-posix.xml"
+          uv run python - "$RUNNER_TEMP/pytest-install-posix.xml" <<'PY'
+          from sys import argv
+          from xml.etree import ElementTree
+
+          cases = ElementTree.parse(argv[1]).findall(
+              ".//testcase[@classname='tests.install.test_sh_install']"
+              "[@name='test_successful_install']"
+          )
+          if len(cases) != 1 or any(
+              child.tag in {"skipped", "failure", "error"} for child in cases[0]
+          ):
+              raise SystemExit("test_successful_install must run and pass exactly once")
+          PY
