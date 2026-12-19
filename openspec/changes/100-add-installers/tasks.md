@@ -61,7 +61,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 - [ ] 2.10 Drive "No terminal to ask" (install-and-packaging seam, in a new session without a controlling terminal).
 - [ ] 2.11 Drive "Answer read from the terminal when piped" (install-and-packaging seam, on Linux under `script`, with the answer `n`).
 - [ ] 2.12 Drive "uv installed into the home folder" (install-and-packaging seam).
-- [ ] 2.12a Drive "Incomplete download in sh" at seams 3 and 8 with the command from the guide and a truncated loopback response. Check that the partial file never runs.
+- [x] 2.12a Drive "Incomplete download in sh" at seams 3 and 8 with the command from the guide and a truncated loopback response. Check that the partial file never runs.
 - [ ] 2.12b Drive "Bootstrap respects the PATH option" at seam 8 in a fresh profile with no discoverable uv.
 - [ ] 2.13 Drive "Root warning" (install-and-packaging seam, on Linux with `sudo -E`).
 - [x] 2.14 Drive "No elevation in the scripts" (install-and-packaging seam) with a static text test over the sh script. Add `shellcheck -s sh` to CI.
