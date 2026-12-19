@@ -25,7 +25,7 @@ from openlinx.store.connections import connect
 from openlinx.store.transitions import CrawlStateError
 from tests.fixture_site.hosts import FixtureResolver, on_http_port
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Site, Status
+from tests.fixture_site.routes import Page, Route, Site, Status
 from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli_process
 from tests.support.clock import FakeClock
 from tests.support.crawling import continued, crawl_result
@@ -403,10 +403,24 @@ def _failing_on_pages(tree: LexborHTMLParser, page: PageInput, config: None) -> 
 def test_a_counted_warning_adds_up_over_the_crawls_whole_life(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
-    server = fixture_site(NINE_PAGES)
+    # Discovery order alone cannot say which of two concurrent requests fails first.
+    rest = range(3, 10)
+    routes: dict[str, Route] = {
+        "/": Page(body='<a href="/p1">P1</a>'),
+        "/p1": Page(body='<a href="/p2">P2</a>'),
+        "/p2": Page(body="".join(f'<a href="/p{n}">P{n}</a>' for n in rest)),
+        **{f"/p{n}": Page(body=f"<p>P{n}</p>") for n in rest},
+    }
+    server = fixture_site(Site(routes))
     hooks = default_hooks()
     hooks = replace(hooks, extractors=(*hooks.extractors, extractor("h", _failing_on_pages, None)))
     stopped = crawl_result(server.url("/"), hooks, max_urls=3)
+
+    assert [
+        (w.details["count"], w.details["first_url"])
+        for w in stopped.warnings
+        if w.code == "parse_failed"
+    ] == [(2, server.url("/p1"))]
 
     result = continued(stopped, CrawlOverrides(max_urls=None), hooks)
 
