@@ -93,6 +93,20 @@ The scripts SHALL look for uv in this order:
 2. in `$UV_INSTALL_DIR` or `$XDG_BIN_HOME`
 3. in `~/.local/bin`, which is `%USERPROFILE%\.local\bin` on Windows
 
+On POSIX, when `install.sh` finds no uv, it SHALL check the installation
+directories and any required PATH change before planning or starting the
+download. It SHALL stop if any installation directory (including bin and
+cache directories) resolves outside `$HOME` or if it cannot safely make
+the required PATH change. If uv's tool bin folder is already on PATH or
+`--no-modify-path` is given, no startup file change is required.
+The directory checks still apply. On POSIX, the download requirement
+below applies only if the directories and any required PATH change are safe.
+
+On refusal, `install.sh --dry-run` SHALL explain the reason in the plan,
+leave the profile unchanged and exit 0 without planning a download,
+installation or any later step. A real run SHALL exit 1 before downloading
+anything or writing any files.
+
 When no uv is found, the scripts SHALL check for a complete, nonempty download of Astral's official installer before executing it. They SHALL verify the result and use uv by absolute path for the rest of the run.
 
 The minimum uv version is 0.9.0. For an older uv, the scripts SHALL run
@@ -111,8 +125,25 @@ later step. A real run SHALL exit 1 without attempting the update or
 writing any files.
 
 #### Scenario: uv missing on macOS or Linux
-- **WHEN** `sh scripts/install.sh --dry-run` runs with no `uv` on PATH and an empty home folder
+- **WHEN** `sh scripts/install.sh --dry-run` runs with an empty home folder and finds no uv
+- **AND** the installation directories are inside `$HOME` and any required PATH change is safe
 - **THEN** a `would run:` line shows the download from `https://astral.sh/uv/install.sh` before any install step
+
+#### Scenario: Bootstrap plan omits download when installation stops before it
+- **WHEN** `sh scripts/install.sh --dry-run` runs with an empty home folder and finds no uv
+- **AND** either `SHELL` is `/bin/dash` and uv's tool bin folder is missing from PATH,
+  or an installation directory resolves outside `$HOME`
+- **THEN** the script exits 0 with the profile unchanged and the plan explains the refusal
+  without listing a download or installation
+- **AND** the same invocation without `--dry-run` exits 1 before any download or file write
+
+#### Scenario: Missing uv with dash plans bootstrap
+- **WHEN** `sh scripts/install.sh --dry-run --no-modify-path` runs with `SHELL=/bin/dash`,
+  an empty home folder and no discoverable uv
+- **AND** the installation directories are safe under `$HOME` and uv's tool bin folder is off PATH
+- **THEN** the plan shows the download from `https://astral.sh/uv/install.sh` before installation
+- **AND** it shows `export PATH="<dir>:$PATH"` for this terminal and omits `uv tool update-shell`
+- **AND** the script exits 0 with the profile unchanged
 
 #### Scenario: uv missing on Windows
 - **WHEN** `scripts/install.ps1 -DryRun` runs on Windows with no `uv` on PATH and an empty profile folder
@@ -136,6 +167,7 @@ writing any files.
 
 #### Scenario: uv installed into the home folder
 - **WHEN** `sh scripts/install.sh --yes --package <wheel>` runs on a CI runner with no uv on PATH and the home folder set to the new temporary folder `<home>`
+- **AND** the installation directories are inside `$HOME` and any required PATH change is safe
 - **THEN** `<home>/.local/bin/uv` exists after the run
 
 ### Requirement: Install with a pinned Python
@@ -280,7 +312,13 @@ to run later. A failed requested install SHALL exit 1.
 
 **In short:** Explain how to find the CLI in this shell and respect the user's PATH choice.
 
-With `--no-modify-path` or `-NoModifyPath`, startup files and user PATH SHALL stay unchanged even during uv bootstrap. When uv's tool bin folder is missing from PATH, the scripts SHALL
+With `--no-modify-path` or `-NoModifyPath`, startup files and user PATH SHALL stay unchanged even during uv bootstrap.
+
+If the POSIX checks for a missing uv block the download, `install.sh` SHALL
+stop before planning or performing either PATH step.
+
+When the installer reaches the PATH step and uv's tool bin folder is
+missing from PATH, it SHALL
 - run `uv tool update-shell`, unless `--no-modify-path` is given, so that new terminals find `linx`
 - print the one-line command that adds the folder to PATH in the current terminal: `export PATH="<dir>:$PATH"` for POSIX shells, or `$env:Path = "<dir>;$env:Path"` for PowerShell
 
