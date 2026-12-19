@@ -104,6 +104,39 @@ def test_fresh_install_result(locations: tuple[Path, Path]) -> None:
     assert sorted(item.name for item in codex.parent.parent.iterdir()) == ["skills"]
 
 
+def test_require_missing_creates_a_skill(locations: tuple[Path, Path]) -> None:
+    home, project = locations
+    folder = home / ".claude/skills/openlinx"
+
+    result = run_cli("skill", "install", "--target", "claude", "--require-missing")
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == b""
+    version = _installed_version()
+    assert result.json() == {
+        "skill": "openlinx",
+        "version": version,
+        "files": _FILES,
+        "targets": [
+            {
+                "target": "claude",
+                "scope": "user",
+                "path": str(folder),
+                "status": "installed",
+                "previous_version": None,
+            }
+        ],
+    }
+    installed = _files(folder)
+    assert sorted(installed) == _FILES
+    assert all(installed.values())
+    assert f'  version: "{version}"\n'.encode() in installed["SKILL.md"]
+    assert list(home.iterdir()) == [home / ".claude"]
+    assert list(folder.parent.parent.iterdir()) == [folder.parent]
+    assert list(folder.parent.iterdir()) == [folder]
+    assert not list(project.iterdir())
+
+
 def test_project_install(locations: tuple[Path, Path]) -> None:
     home, project = locations
 

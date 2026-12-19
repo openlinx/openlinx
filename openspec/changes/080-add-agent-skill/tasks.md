@@ -46,7 +46,7 @@ Every task is one red → green slice and one commit whose message names its sce
 - [x] 2.8a Exercise a real symbolic link in each managed path component, a file in place of the destination, nested stamp metadata, quoted inline metadata with commas, and a POSIX unwritable directory in the previous Skill. Check all previous files after failure.
 - [x] 2.8b Drive "An older generated Skill has a plain description with spaces" for block and inline stamps with BOM and CRLF variants. Keep the existing author-file preservation cases green.
 - [x] 2.8c Drive "Filesystem refuses staging cleanup after a successful swap" for each target, with an empty staging directory and a partly deleted backup. Check stdout, stderr, all installed bytes and a later install that leaves unrelated staging folders intact.
-- [ ] 2.8d Drive "Require missing creates a Skill" at CLI seam 1. Check all six files and
+- [x] 2.8d Drive "Require missing creates a Skill" at CLI seam 1. Check all six files and
   extend "Flags of skill install" to verify the flag and its false default in `linx commands`
   and the generated reference.
 - [ ] 2.8e Drive "Require missing refuses an edited Skill" at CLI seam 1. Check the target

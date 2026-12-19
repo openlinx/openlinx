@@ -13,6 +13,7 @@ from packaging.version import Version
 
 from openlinx.naming import SKILL_NAME
 from openlinx.skill.locations import check_install_path
+from openlinx.skill.publish import publish_missing
 from openlinx.skill.stamp import read_stamp
 
 
@@ -51,7 +52,11 @@ def write_skill(target: Path, documents: Mapping[str, bytes]) -> CleanupFailure 
 
 
 def replace_skill(
-    destination: Destination, documents: Mapping[str, bytes], *, install: bool = False
+    destination: Destination,
+    documents: Mapping[str, bytes],
+    *,
+    install: bool = False,
+    require_missing: bool = False,
 ) -> CleanupFailure | None:
     """Swap complete trees and report a cleanup failure separately from the swap."""
     target = destination.path
@@ -79,7 +84,11 @@ def replace_skill(
         if current.directory is not None:
             _check_backup_cleanup(target)
         expect_empty = not install and current.version is None
-        _replace(incoming, current, backup, expect_empty=expect_empty)
+        if require_missing:
+            # Even an empty directory can appear after the last inspection.
+            publish_missing(incoming, target)
+        else:
+            _replace(incoming, current, backup, expect_empty=expect_empty)
     except BaseException:
         # Keep the old copy available for recovery if the filesystem also refuses rollback.
         if not os.path.lexists(backup):

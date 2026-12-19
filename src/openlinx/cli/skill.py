@@ -38,6 +38,13 @@ def install(
     force: Annotated[
         bool, typer.Option("--force", help="Replace a newer or hand-made Skill.")
     ] = False,
+    require_missing: Annotated[
+        bool,
+        typer.Option(
+            "--require-missing",
+            help="Fail if the destination already exists. Cannot be used with --force.",
+        ),
+    ] = False,
     output_format: FormatOpt = Format.JSON,
 ) -> dict[str, Any] | Outcome:
     """Install the generated Skill for Claude Code or Codex."""
@@ -54,6 +61,7 @@ def install(
         base=Path.cwd() if project else Path.home(),
         project=project,
         force=force,
+        require_missing=require_missing,
         warn=invocation.reporter.warn,
     )
 
