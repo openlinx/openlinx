@@ -201,6 +201,11 @@ pin can leave the script unchanged even if the command ran. For a dry run,
 compare the whole profile before and after planning, including a tool whose
 `sitecustomize.py` leaves a marker on normal startup.
 
+To check the wrong CLI diagnostic, install two real builds. Put the expected
+version first on PATH and in uv's inventory, but point the tool bin at the
+older executable. The installer must name both versions and stop before
+writing a user or project Skill.
+
 A separate install checks for at least four progress lines starting with
 `==> ` on stdout. The POSIX job requires both the successful install and the
 progress test to run and pass exactly once in the pytest report.

@@ -252,3 +252,60 @@ def test_default_rerun_preserves_tool_with_broken_receipt(
     assert not _TOOL_INSTALL.search(result.stderr), result.stderr
     assert _profile_snapshot(isolated_home) == before
     _assert_installed_version(old_install, "OpenLinx 0.0.1")
+
+
+def _check_version_mismatch(stderr: str) -> None:
+    pair = re.search(r"^error: (.+)\nhint: .+$", stderr, re.M)
+    assert pair, stderr
+    expected = r"expected (?:OpenLinx )?0\.1\.0rc1"
+    actual = r"(?:got|found|linx reports) (?:OpenLinx )?0\.0\.1"
+    assert re.fullmatch(rf"(?:{expected}, {actual}|{actual}, {expected})\.?", pair[1], re.I)
+
+
+def test_wrong_cli_version(
+    offline_install: dict[str, str],
+    isolated_home: Path,
+    tmp_path: Path,
+    old_wheel: Path,
+    wheel: Path,
+) -> None:
+    old_install = dict(offline_install, UV_TOOL_BIN_DIR=str(isolated_home / "old bin"))
+    _install_wheel(old_install, old_wheel)
+    # Keep a matching CLI first on PATH. Only the executable in the tool bin is wrong.
+    matching_bin = isolated_home / "current bin"
+    current = dict(
+        old_install,
+        UV_TOOL_DIR=str(isolated_home / "current tools"),
+        UV_TOOL_BIN_DIR=str(matching_bin),
+    )
+    _install_wheel(current, wheel)
+    env = dict(
+        current,
+        UV_TOOL_BIN_DIR=old_install["UV_TOOL_BIN_DIR"],
+        PATH=f"{matching_bin}:{old_install['PATH']}",
+    )
+    _assert_installed_version(env, "OpenLinx 0.0.1")
+    inventory = subprocess.check_output(
+        ["uv", "tool", "list", "--offline", "--no-cache", "--color", "never"],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        timeout=15,
+    )
+    assert re.search(r"^openlinx v0\.1\.0rc1\b", inventory, re.M), inventory
+    assert subprocess.check_output(
+        ["linx", "--version"], env=env, cwd=tmp_path, text=True, timeout=15
+    ).splitlines() == ["OpenLinx 0.1.0rc1"]
+    claude = isolated_home / ".claude"
+    claude.mkdir()
+    (isolated_home / ".codex").mkdir()
+    # Even a regression that reaches Doctor must stay offline.
+    (tmp_path / "openlinx.toml").write_text("[store", encoding="utf-8")
+
+    result = run_sh(env, "--yes", "--no-modify-path", timeout=45)
+
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    _check_version_mismatch(result.stderr)
+    assert not list(claude.iterdir())
+    for target in (isolated_home / ".agents", tmp_path / ".claude", tmp_path / ".agents"):
+        assert not os.path.lexists(target)
