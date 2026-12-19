@@ -193,10 +193,8 @@ def test_install_pinned_requirement(
 
     assert result.returncode == 0, (result.stdout, result.stderr)
     _assert_installed_version(env, expected)
-    assert any(
-        _TOOL_INSTALL.match(line) and "--reinstall" in line.split()
-        for line in result.stderr.splitlines()
-    ), result.stderr
+    installs = _tool_installs(env, result.stderr)
+    assert installs == [f"tool install --python 3.14 --reinstall {pin}"]
 
 
 @pytest.mark.usefixtures("doctor_proxy")
@@ -221,12 +219,7 @@ def test_default_upgrade(
     assert result.returncode == 0, (result.stdout, result.stderr)
     _assert_installed_version(env, "OpenLinx 0.1.0rc1")
     assert "linx 0.0.1 -> 0.1.0rc1" in result.stdout.splitlines()
-    # Count a second install even when a global flag such as --offline precedes the subcommand.
-    installs = re.findall(
-        r"""^\++ (?:['"]?/.*/)?uv['"]? ((?:-\S+ )*tool install(?: .*)?)$""",
-        result.stderr,
-        re.M,
-    )
+    installs = _tool_installs(env, result.stderr)
     assert installs == ["tool install --python 3.14 openlinx==0.1.0rc1"]
 
 
@@ -282,8 +275,19 @@ def _mark_launcher(offline_install: dict[str, str], tmp_path: Path) -> tuple[Pat
     return linx, marker
 
 
-# uv can leave an equal tool untouched even when invoked. Shells quote spaced paths differently.
-_TOOL_INSTALL = re.compile(r"""^\++ (?:['"]?/.*/)?uv['"]? tool install(?: |$)""", re.M)
+def _tool_installs(env: dict[str, str], stderr: str) -> list[str]:
+    uv = shutil.which("uv", path=env["PATH"])
+    assert uv is not None
+    # dash leaves spaced paths bare. Bash quotes them, escaping embedded single quotes.
+    quoted = "'" + uv.replace("'", r"'\''") + "'"
+    executable = "|".join(map(re.escape, ("uv", uv, quoted, f'"{uv}"')))
+    # Keep global options and their values (e.g. --color never) in the captured arguments.
+    return re.findall(
+        rf"^\++ (?:{executable}) "
+        r"((?:-\S+ (?:[^\s-]\S* )?)*tool install(?: .*)?)$",
+        stderr,
+        re.M,
+    )
 
 
 def _trace(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
@@ -305,7 +309,7 @@ def _check_default_rerun(env: dict[str, str], tmp_path: Path, wheel: Path, expec
     (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
     first = _trace(env, "--no-modify-path", "--package", str(wheel))
     assert first.returncode == 0, (first.stdout, first.stderr)
-    assert _TOOL_INSTALL.search(first.stderr), first.stderr
+    assert _tool_installs(env, first.stderr), first.stderr
     linx, _ = _mark_launcher(env, tmp_path)
     original = linx.resolve(strict=True)
     marked = original.read_bytes()
@@ -314,7 +318,7 @@ def _check_default_rerun(env: dict[str, str], tmp_path: Path, wheel: Path, expec
     result = _trace(env)
 
     assert result.returncode == 0, (result.stdout, result.stderr)
-    assert not _TOOL_INSTALL.search(result.stderr), result.stderr
+    assert not _tool_installs(env, result.stderr), result.stderr
     assert linx.resolve(strict=True) == original
     assert original.read_bytes() == marked
     _assert_installed_version(env, expected)
@@ -358,7 +362,7 @@ def test_default_rerun_preserves_tool_with_broken_receipt(
         re.M | re.I,
     ), result.stderr
     assert re.search(r"^hint: .+", result.stderr, re.M), result.stderr
-    assert not _TOOL_INSTALL.search(result.stderr), result.stderr
+    assert not _tool_installs(old_install, result.stderr), result.stderr
     assert _profile_snapshot(isolated_home) == before
     _assert_installed_version(old_install, "OpenLinx 0.0.1")
 
