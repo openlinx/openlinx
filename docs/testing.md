@@ -238,9 +238,10 @@ the commit and its source files. The test uses Git's `--no-lazy-fetch`
 option and fails if the historical source is unavailable.
 
 The no-terminal test starts a new session with no controlling terminal.
-It verifies the installed CLI, the absence of a Claude Code Skill and the
-standalone Command to install it later. Doctor may also mention that
-Command inside a table.
+It verifies the installed CLI and both standalone `linx skill install`
+Commands for Claude Code and Codex, each with `--require-missing`. Both Skill
+destinations must stay absent. Doctor may also mention Skill installation
+in a table.
 
 On Linux, `script -qec` provides a controlling terminal while a pipe
 carries the installer to `sh -s`. Wait for the question before answering.

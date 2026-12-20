@@ -924,7 +924,7 @@ def test_claude_code_detected_with_yes(
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     assert lines.index("would run: linx doctor --format table") < lines.index(
-        "would run: linx skill install --target claude"
+        "would run: linx skill install --target claude --require-missing"
     )
     assert "--target codex" not in result.stdout
     assert "would ask:" not in result.stdout
@@ -954,7 +954,7 @@ def test_only_missing_skills_are_planned(
     result = run_sh(with_uv, "--dry-run", "--yes")
     assert result.returncode == 0, result.stderr
     actions = [line for line in result.stdout.splitlines() if "linx skill install" in line]
-    assert actions == [f"would run: linx skill install --target {missing}"]
+    assert actions == [f"would run: linx skill install --target {missing} --require-missing"]
     assert profile_tree(isolated_home) == before
 
 
@@ -997,8 +997,11 @@ def test_plan_with_no_agents_shows_the_command_for_later(with_uv: dict[str, str]
     result = run_sh(with_uv, "--dry-run")
     assert result.returncode == 0, result.stderr
     (later,) = (line for line in result.stdout.splitlines() if "linx skill install" in line)
-    assert later.startswith("would run: echo ")
-    assert "--target" not in later
+    echo = re.fullmatch(r"would run: echo '([^']+)'", later)
+    assert echo is not None, later
+    hint = echo[1]
+    assert re.search(r"(?<![\w./-])linx skill install --require-missing\Z", hint), hint
+    assert "--target" not in hint
 
 
 def test_plan_keeps_startup_files_during_bootstrap(installer_env: dict[str, str]) -> None:

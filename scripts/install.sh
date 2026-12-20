@@ -141,7 +141,7 @@ offer_skill() {
     fi
     if [ "$dry_run" = yes ]; then
         if [ "$accept" = yes ]; then
-            printf 'would run: linx skill install --target %s\n' "$1"
+            printf 'would run: linx skill install --target %s --require-missing\n' "$1"
         else
             printf 'would ask: Install the OpenLinx Skill for %s? [Y/n]\n' "$2"
         fi
@@ -158,7 +158,7 @@ offer_skill() {
                 *) return 0 ;;
             esac
         else
-            printf 'linx skill install --target %s\n' "$1"
+            printf 'linx skill install --target %s --require-missing\n' "$1"
             return
         fi
     fi
@@ -177,7 +177,7 @@ offer_skills() {
     offer_skill claude 'Claude Code' "$HOME/.claude/skills/openlinx"
     offer_skill codex Codex "$HOME/.agents/skills/openlinx"
     if [ "$detected" = no ]; then
-        later='Install the Skill later with linx skill install'
+        later='Install the Skill later with linx skill install --require-missing'
         if [ "$dry_run" = yes ]; then
             printf "would run: echo '%s'\n" "$later"
         else

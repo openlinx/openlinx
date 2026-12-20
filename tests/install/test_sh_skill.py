@@ -290,6 +290,7 @@ def test_no_terminal_to_ask(
 ) -> None:
     (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
     (isolated_home / ".claude").mkdir()
+    (isolated_home / ".codex").mkdir()
     shell = shutil.which("sh")
     assert shell is not None
     linx = Path(offline_install["UV_TOOL_BIN_DIR"]) / "linx"
@@ -310,8 +311,13 @@ def test_no_terminal_to_ask(
 
     _assert_success(result, doctor_proxy)
     assert not (isolated_home / ".claude/skills/openlinx").exists(follow_symlinks=False)
+    assert not (isolated_home / ".agents/skills/openlinx").exists(follow_symlinks=False)
     # Doctor can also mention the Command inside a table cell.
-    assert "linx skill install --target claude" in result.stdout.splitlines()
+    lines = result.stdout.splitlines()
+    assert sorted(line for line in lines if line.startswith("linx skill install")) == [
+        "linx skill install --target claude --require-missing",
+        "linx skill install --target codex --require-missing",
+    ]
     installed = subprocess.run(
         [linx, "--version"],
         cwd=tmp_path,
