@@ -249,6 +249,7 @@ inside_home() (
     target=${target%.}
     case "$target/" in */../*) return 1 ;; esac
     while [ ! -d "$target" ]; do
+        [ ! -e "$target" ] || return 2
         [ ! -L "$target" ] || return 1
         target=${target%/*}
         [ -n "$target" ] || return 1
@@ -259,8 +260,12 @@ inside_home() (
 )
 
 check_destination() {
-    inside_home "$2" || report_blocker "$1 must be within the user profile" \
-        "choose a folder under your home directory for $1"
+    inside_home "$2" && return 0
+    case $? in
+        2) destination_error="$1 has a path component that is not a directory" ;;
+        *) destination_error="$1 must be within the user profile" ;;
+    esac
+    report_blocker "$destination_error" "choose a folder under your home directory for $1"
 }
 
 file_in_home() (

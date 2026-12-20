@@ -421,6 +421,39 @@ def test_bootstrap_plan_omits_download_when_installation_stops_before_it(
         assert_destination_error(error, hint, blocker)
 
 
+@pytest.mark.parametrize("options", [(), ("--no-modify-path",)], ids=["default", "no-modify-path"])
+@pytest.mark.parametrize("parent_file", [False, True], ids=["file", "parent-file"])
+def test_bootstrap_rejects_file_in_uv_install_dir_path(
+    installer_env: dict[str, str],
+    isolated_home: Path,
+    options: tuple[str, ...],
+    *,
+    parent_file: bool,
+) -> None:
+    blocked = isolated_home / "uv-bin"
+    blocked.write_bytes(b"keep this file\n")
+    installer_env["UV_INSTALL_DIR"] = str(blocked / "bin" if parent_file else blocked)
+    assert shutil.which("curl", path=installer_env["PATH"]) is None
+    before = profile_tree(isolated_home.parent)
+
+    error, hint = bootstrap_blocker(installer_env, *options)
+    actual = run_sh(installer_env, *options)
+    assert actual.returncode == 1, (actual.stdout, actual.stderr)
+    assert actual.stdout == ""
+    assert actual.stderr.splitlines() == [error, hint]
+    assert profile_tree(isolated_home.parent) == before
+    assert re.fullmatch(
+        r"error: UV_INSTALL_DIR (?i:(?:has|is blocked by) a "
+        r"(?:non-directory path component|(?:path )?component that is not a directory))\.?",
+        error,
+    )
+    assert re.fullmatch(
+        r"hint: (?i:(?:choose|use|select) (?:a )?(?:folder|directory) (?:under|within|inside) "
+        r"(?:the|your) (?:user profile|home(?: directory)?) for) UV_INSTALL_DIR\.?",
+        hint,
+    )
+
+
 def test_bootstrap_plan_rejects_colon_even_without_path_update(
     installer_env: dict[str, str], isolated_home: Path
 ) -> None:
