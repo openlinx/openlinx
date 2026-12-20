@@ -1,6 +1,7 @@
 """Verify Skill installation against real user and project directories."""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -228,12 +229,18 @@ def test_require_missing_refuses_an_edited_skill(
     assert set(error) == {"level", "code", "message", "hint", "details"}
     assert (error["level"], error["code"]) == ("error", "skill_write_failed")
     assert error["details"] == {"path": str(folder)}
-    reason = error["message"].replace(str(folder), " ").casefold()
-    assert any(
-        ("already exists" in sentence or "is occupied" in sentence)
-        and "not" not in sentence.split()
-        for sentence in reason.split(".")
-    )
+    message = error["message"]
+    path = str(folder)
+    assert path in message, message
+    reason = " ".join(message.replace(path, "<path>").split())
+    occupied = r"(?:already exists|is (?:already )?occupied)"
+    location = r"""(?:<path>|"<path>"|'<path>')"""
+    assert re.fullmatch(
+        rf"(?:the )?(?:skill )?destination (?:{occupied}(?: at |: ){location}"
+        rf"|at {location} {occupied})\.?",
+        reason,
+        flags=re.IGNORECASE,
+    ), message
     assert "--require-missing" in error["hint"]
     targets: list[dict[str, str | None]] = [
         {
