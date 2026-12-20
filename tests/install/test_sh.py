@@ -424,11 +424,14 @@ def test_failed_uv_self_update_stops_install(
 
 
 def assert_uv_update_blocked(
-    installer_env: dict[str, str], isolated_home: Path, wheel: Path
+    installer_env: dict[str, str], isolated_home: Path, wheel: Path | None
 ) -> tuple[str, str]:
     uv, old_uv = copy_old_uv(installer_env, isolated_home)
+    installer_env["PATH"] = os.pathsep.join((str(uv.parent), installer_env["PATH"]))
+    assert shutil.which("uv", path=installer_env["PATH"]) == str(uv)
     before = profile_tree(isolated_home.parent)
-    result = run_sh(installer_env, "--no-skill", "--package", str(wheel))
+    args = ("--no-skill", "--package", str(wheel)) if wheel is not None else ()
+    result = run_sh(installer_env, *args)
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "Self-update is not possible" not in result.stderr
     assert result.stdout == ""
@@ -438,6 +441,14 @@ def assert_uv_update_blocked(
     error, hint = result.stderr.splitlines()
     assert error.startswith("error: ")
     assert hint.startswith("hint: ")
+
+    plan = run_sh(installer_env, "--dry-run", *args)
+    assert plan.returncode == 0, (plan.stdout, plan.stderr)
+    assert plan.stderr == ""
+    assert profile_tree(isolated_home.parent) == before
+    assert "uv self update" not in plan.stdout
+    (blocker,) = plan.stdout.splitlines()
+    assert run_plan_blocker(installer_env, blocker, before) == (error, hint)
     return error, hint
 
 
@@ -513,9 +524,18 @@ def test_uv_self_update_rejects_bin_link_to_home_with_trailing_newline(
 
 
 @requires_old_uv
-@pytest.mark.parametrize("config_name", [".config", "cfg\n"], ids=["default", "trailing-lf"])
+@pytest.mark.parametrize(
+    ("config_name", "explicit"),
+    [(".config", True), ("cfg\n", True), (".config", False)],
+    ids=["default", "trailing-lf", "no-options"],
+)
 def test_uv_self_update_rejects_receipt_link_to_bashrc(
-    installer_env: dict[str, str], isolated_home: Path, wheel: Path, config_name: str
+    installer_env: dict[str, str],
+    isolated_home: Path,
+    wheel: Path,
+    config_name: str,
+    *,
+    explicit: bool,
 ) -> None:
     startup = isolated_home / ".bashrc"
     startup.write_bytes(b"# preserve me\n")
@@ -527,14 +547,16 @@ def test_uv_self_update_rejects_receipt_link_to_bashrc(
         installer_env["XDG_CONFIG_HOME"] = str(config)
         assert not (isolated_home / "cfg").exists()
 
-    error, hint = assert_uv_update_blocked(installer_env, isolated_home, wheel)
+    error, hint = assert_uv_update_blocked(
+        installer_env, isolated_home, wheel if explicit else None
+    )
     assert_uv_receipt_error(error, hint)
 
 
 def assert_uv_receipt_error(error: str, hint: str) -> None:
     assert re.fullmatch(
-        r"error: (?:(?:cannot|unable to) safely|(?:it is )?unsafe to) write (?:the )?uv receipt "
-        r"(?:within|inside|in) (?:the|your) (?:user profile|home directory)\.?",
+        r"error: (?:(?:cannot|unable to) write (?:the )?uv receipt because it"
+        r"|(?:the )?uv receipt) is a (?:symbolic link|symlink)\.?",
         error,
         re.I,
     )
@@ -1057,16 +1079,15 @@ def test_unsafe_bootstrap_destination_stops_before_download(
     before = profile_tree(tmp_path)
 
     error, hint = bootstrap_blocker(installer_env, "--no-modify-path")
-    if destination == "cargo":
-        assert_destination_error(error, hint, "UV_INSTALL_DIR")
-    else:
-        assert_uv_receipt_error(error, hint)
-
     result = run_sh(installer_env, "--no-modify-path", "--yes", "--package", str(wheel))
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert result.stdout == ""
     assert result.stderr.splitlines() == [error, hint]
     assert profile_tree(tmp_path) == before
+    if destination == "cargo":
+        assert_destination_error(error, hint, "UV_INSTALL_DIR")
+    else:
+        assert_uv_receipt_error(error, hint)
 
 
 def test_reuse_uv_in_the_data_home_sibling_bin(

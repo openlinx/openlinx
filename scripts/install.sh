@@ -415,9 +415,13 @@ check_uv_installer_files() {
         check_destination XDG_CONFIG_HOME "$config/uv"
         # Astral redirects output to the receipt, following even a link to a startup file.
         receipt=$config/uv/uv-receipt.json
-        if [ -L "$receipt" ] || ! file_in_home "$receipt"; then
+        receipt_hint='check uv/uv-receipt.json under XDG_CONFIG_HOME or ~/.config'
+        if [ -L "$receipt" ]; then
+            report_blocker 'cannot write the uv receipt because it is a symbolic link' \
+                "$receipt_hint"
+        elif ! file_in_home "$receipt"; then
             report_blocker 'cannot safely write the uv receipt within the user profile' \
-                'check uv/uv-receipt.json under XDG_CONFIG_HOME or ~/.config'
+                "$receipt_hint"
         fi
     fi
 }
@@ -452,11 +456,11 @@ check_uv_update() {
         report_blocker 'updating uv requires a regular executable with no other hard links' \
             "$update_hint"
     fi
+    check_uv_installer_files
 }
 
 update_uv() {
     check_uv_update
-    check_uv_installer_files
     check_install_destinations
     step 'Update uv'
     HOME="$profile" UV_INSTALL_DIR="$uv_dir" XDG_CONFIG_HOME="$config" UV_NO_MODIFY_PATH=1 \
