@@ -567,6 +567,18 @@ def assert_uv_receipt_error(error: str, hint: str) -> None:
     )
 
 
+@requires_old_uv
+@pytest.mark.parametrize("explicit", [False, True], ids=["default", "package"])
+def test_uv_self_update_rejects_cache_outside_home(
+    installer_env: dict[str, str], isolated_home: Path, wheel: Path, *, explicit: bool
+) -> None:
+    installer_env["UV_CACHE_DIR"] = str(isolated_home.parent / "outside")
+    error, hint = assert_uv_update_blocked(
+        installer_env, isolated_home, wheel if explicit else None
+    )
+    assert_destination_error(error, hint, "UV_CACHE_DIR")
+
+
 def test_package_spec(with_uv: dict[str, str], wheel: Path) -> None:
     result = run_sh(with_uv, "--dry-run", "--package", str(wheel))
     assert result.returncode == 0, result.stderr

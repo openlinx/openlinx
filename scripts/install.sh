@@ -191,9 +191,7 @@ action=install
 print_plan() {
     if [ -n "$uv" ] && ! uv_supported; then
         check_uv_update
-        prepare_tool_path
         printf '%s\n' 'would run: uv self update'
-        if [ -z "$package" ]; then prepare_tool_dir; fi
     else
         check_install_destinations
     fi
@@ -457,11 +455,11 @@ check_uv_update() {
             "$update_hint"
     fi
     check_uv_installer_files
+    check_install_destinations
 }
 
 update_uv() {
     check_uv_update
-    check_install_destinations
     step 'Update uv'
     HOME="$profile" UV_INSTALL_DIR="$uv_dir" XDG_CONFIG_HOME="$config" UV_NO_MODIFY_PATH=1 \
         "$uv" self update </dev/null ||
