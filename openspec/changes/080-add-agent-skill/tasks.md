@@ -49,7 +49,7 @@ Every task is one red → green slice and one commit whose message names its sce
 - [x] 2.8d Drive "Require missing creates a Skill" at CLI seam 1. Check all six files and
   extend "Flags of skill install" to verify the flag and its false default in `linx commands`
   and the generated reference.
-- [ ] 2.8e Drive "Require missing refuses an edited Skill" at CLI seam 1. Check the target
+- [x] 2.8e Drive "Require missing refuses an edited Skill" at CLI seam 1. Check the target
   and Command diagnostics and all original bytes. Repeat without the flag on a separate
   copy to verify that the default install still replaces the same version.
 - [ ] 2.8f Drive "Require missing preserves a late empty directory on POSIX" at CLI seam 1.

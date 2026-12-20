@@ -188,6 +188,90 @@ def test_upgrade_replaces_the_whole_generated_skill(
     assert sorted(item.name for item in folder.parent.parent.iterdir()) == ["skills"]
 
 
+@pytest.mark.parametrize("target", ["claude", "all"])
+def test_require_missing_refuses_an_edited_skill(
+    locations: tuple[Path, Path],
+    target: str,
+) -> None:
+    home, project = locations
+    folder = home / ".claude/skills/openlinx"
+    codex = home / ".agents/skills/openlinx"
+    control = project / ".claude/skills/openlinx"
+    initial = run_cli("skill", "install", "--target", "claude")
+    assert initial.exit_code == 0, initial.stderr
+    version = _installed_version()
+    generated = _files(folder)
+    assert sorted(generated) == _FILES
+    edited = {**generated, "references/recipes.md": b"Personal SQL recipes\r\n"}
+    (folder / "references/recipes.md").write_bytes(edited["references/recipes.md"])
+    (folder / "empty").mkdir()
+    shutil.copytree(folder, control)
+    identity = folder.stat()
+
+    result = run_cli("skill", "install", "--target", target, "--require-missing")
+
+    assert result.exit_code == 1, (result.stdout, result.stderr)
+    report = result.json()
+    error = report["targets"][0].pop("error")
+    assert set(error) == {"level", "code", "message", "hint", "details"}
+    assert (error["level"], error["code"]) == ("error", "skill_write_failed")
+    assert error["details"] == {"path": str(folder)}
+    reason = error["message"].replace(str(folder), " ").casefold()
+    assert any(
+        ("already exists" in sentence or "is occupied" in sentence)
+        and "not" not in sentence.split()
+        for sentence in reason.split(".")
+    )
+    assert "--require-missing" in error["hint"]
+    targets: list[dict[str, str | None]] = [
+        {
+            "target": "claude",
+            "scope": "user",
+            "path": str(folder),
+            "status": "failed",
+            "previous_version": version,
+        }
+    ]
+    if target == "all":
+        targets.append(
+            {
+                "target": "codex",
+                "scope": "user",
+                "path": str(codex),
+                "status": "installed",
+                "previous_version": None,
+            }
+        )
+        assert _files(codex) == generated
+        assert list(codex.parent.parent.iterdir()) == [codex.parent]
+    else:
+        assert not (home / ".agents").exists()
+    assert report == {
+        "skill": "openlinx",
+        "version": version,
+        "files": _FILES,
+        "targets": targets,
+    }
+    (failure,) = result.stderr_json_lines()
+    assert set(failure) == {"level", "code", "message", "hint", "details"}
+    assert (failure["level"], failure["code"]) == ("error", "skill_install_incomplete")
+    assert failure["details"] == {"targets": ["claude"]}
+    assert os.path.samestat(identity, folder.lstat())
+    assert _files(folder) == edited
+    assert not list((folder / "empty").iterdir())
+    assert list(folder.parent.iterdir()) == [folder]
+    assert list(folder.parent.parent.iterdir()) == [folder.parent]
+
+    ordinary = run_cli("skill", "install", "--target", "claude", "--project")
+
+    assert ordinary.exit_code == 0, ordinary.stderr
+    (updated,) = ordinary.json()["targets"]
+    assert (updated["status"], updated["previous_version"]) == ("updated", version)
+    assert _files(control) == generated
+    assert not (control / "empty").exists()
+    assert _files(folder) == edited
+
+
 def test_incomplete_install_reports_both_targets(locations: tuple[Path, Path]) -> None:
     home, _ = locations
     folder = home / ".agents/skills/openlinx"
@@ -575,6 +659,54 @@ def test_notice_ignores_versions_that_are_current_newer_or_outside_4kib(
 
     assert result.exit_code == 0, result.stderr
     assert result.stderr == b""
+
+
+@pytest.mark.parametrize("kind", ["empty", "file", "dangling-link", "0.0.1", "999.0.0"])
+def test_require_missing_rejects_an_occupied_project_path(
+    locations: tuple[Path, Path], kind: str
+) -> None:
+    home, project = locations
+    folder = project / ".agents/skills/openlinx"
+    folder.parent.mkdir(parents=True)
+    missing = home / "absent"
+    original: dict[str, bytes] = {}
+    if kind == "file":
+        folder.write_bytes(b"Unrelated file")
+    elif kind == "dangling-link":
+        try:
+            folder.symlink_to(missing, target_is_directory=True)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                pytest.skip("This Windows account cannot create symbolic links")
+            raise
+    elif kind == "empty":
+        folder.mkdir()
+    else:
+        original = _write_old_skill(folder, kind)
+    identity = folder.lstat()
+
+    result = run_cli("skill", "install", "--project", "--target", "codex", "--require-missing")
+
+    assert result.exit_code == 1, (result.stdout, result.stderr)
+    (row,) = result.json()["targets"]
+    assert (row["target"], row["scope"], row["path"]) == ("codex", "project", str(folder))
+    assert (row["status"], row["error"]["code"]) == ("failed", "skill_write_failed")
+    (failure,) = result.stderr_json_lines()
+    assert failure["code"] == "skill_install_incomplete"
+    assert os.path.samestat(identity, folder.lstat())
+    assert list(folder.parent.iterdir()) == [folder]
+    assert list(folder.parent.parent.iterdir()) == [folder.parent]
+    assert not list(home.iterdir())
+    if kind == "file":
+        assert folder.read_bytes() == b"Unrelated file"
+    elif kind == "dangling-link":
+        assert folder.is_symlink()
+        assert folder.resolve() == missing.resolve()
+    elif kind == "empty":
+        assert not list(folder.iterdir())
+    else:
+        assert row["previous_version"] == kind
+        assert _files(folder) == original
 
 
 def test_nested_metadata_keeps_hand_made_files(locations: tuple[Path, Path]) -> None:
