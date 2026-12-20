@@ -87,18 +87,13 @@ Check again immediately before invoking the CLI, after any prompt. If the
 destination now exists, skip it without error. This preserves a Skill
 created while the user answered.
 
-The last check cannot protect a Skill that appears while the CLI starts.
-Even a generated Skill of the same version can contain local edits. For an
-accepted target still missing at the last check, use the verified executable
-to run `linx skill install --target claude --require-missing` or
-`linx skill install --target codex --require-missing`. The [Skill Command](../080-add-agent-skill/design.md)
-enforces absence at the final rename. Keep the flag in both platforms' plans
-and deferred commands, including `linx skill install --require-missing` when
-no agent is detected. Never pass `--force` or `--project`.
-
-Once the installer hands the request to the CLI, a destination conflict or
-an unrecognised flag fails the installation with exit 1. Never retry the
-Command. A retry without the flag could replace the user's edits.
+A Skill can appear while the CLI starts, after the last check, and can
+contain local edits even if its version matches. The
+[Skill Command in 080](../080-add-agent-skill/design.md#d5-staged-installation)
+enforces `--require-missing` at the final rename to preserve those edits.
+Retrying without the flag could replace them. The
+[installation specification](specs/installation/spec.md#requirement-offer-the-skill-to-detected-agents)
+defines the exact Commands and failure exit code.
 
 ### D6. Keep answers separate from script input
 
