@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+import yaml
 from typer.main import get_command
 
 from openlinx.cli.app import build_app
@@ -127,10 +128,21 @@ def test_require_missing_creates_a_skill(locations: tuple[Path, Path]) -> None:
             }
         ],
     }
+    generator = Path(__file__).resolve().parents[2] / "scripts/generate_skill.py"
+    reference = project.parent / "generated"
+    command = python_command(str(generator), str(reference))
+    generation = subprocess.run(
+        command.argv, env=command.env, capture_output=True, check=False, timeout=30
+    )
+    assert generation.returncode == 0, generation.stderr
+
     installed = _files(folder)
     assert sorted(installed) == _FILES
-    assert all(installed.values())
-    assert f'  version: "{version}"\n'.encode() in installed["SKILL.md"]
+    assert installed == _files(reference)
+    _, frontmatter, _ = installed["SKILL.md"].split(b"---\n", 2)
+    metadata = yaml.safe_load(frontmatter).get("metadata", {})
+    assert metadata.get("generator") == "openlinx"
+    assert metadata.get("version") == version
     assert list(home.iterdir()) == [home / ".claude"]
     assert list(folder.parent.parent.iterdir()) == [folder.parent]
     assert list(folder.parent.iterdir()) == [folder]
