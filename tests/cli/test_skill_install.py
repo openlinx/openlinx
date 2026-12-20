@@ -404,6 +404,34 @@ def test_usage_error_writes_nothing(
     assert not list(project.iterdir())
 
 
+@pytest.mark.parametrize(
+    "flags",
+    [("--require-missing", "--force"), ("--force", "--require-missing")],
+)
+def test_require_missing_conflicts_with_force(
+    locations: tuple[Path, Path], flags: tuple[str, str]
+) -> None:
+    home, project = locations
+
+    result = run_cli("skill", "install", *flags)
+
+    assert result.exit_code == 2, result.stderr
+    assert result.stdout == b""
+    (error,) = result.stderr_json_lines()
+    assert (error["level"], error["code"]) == ("error", "usage_error")
+    assert sorted(error["details"]["options"]) == sorted(flags)
+    assert any(
+        all(flag in sentence for flag in flags)
+        and (
+            "not both" in sentence
+            or ("cannot" in sentence and ("together" in sentence or "combined" in sentence))
+        )
+        for sentence in error["message"].casefold().split(".")
+    )
+    assert not list(home.iterdir())
+    assert not list(project.iterdir())
+
+
 def test_force_refuses_a_file_at_the_destination(locations: tuple[Path, Path]) -> None:
     _, project = locations
     target = project / ".agents/skills/openlinx"

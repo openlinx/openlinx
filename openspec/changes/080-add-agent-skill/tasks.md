@@ -57,7 +57,7 @@ Every task is one red → green slice and one commit whose message names its sce
   and contents after failure. Verify refusal if the filesystem lacks an exclusive rename.
 - [ ] 2.8g Drive "Require missing preserves a late Skill on Windows" at CLI seam 1 on Windows.
   Check the entire competing tree after the attempted install.
-- [ ] 2.8h Drive "Require missing conflicts with force" at CLI seam 1. Check exit 2, the
+- [x] 2.8h Drive "Require missing conflicts with force" at CLI seam 1. Check exit 2, the
   usage diagnostic, empty stdout and both untouched destinations.
 - [x] 2.9 Docs: add an "Install the Skill" section to the README, and the replacement rules and `--force` to `docs/skill.md`.
 - [ ] 2.10 Review: run the code-review skill on group 2's commits, then refactor with the whole suite green.
