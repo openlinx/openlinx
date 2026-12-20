@@ -161,13 +161,13 @@ offer_skill() {
             printf 'linx skill install --target %s\n' "$1"
             return
         fi
-        # A Skill may have appeared while we waited for the answer.
-        if [ -e "$3" ] || [ -L "$3" ]; then
-            return 0
-        fi
+    fi
+    # A Skill may have appeared since detection, especially while waiting for an answer.
+    if [ -e "$3" ] || [ -L "$3" ]; then
+        return 0
     fi
     step "Install the OpenLinx Skill for $2"
-    "$bin/linx" skill install --target "$1" ||
+    "$bin/linx" skill install --target "$1" --require-missing ||
         fail "Skill installation failed for $2" "check the path and permissions for $3"
 }
 

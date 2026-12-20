@@ -93,7 +93,10 @@ and TLS access to `https://example.com/`.
 
 For each detected agent, the installer offers to add the missing
 [Skill](skill.md) to your user profile. It leaves existing Skills and
-project copies alone.
+project copies alone. On Linux and macOS, the installer checks again before
+calling `linx skill install` and skips the Skill if the destination now exists.
+If the destination appears after that check, `--require-missing` preserves it.
+The installer reports the conflict and exits with code 1 without retrying.
 
 ## Exit codes
 

@@ -58,7 +58,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 - [x] 2.8b Drive "Wrong CLI version" at seam 8 using real executables from two different builds in a temporary tool directory. Verify the failure precedes any Skill write.
 - [x] 2.9 Drive "Skill installed on a real runner" (install-and-packaging seam).
 - [x] 2.9a Drive "Preserve an existing Skill" at seam 8 with edited reference bytes in one target and a missing second target. Verify all six new files. Repeat with `--yes --no-skill` and check both trees stay unchanged.
-- [ ] 2.9b Drive "Late Skill conflict in sh" at seam 8 with the real CLI from
+- [x] 2.9b Drive "Late Skill conflict in sh" at seam 8 with the real CLI from
   [080](../080-add-agent-skill/tasks.md). Introduce the edited tree at CLI startup.
   Verify one attempt with `--require-missing`, exit 1 and every byte. Keep
   "Preserve a Skill created while waiting for an answer" green with exit 0

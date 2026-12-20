@@ -1,5 +1,6 @@
 """Check which user Skills the POSIX installer writes and which it preserves."""
 
+import json
 import os
 import re
 import select
@@ -52,11 +53,36 @@ def _assert_success(
     result: subprocess.CompletedProcess[str], doctor_proxy: ForwardProxy | None
 ) -> None:
     assert result.returncode == 0, (result.stdout, result.stderr)
+    _assert_doctor(result, doctor_proxy)
+
+
+def _assert_doctor(
+    result: subprocess.CompletedProcess[str], doctor_proxy: ForwardProxy | None
+) -> None:
     assert re.search(r"\bnetwork\s*│\s*ok\b", result.stdout)
     assert re.search(r"\btls\s*│\s*ok\b", result.stdout)
     if doctor_proxy is not None:
         tunnels = {(request.method, request.target) for request in doctor_proxy.connect_requests}
         assert tunnels == {("CONNECT", "example.com:443")}
+
+
+def _assert_skill_install_failure(
+    result: subprocess.CompletedProcess[str], destination: Path
+) -> None:
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    lines = result.stderr.splitlines()
+    assert len(lines) >= 2, result.stderr
+    error, hint = lines[-2:]
+    assert re.fullmatch(
+        r"error: (?i:(?:Skill installation failed|could not install the Skill) for Claude Code)\.?",
+        error,
+    ), error
+    assert re.fullmatch(
+        r"hint: (?i:(?:check|verify) (?:the path and )?permissions (?:for|on|at)) "
+        + re.escape(str(destination))
+        + r"\.?",
+        hint,
+    ), hint
 
 
 def _generate_skill(offline_install: dict[str, str], tmp_path: Path) -> Path:
@@ -70,6 +96,64 @@ def _generate_skill(offline_install: dict[str, str], tmp_path: Path) -> Path:
         timeout=30,
     )
     return generated
+
+
+def _install_and_generate_skill(
+    offline_install: dict[str, str], wheel: Path, tmp_path: Path
+) -> tuple[Path, dict[str, bytes]]:
+    subprocess.run(
+        ["uv", "tool", "install", "--python", "3.14", str(wheel)],
+        cwd=tmp_path,
+        env=offline_install,
+        check=True,
+        timeout=45,
+    )
+    generated = _generate_skill(offline_install, tmp_path)
+    files = _skill_files(generated)
+    stamp = files["SKILL.md"].split(b"---\n", 2)[1].splitlines()
+    assert b"  generator: openlinx" in stamp
+    assert b'  version: "0.1.0rc1"' in stamp
+    return generated, files
+
+
+def _watch_skill_install(offline_install: dict[str, str], isolated_home: Path) -> Path:
+    # --package replaces the tool environment. Keep the startup hook in the test home instead.
+    site = isolated_home / "skill-startup"
+    site.mkdir()
+    assert site.resolve(strict=True).parent == isolated_home.resolve(strict=True)
+    (site / "sitecustomize.py").write_text(
+        r"""
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+command = args[1:] if args[:1] == ["--"] else args
+if command[:2] == ["skill", "install"]:
+    site = Path(__file__).resolve().parent
+    home = site.parent
+    linx = Path(os.environ["UV_TOOL_BIN_DIR"]) / "linx"
+    if Path.home().resolve(strict=True) != home or not Path(sys.argv[0]).samefile(linx):
+        raise RuntimeError("Unexpected home or launcher for Skill installation")
+    with (site / "calls").open("a", encoding="utf-8") as calls:
+        calls.write(json.dumps(args) + "\n")
+    staged = site / "staged"
+    if command[2:4] == ["--target", "claude"] and staged.is_dir():
+        target = home / ".claude/skills/openlinx"
+        if target.exists(follow_symlinks=False):
+            raise FileExistsError(target)
+        staged.rename(target)
+        (site / "recipe-at-startup").write_bytes((target / "references/recipes.md").read_bytes())
+""",
+        encoding="utf-8",
+    )
+    offline_install["PYTHONPATH"] = str(site)
+    return site
+
+
+def _skill_calls(site: Path) -> list[list[str]]:
+    return [json.loads(line) for line in (site / "calls").read_text(encoding="utf-8").splitlines()]
 
 
 def test_skill_installed_on_a_real_runner(
@@ -102,18 +186,7 @@ def test_preserve_an_existing_skill(
     no_skill: bool,
 ) -> None:
     (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
-    subprocess.run(
-        ["uv", "tool", "install", "--python", "3.14", str(wheel)],
-        cwd=tmp_path,
-        env=offline_install,
-        check=True,
-        timeout=45,
-    )
-    generated = _generate_skill(offline_install, tmp_path)
-    files = _skill_files(generated)
-    stamp = files["SKILL.md"].split(b"---\n", 2)[1].splitlines()
-    assert b"  generator: openlinx" in stamp
-    assert b'  version: "0.1.0rc1"' in stamp
+    generated, files = _install_and_generate_skill(offline_install, wheel, tmp_path)
 
     claude = isolated_home / ".claude"
     skill = claude / "skills/openlinx"
@@ -129,6 +202,7 @@ def test_preserve_an_existing_skill(
     codex_before = _tree(codex)
     agents = isolated_home / ".agents"
     assert not agents.exists(follow_symlinks=False)
+    site = _watch_skill_install(offline_install, isolated_home)
     options = ("--yes", "--no-skill") if no_skill else ("--yes",)
 
     result = run_sh(offline_install, *options, "--package", str(wheel), timeout=45)
@@ -137,9 +211,74 @@ def test_preserve_an_existing_skill(
     assert _tree(claude) == before
     assert _tree(codex) == codex_before
     if no_skill:
+        assert not (site / "calls").exists(follow_symlinks=False)
         assert not agents.exists(follow_symlinks=False)
     else:
         assert _skill_files(agents / "skills/openlinx") == files
+        assert _skill_calls(site) == [
+            ["skill", "install", "--target", "codex", "--require-missing"]
+        ]
+
+
+def test_late_skill_conflict_in_sh(
+    offline_install: dict[str, str],
+    wheel: Path,
+    tmp_path: Path,
+    isolated_home: Path,
+    doctor_proxy: ForwardProxy | None,
+) -> None:
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    generated, files = _install_and_generate_skill(offline_install, wheel, tmp_path)
+    site = _watch_skill_install(offline_install, isolated_home)
+    staged = site / "staged"
+    generated.rename(staged)
+    recipe = "references/recipes.md"
+    edited = files[recipe] + b"\nMy own recipe\r\n"
+    (staged / recipe).write_bytes(edited)
+    (staged / recipe).chmod(0o600)
+    (staged / "empty").mkdir(mode=0o700)
+    before = _tree(staged)
+
+    # Publish the edited tree after the shell's last check, with or without the new flag.
+    destination = isolated_home / ".claude/skills/openlinx"
+    destination.parent.mkdir(parents=True)
+    assert not destination.exists(follow_symlinks=False)
+    result = run_sh(offline_install, "--yes", "--package", str(wheel), timeout=45)
+
+    _assert_doctor(result, doctor_proxy)
+    assert (site / "calls").is_file(), ("Skill CLI did not start", result.stdout, result.stderr)
+    published = site / "recipe-at-startup"
+    assert published.is_file(), ("Could not publish the edited Skill", result.stderr)
+    assert published.read_bytes() == edited
+    assert not staged.exists(follow_symlinks=False)
+    after = _tree(destination)
+    if after[recipe][1] == files[recipe]:
+        pytest.fail("Edited references/recipes.md was replaced with the exact generated bytes")
+    assert after[recipe][1] == edited
+    assert after == before
+    assert _skill_calls(site) == [["skill", "install", "--target", "claude", "--require-missing"]]
+    _assert_skill_install_failure(result, destination)
+    (error,) = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+    assert error["code"] == "skill_install_incomplete", result.stderr
+    assert error["details"]["targets"] == ["claude"]
+    (report,) = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+    (target,) = report["targets"]
+    assert target["target"] == "claude"
+    assert target["scope"] == "user"
+    assert target["status"] == "failed"
+    assert target["path"] == str(destination)
+    assert target["previous_version"] == "0.1.0rc1"
+    diagnostic = target["error"]
+    assert diagnostic["level"] == "error"
+    assert diagnostic["code"] == "skill_write_failed"
+    assert diagnostic["details"]["path"] == str(destination)
+    path = re.escape(str(destination))
+    occupied = r"(?i:already exists|is (?:already )?(?:occupied|in use|present))"
+    assert re.fullmatch(
+        rf"(?i:(?:the )?(?:skill )?destination) "
+        rf"(?:(?i:at )?{path} {occupied}|{occupied}(?: at |: ){path})\.?",
+        diagnostic["message"],
+    ), diagnostic
 
 
 def test_no_terminal_to_ask(
@@ -258,18 +397,7 @@ def test_preserve_a_skill_created_while_waiting_for_an_answer(
     destination = claude / "skills/openlinx"
 
     # The direct Command can replace a generated Skill of the same version, including edits.
-    subprocess.run(
-        ["uv", "tool", "install", "--python", "3.14", str(wheel)],
-        cwd=tmp_path,
-        env=offline_install,
-        check=True,
-        timeout=45,
-    )
-    generated = _generate_skill(offline_install, tmp_path)
-    files = _skill_files(generated)
-    stamp = files["SKILL.md"].split(b"---\n", 2)[1].splitlines()
-    assert b"  generator: openlinx" in stamp
-    assert b'  version: "0.1.0rc1"' in stamp
+    generated, files = _install_and_generate_skill(offline_install, wheel, tmp_path)
 
     script = shutil.which("script")
     shell = shutil.which("sh")
