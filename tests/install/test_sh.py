@@ -305,26 +305,33 @@ def test_missing_uv_with_dash_plans_bootstrap(
 
 
 @pytest.mark.parametrize(
-    ("folder", "bin_suffix", "path_suffix"),
-    [(".local/bin", "", "/"), ('tool [x]*? "$bin"', "///", "//")],
-    ids=["path", "both"],
+    ("folder", "bin_suffix", "path_folder"),
+    [
+        (".local/bin", "", ".local/bin/"),
+        ('tool [x]*? "$bin"', "///", 'tool [x]*? "$bin"//'),
+        (".local/bin", "", "./.local/bin"),
+        (".local/bin", "", "/.local/bin"),
+    ],
+    ids=["path", "both", "dot", "repeated-separators"],
 )
 def test_dash_bootstrap_ignores_trailing_slashes_on_the_tool_bin(
     installer_env: dict[str, str],
     isolated_home: Path,
     folder: str,
     bin_suffix: str,
-    path_suffix: str,
+    path_folder: str,
 ) -> None:
     tools = str(isolated_home / folder)
     installer_env.update(SHELL="/bin/dash", UV_TOOL_BIN_DIR=tools + bin_suffix)
-    installer_env["PATH"] += f":{tools}-other/::{tools}/child/"
+    installer_env["PATH"] += f":{tools}-other/::{tools}/child/:{tools}/../{Path(folder).name}"
+    # A leading // can name a different root. A newline is part of the name.
+    installer_env["PATH"] += f":/{tools}:{tools}\n"
     error, hint = bootstrap_blocker(installer_env)
     assert_unavailable_shell_error(error, hint)
 
     # The directory will only exist after bootstrap.
     assert profile_tree(isolated_home) == {}
-    installer_env["PATH"] += f":{tools}{path_suffix}"
+    installer_env["PATH"] += f":{isolated_home}/{path_folder}"
     plan = run_sh(installer_env, "--dry-run")
 
     assert plan.returncode == 0, (plan.stdout, plan.stderr)

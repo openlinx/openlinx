@@ -136,17 +136,32 @@ report_blocker() {
 }
 
 # uv may not have created the directory yet, so compare names without resolving them.
+normalize_path_entry() {
+    # Two leading slashes may name a different root on POSIX.
+    case "$1" in
+        //|//[!/]*) normalized=// ;;
+        /*) normalized=/ ;;
+        *) normalized=$1; return 0 ;;
+    esac
+    components=$1/
+    while [ -n "$components" ]; do
+        component=${components%%/*}
+        components=${components#*/}
+        case "$component" in ''|.) continue ;; esac
+        normalized=${normalized%/}/$component
+    done
+}
+
 tool_bin_on_path() (
-    wanted=$bin
-    while [ "$wanted" != / ] && [ "$wanted" != "${wanted%/}" ]; do wanted=${wanted%/}; done
+    normalize_path_entry "$bin"
+    wanted=$normalized
 
     # Give even the last entry a delimiter and keep empty entries distinct from root.
     rest=${PATH:-}:
     while [ -n "$rest" ]; do
-        entry=${rest%%:*}
+        normalize_path_entry "${rest%%:*}"
         rest=${rest#*:}
-        while [ "$entry" != / ] && [ "$entry" != "${entry%/}" ]; do entry=${entry%/}; done
-        [ "$entry" = "$wanted" ] && return 0
+        [ "$normalized" = "$wanted" ] && return 0
     done
     return 1
 )
