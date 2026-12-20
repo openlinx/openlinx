@@ -690,6 +690,50 @@ def test_package_spec(with_uv: dict[str, str], wheel: Path) -> None:
     assert "openlinx==" not in result.stdout
 
 
+def test_uv_tool_bin_query_failure_stops_the_plan(
+    with_uv: dict[str, str], isolated_home: Path
+) -> None:
+    config = isolated_home / "missing.toml"
+    env = dict(with_uv, UV_CONFIG_FILE=str(config))
+    env.pop("UV_NO_CONFIG", None)
+    cwd = isolated_home.parent
+    # uv can report its version before it tries to open the missing configuration.
+    version = subprocess.check_output(["uv", "--version"], env=env, cwd=cwd, timeout=15)
+    assert version.startswith(b"uv ")
+    probe = subprocess.run(
+        ["uv", "tool", "dir", "--bin"],
+        env=env,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert probe.returncode != 0
+    assert config.name in probe.stderr
+    before = profile_tree(cwd)
+
+    plan = run_sh(env, "--dry-run")
+    assert plan.returncode == 0, (plan.stdout, plan.stderr)
+    assert plan.stderr == ""
+    assert profile_tree(cwd) == before
+    (blocker,) = plan.stdout.splitlines()
+    error, hint = run_plan_blocker(env, blocker, before)
+    assert re.fullmatch(
+        r"error: (?i:cannot|could not|unable to) (?i:find|locate|determine|read) "
+        r"(?i:(?:the )?(?:uv(?:'s)? )?tool bin (?:directory|folder))\.?",
+        error,
+    )
+    assert re.fullmatch(r"hint: (?i:check|verify|run|try) uv tool dir --bin\.?", hint)
+
+    actual = run_sh(env)
+    assert actual.returncode == 1, (actual.stdout, actual.stderr)
+    assert actual.stdout == ""
+    assert probe.stderr in actual.stderr
+    assert actual.stderr.splitlines()[-2:] == [error, hint]
+    assert profile_tree(cwd) == before
+
+
 @pytest.mark.parametrize("explicit", [False, True], ids=["default", "package"])
 @pytest.mark.parametrize(
     "variable", ["UV_TOOL_DIR", "UV_PYTHON_INSTALL_DIR", "UV_PYTHON_BIN_DIR", "UV_CACHE_DIR"]

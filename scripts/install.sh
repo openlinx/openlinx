@@ -329,15 +329,17 @@ check_startup_files() {
 }
 
 read_uv_dir() {
+    uv_directory=$1
+    shift
     # Protect trailing newlines in the path. Remove only uv's line ending and our sentinel.
-    uv_path=$("$uv" "$@" && printf .) || return 1
+    uv_path=$(query_uv "$@" && printf .) ||
+        report_blocker "cannot find the $uv_directory directory" "check uv $*"
     uv_path=${uv_path%??}
 }
 
 prepare_tool_path() {
     if [ -n "$uv" ]; then
-        read_uv_dir tool dir --bin ||
-            fail 'cannot find the tool bin directory' 'check uv tool dir --bin'
+        read_uv_dir 'tool bin' tool dir --bin
         bin=$uv_path
     else
         bin=${UV_TOOL_BIN_DIR:-$user_bin}
@@ -361,7 +363,7 @@ prepare_tool_path() {
 
 prepare_tool_dir() {
     if [ -n "$uv" ]; then
-        read_uv_dir tool dir || fail 'cannot find the tool directory' 'check uv tool dir'
+        read_uv_dir tool tool dir
         tools=$uv_path
     else
         tools=${UV_TOOL_DIR:-"$data/uv/tools"}
@@ -374,9 +376,9 @@ check_install_destinations() {
     prepare_tool_path
     prepare_tool_dir
     if [ -n "$uv" ]; then
-        read_uv_dir python dir || fail 'cannot find the Python directory' 'check uv python dir'
+        read_uv_dir Python python dir
         python_dir=$uv_path
-        read_uv_dir cache dir || fail 'cannot find the cache directory' 'check uv cache dir'
+        read_uv_dir cache cache dir
         cache=$uv_path
     else
         python_dir=${UV_PYTHON_INSTALL_DIR:-$data/uv/python}
