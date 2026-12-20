@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from importlib.metadata import requires
@@ -208,8 +209,9 @@ def test_plan_checks_whether_uv_can_report_its_version(
     assert version.startswith(b"uv ")
     before = profile_tree(cwd)
 
-    # Linux denies execution while the copy is open for writing. No bytes are changed.
+    # Linux can report ETXTBSY and macOS can kill the child while the copy is open for writing.
     with uv.open("r+b"):
+        killed_while_open = False
         while_open: bytes | None
         try:
             while_open = subprocess.check_output(command, cwd=cwd, env=installer_env, timeout=15)
@@ -217,6 +219,14 @@ def test_plan_checks_whether_uv_can_report_its_version(
             if exc.errno != errno.ETXTBSY:
                 raise
             while_open = None
+        except subprocess.CalledProcessError as exc:
+            if sys.platform == "darwin":
+                if exc.returncode != -signal.SIGKILL:
+                    raise
+                while_open = None
+                killed_while_open = True
+            else:
+                raise
 
         plan = run_sh(installer_env, "--dry-run")
         assert plan.returncode == 0, (plan.stdout, plan.stderr)
@@ -251,8 +261,12 @@ def test_plan_checks_whether_uv_can_report_its_version(
         diagnostic = f"{error}\n{hint}\n"
         assert actual.stderr.endswith(diagnostic)
         detail = actual.stderr.removesuffix(diagnostic)
-        assert str(uv) in detail
-        assert detail.partition(str(uv))[2].strip(": \n")
+        if sys.platform == "darwin" and killed_while_open:
+            signal_message = signal.strsignal(signal.SIGKILL)
+            assert not detail or (signal_message and signal_message in detail), actual.stderr
+        else:
+            assert str(uv) in detail
+            assert detail.partition(str(uv))[2].strip(": \n")
         assert profile_tree(cwd) == before
 
 
