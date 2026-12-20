@@ -87,6 +87,7 @@ _REQUIRED_INSTALLS = {
     "test_step_lines": "test_sh_install",
     "test_uv_installed_into_the_home_folder": "test_sh_bootstrap",
     "test_bootstrap_respects_the_path_option": "test_sh_bootstrap",
+    "test_older_cli_rejects_the_skill_flag_in_sh": "test_sh_skill",
     "test_root_warning": "test_sh",
 }
 

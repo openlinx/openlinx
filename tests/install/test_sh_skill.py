@@ -439,3 +439,30 @@ def test_preserve_a_skill_created_while_waiting_for_an_answer(
     )
     assert stdout.count(prompt) == 1
     assert _tree(claude) == before
+
+
+def test_older_cli_rejects_the_skill_flag_in_sh(
+    offline_install: dict[str, str],
+    legacy_cli_wheel: Path,
+    tmp_path: Path,
+    isolated_home: Path,
+    doctor_proxy: ForwardProxy | None,
+) -> None:
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    claude = isolated_home / ".claude"
+    claude.mkdir()
+    before = _tree(claude)
+    site = _watch_skill_install(offline_install, isolated_home)
+
+    result = run_sh(offline_install, "--yes", "--package", str(legacy_cli_wheel), timeout=45)
+
+    _assert_doctor(result, doctor_proxy)
+    assert (site / "calls").is_file(), ("Skill CLI did not start", result.stdout, result.stderr)
+    assert _skill_calls(site) == [["skill", "install", "--target", "claude", "--require-missing"]]
+    _assert_skill_install_failure(result, claude / "skills/openlinx")
+    assert _tree(claude) == before
+    (error,) = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+    assert error["code"] == "usage_error", result.stderr
+    assert re.fullmatch(
+        r"(?:no such|unknown|unrecognized) option:? --require-missing\.?", error["message"], re.I
+    )

@@ -5,6 +5,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,46 @@ ROOT = Path(__file__).resolve().parents[2]
 @pytest.fixture(scope="session")
 def wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return _build_wheel(ROOT, tmp_path_factory)
+
+
+@pytest.fixture
+def legacy_cli_wheel(
+    offline_install: dict[str, str], tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """Build the CLI before --require-missing once the real install fixtures are available."""
+    scratch = tmp_path_factory.mktemp("legacy-cli")
+    tar_path = scratch / "source.tar"
+    revision = "4f4f0d26ebb36408030c790a6035c051b7d483a4"
+    result = subprocess.run(
+        [
+            "git",
+            "--no-lazy-fetch",
+            "archive",
+            "--format=tar",
+            f"--output={tar_path}",
+            revision,
+            "--",
+            "src",
+            "pyproject.toml",
+            "uv.lock",
+            "README.md",
+            "LICENSE",
+            "licenses",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, (
+        f"git archive needs commit {revision} in the local history at {ROOT}.\n{result.stderr}"
+    )
+    source = scratch / "source"
+    source.mkdir()
+    with tarfile.open(tar_path, mode="r:") as archive:
+        archive.extractall(source, filter="data")
+    return _build_wheel(source, tmp_path_factory)
 
 
 @pytest.fixture(scope="session")

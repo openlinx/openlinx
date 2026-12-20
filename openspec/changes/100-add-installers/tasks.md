@@ -63,7 +63,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
   Verify one attempt with `--require-missing`, exit 1 and every byte. Keep
   "Preserve a Skill created while waiting for an answer" green with exit 0
   when the last check sees the new Skill. Retain the initial skip and `--no-skill` checks.
-- [ ] 2.9c Drive "Older CLI rejects the Skill flag in sh" at seam 8 with a real wheel
+- [x] 2.9c Drive "Older CLI rejects the Skill flag in sh" at seam 8 with a real wheel
   built from `4f4f0d26`. Check the unknown option, exit 1, no retry and no Skill write.
 - [x] 2.10 Drive "No terminal to ask" (install-and-packaging seam, in a new session without a controlling terminal).
 - [ ] 2.10a Drive "Plan with no agents shows the command for later" at seam 8 on POSIX.

@@ -231,6 +231,12 @@ including its permissions and empty directories, and that all six Codex
 files match the generated Skill. With `--yes --no-skill` it checks that the
 original tree stays intact and the Codex Skill remains absent.
 
+The older CLI test archives commit `4f4f0d26ebb36408030c790a6035c051b7d483a4` and
+builds its wheel offline. The POSIX CI job checks out the full history to
+retain access to that commit after merge. A local checkout must contain
+the commit and its source files. The test uses Git's `--no-lazy-fetch`
+option and fails if the historical source is unavailable.
+
 The no-terminal test starts a new session with no controlling terminal.
 It verifies the installed CLI, the absence of a Claude Code Skill and the
 standalone Command to install it later. Doctor may also mention that

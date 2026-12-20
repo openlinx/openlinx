@@ -113,6 +113,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
@@ -148,6 +149,7 @@ jobs:
               "test_step_lines": "test_sh_install",
               "test_uv_installed_into_the_home_folder": "test_sh_bootstrap",
               "test_bootstrap_respects_the_path_option": "test_sh_bootstrap",
+              "test_older_cli_rejects_the_skill_flag_in_sh": "test_sh_skill",
           }
           if environ["RUNNER_OS"] == "Linux":
               required["test_root_warning"] = "test_sh"
