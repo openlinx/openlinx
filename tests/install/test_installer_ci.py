@@ -66,7 +66,10 @@ def test_posix_install_job_checks_the_script_and_runs_the_install_tests(
     ) in commands
     report = '"$RUNNER_TEMP/pytest-install-posix.xml"'
     run = install_step["run"].splitlines()
-    assert run[0] == f"uv run pytest tests/install --no-cov --junitxml={report}"
+    assert run[0] in (
+        f"uv run pytest tests/install --no-cov --junitxml={report}",
+        f"uv run pytest tests/install --junitxml={report} --no-cov",
+    )
     assert run[1] == f"uv run python - {report} <<'PY'"
     assert run[-1] == "PY"
     env = install_step["env"]
