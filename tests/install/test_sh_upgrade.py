@@ -84,8 +84,9 @@ def test_dry_run_does_not_load_tool_site(
     site = Path(offline_install["UV_TOOL_DIR"]) / "openlinx/lib/python3.14/site-packages"
     assert site.resolve(strict=True).is_relative_to(isolated_home.resolve(strict=True))
     marker = site / "site-loaded"
-    with (site / "sitecustomize.py").open("x", encoding="utf-8") as hook:
-        hook.write('from pathlib import Path\nPath(__file__).with_name("site-loaded").touch()\n')
+    # Distributor Python builds can load a stdlib sitecustomize before the tool site.
+    with (site / "openlinx-startup-probe.pth").open("x", encoding="utf-8") as hook:
+        hook.write(f"import pathlib; pathlib.Path({str(marker)!r}).touch()\n")
     # Prove this tool actually loads the hook on a normal launch.
     _assert_installed_version(offline_install, "OpenLinx 0.1.0rc2")
     assert marker.is_file()

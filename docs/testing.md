@@ -200,8 +200,8 @@ A default rerun keeps the marked launcher for an equal or newer CLI.
 Trace a real install with `sh -x` first to check that the trace sees the
 `uv tool install` command, then require its absence on the rerun. An equal
 pin can leave the script unchanged even if the command ran. For a dry run,
-compare the whole profile before and after planning, including a tool whose
-`sitecustomize.py` leaves a marker on normal startup.
+compare the whole profile before and after planning. A `.pth` file in the tool's
+`site-packages` must leave a marker on normal startup and leave none on a dry run.
 
 To check the wrong CLI diagnostic, install two real builds. Put the expected
 version first on PATH and in uv's inventory, but point the tool bin at the
