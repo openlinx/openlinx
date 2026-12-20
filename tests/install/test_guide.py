@@ -61,8 +61,18 @@ def test_guide_explains_what_the_installer_changes() -> None:
         assert f"`{literal}`" in changes
 
     (path_effect,) = re.findall(r"^\| *`--no-modify-path` *\| *([^|\n]+)", guide, re.M)
-    assert "startup files" in path_effect.lower()
-    assert re.search(r"\b(unchanged|untouched|preserve[sd]?)\b", path_effect, re.I)
+    description = path_effect.strip()
+    startup_files = r"(?:your )?(?:shell )?startup files"
+    unchanged = r"(?:unchanged|untouched)"
+    assert re.search(
+        r"(?:^|[.!?]\s+)(?:"
+        rf"(?:keep|leave) {startup_files} {unchanged}|"
+        rf"preserve {startup_files}|"
+        rf"{startup_files} (?:stay|remain|are kept|are left) {unchanged}"
+        r")(?=[.!?]|$)",
+        description,
+        re.I,
+    ), f"Expected --no-modify-path to keep startup files unchanged: {description}"
 
 
 def test_guide_explains_installer_exit_codes() -> None:
