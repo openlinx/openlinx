@@ -239,6 +239,43 @@ def test_missing_uv_with_dash_plans_bootstrap(
     assert profile_tree(isolated_home) == {}
 
 
+@pytest.mark.parametrize(
+    ("folder", "bin_suffix", "path_suffix"),
+    [(".local/bin", "", "/"), ('tool [x]*? "$bin"', "///", "//")],
+    ids=["path", "both"],
+)
+def test_dash_bootstrap_ignores_trailing_slashes_on_the_tool_bin(
+    installer_env: dict[str, str],
+    isolated_home: Path,
+    folder: str,
+    bin_suffix: str,
+    path_suffix: str,
+) -> None:
+    tools = str(isolated_home / folder)
+    installer_env.update(SHELL="/bin/dash", UV_TOOL_BIN_DIR=tools + bin_suffix)
+    installer_env["PATH"] += f":{tools}-other/::{tools}/child/"
+    error, hint = bootstrap_blocker(installer_env)
+    assert_unavailable_shell_error(error, hint)
+
+    # The directory will only exist after bootstrap.
+    assert profile_tree(isolated_home) == {}
+    installer_env["PATH"] += f":{tools}{path_suffix}"
+    plan = run_sh(installer_env, "--dry-run")
+
+    assert plan.returncode == 0, (plan.stdout, plan.stderr)
+    assert plan.stderr == ""
+    lines = plan.stdout.splitlines()
+    assert lines[0].startswith("would run: ")
+    assert "$(curl -fsSL https://astral.sh/uv/install.sh)" in lines[0]
+    assert "UV_NO_MODIFY_PATH=1 sh -c " in lines[0]
+    install = lines.index("would run: uv tool install --python 3.14 openlinx==0.1.0rc1")
+    version = lines.index("would run: linx --version")
+    assert 0 < install < version < lines.index("would run: linx doctor --format table")
+    assert "uv tool update-shell" not in plan.stdout
+    assert "export PATH=" not in plan.stdout
+    assert profile_tree(isolated_home) == {}
+
+
 def bootstrap_blocker(env: dict[str, str], *options: str) -> tuple[str, str]:
     home = Path(env["HOME"])
     assert shutil.which("uv", path=env["PATH"]) is None

@@ -126,12 +126,21 @@ report_blocker() {
     fail "$1" "$2"
 }
 
-tool_bin_on_path() {
-    case ":${PATH:-}:" in
-        *":$bin:"*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
+# uv may not have created the directory yet, so compare names without resolving them.
+tool_bin_on_path() (
+    wanted=$bin
+    while [ "$wanted" != / ] && [ "$wanted" != "${wanted%/}" ]; do wanted=${wanted%/}; done
+
+    # Give even the last entry a delimiter and keep empty entries distinct from root.
+    rest=${PATH:-}:
+    while [ -n "$rest" ]; do
+        entry=${rest%%:*}
+        rest=${rest#*:}
+        while [ "$entry" != / ] && [ "$entry" != "${entry%/}" ]; do entry=${entry%/}; done
+        [ "$entry" = "$wanted" ] && return 0
+    done
+    return 1
+)
 
 offer_skill() {
     [ -d "$HOME/.$1" ] || command -v "$1" >/dev/null || return 0
