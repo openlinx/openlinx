@@ -69,10 +69,12 @@ While 050 is active, report unexpected filter results in an issue.
 
 ### Hand off a change
 
-Give the next person or agent the branch, base commit, uncommitted paths,
-contract, failing example, completed checks and remaining decision. Distinguish
-local results from CI for the same revision. A fresh checkout should suffice.
-Agents should confirm the current assignment before publishing an issue or PR.
+Leave one short handoff with the branch, exact base and `HEAD` SHAs, check
+results and remaining risk or decision. Identify uncommitted paths and link
+the contract, reproduction and existing evidence as needed. A fresh checkout
+should suffice to reproduce the result. Record local and CI results separately
+for the same revision. Follow the required reviews and approvals,
+including confirmation of the current assignment before publishing an issue or PR.
 
 The development workflows in [`.agents/skills/`](.agents/skills/) help
 contributors change the repository. The [OpenLinx Skill](docs/skill.md)
@@ -119,6 +121,14 @@ under `.git/` to resume development.
 - **Everything that adds or changes behaviour** is an OpenSpec change, as below: a new Command, option, setting, diagnostic code, column or Rule.
 - **An area under construction:** while a change is in progress (see [ROADMAP.md](ROADMAP.md)), its capability belongs to that change's branch. Open an issue instead of a competing pull request.
 
+### Start with the user path
+
+Build the main user path end to end with its required safeguards. Rank optional
+edge cases by likelihood and impact. Defer only low-risk cases outside the
+contract. Address risks of data loss, unauthorized writes and specification
+violations in the current work. For an installer, a write outside the allowed
+user profile is one example of an unauthorized write.
+
 ### OpenSpec
 
 New or changed behaviour follows the OpenSpec workflow under `openspec/changes/<id>/`. Each change has a proposal, a design, specs with scenarios and a task list. [ROADMAP.md](ROADMAP.md) lists the changes and what each one owns.
@@ -152,13 +162,19 @@ A reader should get the point of any requirement or decision from one line, and 
 
 Code is written test-first, in vertical slices. [docs/testing.md](docs/testing.md) has the full rules and the agreed test seams.
 
-1. **Red:** write one failing test for one scenario, at an agreed seam, and watch it fail for the right reason.
-2. **Green:** write only enough code to pass it.
-3. Run the [quick checks](#checks), then commit. One green slice is one commit, and its message names the scenario.
+1. **Red.** Write one failing test for one scenario at an agreed seam and watch it fail for the right reason.
+2. **Green.** Write only enough code to pass it.
+3. Run the [quick checks and affected tests](#checks). Make one small green commit that names the scenario.
 
-Every task group ends with a review of the group's commits, then refactoring with the checks green. Refactoring happens only there, never inside the red → green loop. The review has two axes:
-- **Standards:** does the code follow [Code style](#code-style), [ADR-0006](docs/adr/0006-functional-core-frozen-records-protocols.md) and the rules that only review catches ([AGENTS.md](AGENTS.md))?
-- **Spec:** does every scenario of the group have a test named after it, and does the code do what the scenario says, and no more?
+If a guard test starts green, apply a mutation that breaks the behaviour,
+verify that the test fails for the expected reason, then restore and verify
+green. Name the mutation in the commit body.
+
+Every task group ends with Standards and Spec review of its commits. Refactor
+only during that review, with the checks green.
+
+- **Standards.** Check [Code style](#code-style), [ADR-0006](docs/adr/0006-functional-core-frozen-records-protocols.md) and the review rules in [AGENTS.md](AGENTS.md). Ask what concrete failure each safeguard prevents, whether the complexity is warranted and whether a simpler approach preserves the guarantee.
+- **Spec.** Check that every scenario has a test named after it and the code stays within the contract.
 
 A person or an agent can run it. The repository ships no review skill; an agent with a code-review skill of its own may use it.
 
@@ -173,8 +189,9 @@ A person or an agent can run it. The repository ships no review skill; an agent 
 
 ### Before each commit
 
-Run the quick checks below and the tests for the changed behaviour. Include
-the other users of a shared helper or interface. Stop at the first failure.
+Run all the quick checks below and only the tests directly affected by the
+change. Include tests for consumers of a changed shared component or
+interface. Stop at the first failure.
 
 ```sh
 uv run ruff check .
@@ -186,11 +203,35 @@ uv run pytest tests/test_code_style.py tests/test_naming.py tests/test_dependenc
 ```
 
 Choose the affected tests from the [test map](#find-the-code-and-its-tests).
-For example, for the POSIX installer run `uv run pytest tests/install --no-cov`
-with the [installer fixtures](docs/testing.md) and `shellcheck -s sh scripts/install.sh`.
-Check that the required scenarios actually ran and passed. For OpenSpec or
-Report script changes, run the corresponding gate below. Keep outstanding
-native checks visible in the handoff.
+For a change confined to the POSIX bootstrap check for a tool bin outside
+the profile, run the matching scenario.
+
+```sh
+uv run pytest tests/install/test_sh.py::test_bootstrap_plan_rejects_bin_outside_home --no-cov
+```
+
+For POSIX installer changes, also run `shellcheck -s sh scripts/install.sh`.
+Verify that each required scenario ran and passed. For OpenSpec or Report
+script changes, run the corresponding gate below.
+
+### After an installer feature block
+
+A functional block is complete when its scenarios deliver one observable
+user outcome. For example, a fresh profile can install the wheel, find `linx`
+from a new shell and get a passing Doctor result. The numbered OpenSpec
+task groups govern review and the full project check below.
+
+Run the full local `tests/install` matrix once per completed block. For both
+runs in the [POSIX uv loop](docs/testing.md#boundary-doubles), set
+`OPENLINX_TEST_WHEELHOUSE` to the locked Python 3.14 wheels alongside
+`OPENLINX_TEST_UV_OLD` pointing to uv 0.8.0 and `OPENLINX_TEST_UV` pointing
+to the uv version for that run. Without the wheelhouse, real install tests
+such as `test_old_uv_plan_keeps_newer_cli` skip.
+
+Enable additional opt-ins only on runners that meet their prerequisites.
+Record skipped required scenarios as outstanding until they pass. Track
+native CI results separately in the handoff. Expand checks earlier when a
+shared component or safety boundary puts several paths at risk.
 
 ### After a task group and before a pull request
 
@@ -205,9 +246,9 @@ git rev-parse HEAD
 uv run scripts/check.py
 ```
 
-Record the commit ID, outcome and any skipped checks. Reuse a successful
-local result only if HEAD still matches and the checkout is still clean.
-A new commit needs a new full check at the next group or pull request.
+Record the commit SHA, outcome and any skipped checks. Reuse the passing
+result for the same clean HEAD. Run the full check again at the next group
+or pull request if the revision changed.
 Run one full check at a time on a shared machine. The full suite enforces
 90% coverage. CI also builds and smoke-tests the wheel and checks
 repeat-interrupt results on Windows.

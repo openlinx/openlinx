@@ -9,15 +9,21 @@ OpenLinx is an open-source, agent-first SEO crawler, run as the `linx` command: 
 - **Choose the lane** ([CONTRIBUTING.md](CONTRIBUTING.md#two-lanes)). A small fix to specified or documented behaviour is a test plus the fix. Anything new is an OpenSpec change. If a change in progress owns the area, open an issue instead.
 - **Use the terms of [CONTEXT.md](CONTEXT.md) exactly**, capitalised as defined (Workspace, Crawl, Page, Seed, Scope…), in code, tests, docs and commits.
 - **Don't reopen a decision** that has an ADR in [docs/adr/](docs/adr/). Propose a new ADR instead.
+- **Start with the main user path.** Include required safeguards and use the
+  [risk rules in CONTRIBUTING.md](CONTRIBUTING.md#start-with-the-user-path) to order optional cases.
 
 ## The loop
 
 1. Run `uv sync --locked` once. It installs Python 3.14 and the locked dependencies.
-2. **Test first, at an agreed seam** ([docs/testing.md](docs/testing.md#seams)). Red, then green, then commit: one green slice per commit.
+2. **Test first, at an agreed seam** ([docs/testing.md](docs/testing.md#seams)). Work from red
+   to green. Keep one small green slice per commit, normally one scenario.
 3. While you work, run `uv run pytest <test file> --no-cov`.
-4. Before each commit, run the [quick checks](CONTRIBUTING.md#checks) and the affected tests.
-   Verify that the required scenarios ran and passed. Keep each green slice in its own commit.
-5. Review each task group for Standards and Spec. Run `uv run scripts/check.py` on the clean
+4. Before each commit, run all [quick checks and directly affected tests](CONTRIBUTING.md#checks),
+   including tests for consumers of changed shared components. Verify that required scenarios
+   ran and passed. For installer work, run the [full local installer matrix](CONTRIBUTING.md#after-an-installer-feature-block)
+   once per completed functional block and broaden checks sooner when shared risks warrant it.
+5. Review each task group for Standards and Spec. Use the [review criteria](CONTRIBUTING.md#test-driven-development)
+   to check that each safeguard earns its complexity. Run `uv run scripts/check.py` on the clean
    commit after review and fixes, and before a pull request. Reuse a successful full check
    only for the same clean commit. Run one full check at a time on a shared machine.
 6. When a check fails, fix the cause it points at. Never weaken a test, a guard or a lint rule to get green.
