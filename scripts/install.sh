@@ -89,8 +89,17 @@ invalid_package() {
         'use --package <wheel> or --package openlinx==<version>'
 }
 
+query_uv() {
+    if [ "$dry_run" = yes ]; then
+        "$uv" "$@" 2>/dev/null
+    else
+        "$uv" "$@"
+    fi
+}
+
 uv_supported() {
-    info=$("$uv" --version) || fail 'cannot read uv version' 'check your uv installation'
+    # Only a successfully read, older version may request a self-update.
+    info=$(query_uv --version) || info=
     awk -v line="$info" -v minimum="$MIN_UV_VERSION" 'BEGIN {
         split(line, fields, " ")
         if (fields[1] != "uv" || fields[2] !~ /^[0-9]+[.][0-9]+[.][0-9]+$/) exit 2
@@ -100,7 +109,7 @@ uv_supported() {
             if (actual[i] != wanted[i]) exit (actual[i] < wanted[i])
     }' || {
         [ "$?" -eq 1 ] && return 1
-        fail "cannot interpret $info" 'check your uv installation'
+        report_blocker 'cannot read uv version' 'check your uv installation'
     }
 }
 

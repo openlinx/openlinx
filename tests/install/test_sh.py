@@ -1,5 +1,6 @@
 """Check the public POSIX installer from a directory outside the checkout."""
 
+import errno
 import filecmp
 import hashlib
 import os
@@ -189,6 +190,70 @@ def test_dry_run_preserves_a_populated_profile(
     assert result.returncode == 0, result.stderr
     assert "would run:" in result.stdout
     assert profile_tree(isolated_home) == before
+
+
+def test_plan_checks_whether_uv_can_report_its_version(
+    installer_env: dict[str, str], isolated_home: Path, uv_bin: Path
+) -> None:
+    # A launcher diagnostic containing a newline must not split the plan.
+    uv = isolated_home / "uv bin\n" / "uv"
+    uv.parent.mkdir()
+    shutil.copyfile(uv_bin / "uv", uv)
+    uv.chmod(0o700)
+    installer_env["PATH"] = os.pathsep.join((str(uv.parent), installer_env["PATH"]))
+    assert shutil.which("uv", path=installer_env["PATH"]) == str(uv)
+    cwd = isolated_home.parent
+    command = [str(uv), "--version"]
+    version = subprocess.check_output(command, cwd=cwd, env=installer_env, timeout=15)
+    assert version.startswith(b"uv ")
+    before = profile_tree(cwd)
+
+    # Linux denies execution while the copy is open for writing. No bytes are changed.
+    with uv.open("r+b"):
+        while_open: bytes | None
+        try:
+            while_open = subprocess.check_output(command, cwd=cwd, env=installer_env, timeout=15)
+        except OSError as exc:
+            if exc.errno != errno.ETXTBSY:
+                raise
+            while_open = None
+
+        plan = run_sh(installer_env, "--dry-run")
+        assert plan.returncode == 0, (plan.stdout, plan.stderr)
+        assert plan.stderr == ""
+        assert profile_tree(cwd) == before
+        if sys.platform == "linux":
+            assert while_open is None, "expected ETXTBSY on Linux"
+        elif while_open is not None:
+            assert while_open == version
+            assert (
+                "would run: uv tool install --python 3.14 openlinx==0.1.0rc1"
+                in plan.stdout.splitlines()
+            )
+            return
+
+        (blocker,) = plan.stdout.splitlines()
+        assert "error:" in blocker
+        assert "hint:" in blocker
+        error, hint = run_plan_blocker(installer_env, blocker, before)
+        assert re.fullmatch(
+            r"error: (?i:(?:cannot|could not|unable to) (?:read|determine|query|get) "
+            r"(?:the )?uv(?:'s)? version)\.?",
+            error,
+        )
+        assert re.fullmatch(
+            r"hint: (?i:(?:check|verify|inspect) (?:your|the) uv installation)\.?", hint
+        )
+
+        actual = run_sh(installer_env)
+        assert actual.returncode == 1, (actual.stdout, actual.stderr)
+        assert actual.stdout == ""
+        diagnostic = f"{error}\n{hint}\n"
+        assert actual.stderr.endswith(diagnostic)
+        detail = actual.stderr.removesuffix(diagnostic)
+        assert str(uv) in detail
+        assert detail.partition(str(uv))[2].strip(": \n")
+        assert profile_tree(cwd) == before
 
 
 @pytest.mark.parametrize("location", [None, "UV_INSTALL_DIR", "XDG_BIN_HOME", "home"])
