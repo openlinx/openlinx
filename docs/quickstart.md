@@ -6,8 +6,12 @@ missing title and inspect the affected Page. The web server only listens on
 
 ## Get the CLI
 
-For the unpublished candidate, start in a checkout that contains version
-`0.1.0rc1`. With [uv](https://docs.astral.sh/uv/) installed, run
+If you used the [Linux and macOS installer](../README.md#linux-and-macos),
+check `linx --version` and [start the local site](#start-a-local-site).
+You can skip environment activation.
+
+To run the unpublished candidate from a checkout instead, start in the
+repository root. With [uv](https://docs.astral.sh/uv/) installed, run
 
 ```sh
 uv sync --locked
@@ -16,8 +20,7 @@ uv run --locked linx --version
 
 Activate the environment in the terminal you will use for OpenLinx.
 On Linux or macOS run `. .venv/bin/activate`. In Windows PowerShell run
-`.\.venv\Scripts\Activate.ps1`. After publication you can use the
-[standalone installation](../README.md#install) and skip activation.
+`.\.venv\Scripts\Activate.ps1`.
 
 Run `linx --version`. For this candidate, expect `OpenLinx 0.1.0rc1`.
 If a different version runs, check [which executable your shell found](troubleshooting.md).

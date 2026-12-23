@@ -12,8 +12,9 @@ The final scale record uses 026's method and includes 040's live Issues.
 - Produce a reproducible `openlinx` distribution for one version and take it
   through native installation checks to PyPI and GitHub.
 - Record the seeded 10,000-Page HTTP run on the full v0.1 pipeline.
-- Keep the MCP bundle with 090 in v0.1.1, and the installers and plugin
-  marketplace checks with their v0.2 changes.
+- Integrate the [installers](../100-add-installers/design.md) and their native
+  checks into this workflow for v0.1. The MCP bundle stays with 090 in v0.1.1
+  and plugin marketplace checks stay with the v0.2 Skill scope.
 
 ## Decisions
 
@@ -41,7 +42,7 @@ Build from a clean checkout with `uv build --force-pep517`, which builds the
 wheel from the sdist. Record the exact revision, platform, uv, resolved build
 backend and Python versions, and use the commit timestamp as
 `SOURCE_DATE_EPOCH`. Apply the same build inputs in the clean rebuild and
-compare both artifact hashes. Prepare the Python environment with
+compare all five release file hashes. Prepare the Python environment with
 `uv sync --locked`. Verify that its installed `uv-build` matches the exact
 pin in the source commit, and run the PEP 517 build offline with that
 environment. Building independently in each smoke job would leave each
@@ -49,6 +50,14 @@ platform testing a different set of bytes. Pass the build job's verified
 source SHA and named SHA-256 digests as job outputs alongside the artifact
 handoff. This gives every consumer an expected identity independent of the
 files it downloads, including any manifest copied with those files.
+
+Use the verified source archive for the two [installers](../100-add-installers/design.md)
+as well as for the Python package. Check their default version against
+`project.version`. Include the scripts and the deterministic `SHA256SUMS`
+in the build record and job outputs. The checksum file lists the two
+distributions and both scripts. Its own digest comes from the independent
+outputs. Reject an unexpected filename, missing file or symbolic link
+before passing the bundle on.
 
 ### D2. Exercise the installed Command on three native runners
 
@@ -65,12 +74,21 @@ and its reported version and failure count. 080's exit contract allows
 warnings. A version-only check covers entry point startup and leaves Doctor's
 dependencies and runtime paths unexercised.
 
+For each release also run the verified sh script on Linux and macOS and
+the verified PowerShell script under Windows PowerShell 5.1 and PowerShell 7.
+Each installer gets a separate fresh profile with no discoverable uv,
+a `.claude` directory and the same verified local wheel through `--package`
+or `-Package`. Compare the six installed Skill files with the verified Skill.
+These four checks exercise bootstrap and Skill installation. Retain the
+three direct wheel checks so a bootstrap failure can be distinguished from
+a packaging failure.
+
 ### D3. Publish only after the tested bundle is ready
 
 **In short:** The tag workflow uses PyPI trusted publishing and carries the same bytes to GitHub.
 
 On a `v*` tag, run the project tests and tag and Skill checks for the tagged
-revision. The publishing job depends on those checks and all three smoke jobs.
+revision. Require all three direct wheel checks and all four installer checks.
 Give only the PyPI job OIDC token permission and use its `pypi` environment
 for the trusted publisher binding. A long-lived API token would require a
 stored publishing credential and rotation. Verify the downloaded files
@@ -82,8 +100,12 @@ to its commit and compare with the event commit. GitHub Releases ignores
 restricting updates and deletions to release tags during publication, with
 no bypass for the publishing identity or other writers. This keeps the
 checked ref fixed between verification and the upload or publication call.
-After PyPI succeeds, attach the bundle to the verified draft before making
-it public. A missing or moved tag stops the current step.
+Stage only the exact wheel and sdist filenames for PyPI. Copying all files
+from the build record would also stage the installers and checksum file.
+After PyPI succeeds, attach both distributions, both scripts and `SHA256SUMS`
+to the verified GitHub draft. Compare any existing assets with the expected
+digests before resuming a partial upload. Keep `build.json` internal.
+A missing or moved tag stops the current step.
 [Git refs API](https://docs.github.com/en/rest/git/refs#get-a-reference) ·
 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#create-a-release) ·
 [GitHub tag rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#restrict-updates)
@@ -117,7 +139,7 @@ tests. The manual scale evidence follows the existing 026 method.
 - Build tool or timestamp drift can change the bundle bytes. Record the
   resolved inputs so an equal-input rebuild is possible.
 - Native dependency resolution, console launchers and PATH differ by host.
-  Retain the actual three installed-wheel logs for the release candidate.
+  Retain the three wheel results and four installer results for the same candidate.
 - PyPI and GitHub are separate destinations. After a GitHub failure, retry
   the GitHub step with the original verified bundle only while the protected
   tag still resolves to the push commit. Report a mismatch for maintainer

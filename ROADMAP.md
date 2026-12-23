@@ -56,9 +56,11 @@ for the source revisions and checks. List and Sitemap modes belong to the
 | 026 | `026-add-parse-pool` | `crawl-performance` | none | The candidate prepares Pages in a process pool. The 10k HTTP results are recorded. D6 comparisons and shutdown checks remain open. |
 | 060 | `060-add-crawl-control` | `crawl-control` | `crawl --detach` (Follow links mode), `status`, `stop`, `resume` | The candidate includes Detach, Stop, Resume and interrupted-run recovery. Concurrent control and native acceptance remain open. |
 | 080 | `080-add-agent-skill` | `agent-skill`, `diagnostics` | `skill install`, `doctor` | The candidate includes both Commands. Skill preservation, proxy handling and the Claude Code walkthrough remain open. |
+| 100 | [`100-add-installers`](openspec/changes/100-add-installers/tasks.md) | `installation` | `install.sh`, `install.ps1` | Planned for v0.1. Native installer checks are required before publication. |
 | 085 | [`085-add-release`](openspec/changes/085-add-release/tasks.md) | tag, wheel, Skill and native smoke | none (release workflow) | Packaging and native smoke checks exist. The final revision, release settings, publication and verification remain open. |
 
-085 will publish v0.1 to PyPI for installation with `uv tool install` or `pipx`. The install scripts come with 100 in v0.2.
+For v0.1, 100 will install OpenLinx in one command on Linux, macOS and Windows.
+085 will also publish the package to PyPI for installation with `uv tool install` or `pipx`.
 
 ### Build order
 
@@ -72,7 +74,7 @@ slice:   000 ─► 010 ─► 015 ─► 017 ─► 018 ─► 020 ─► 030-m
 widen:                                        ├─► 022-min ─┐
                                               ├─► 060-min ─┤
                                               ├─► 026 parse pool, synthetic site, benchmark baseline (before the slice's e2e test) ─────┐
-                                              └────────────┴─► rest of 030-min ─► 040 (42 Rules) ─► 050 sql, summary/pages/page ─► 080 ─┴─► 026 release fixture with pool ─► 085 ─► v0.1 tag
+                                              └────────────┴─► rest of 030-min ─► 040 (42 Rules) ─► 050 sql, summary/pages/page ─► 080 ─┴─► 026 release fixture with pool ─► 100 ─► 085 final checks ─► v0.1 tag
 ```
 
 - **Current progress:** [Development state](docs/development-state.md) links public checkpoints, task lists and CI evidence.
@@ -80,7 +82,7 @@ widen:                                        ├─► 022-min ─┐
 - **Widening:** 022-min and 060-min can start alongside the slice as soon as 020 is in. 060-min needs only 015 and 020, and must land before 080, whose workflows start Crawls detached. The rest of 030-min, 040 up to its 42 Rules, and the rest of 050 follow. 050's `sql` can land right after `issues`, before `summary`, `pages` and `page`. 080 comes after them, because the Skill is generated from the finished Commands, columns and Rules.
 - **Scale qualification.** Run the deterministic 10k HTTP fixture with the in-process executor and the pool. Check all expected URL outcomes, Store integrity, RSS and WAL and record the commit, machine and settings. After v0.1, repeat the baseline and pool runs at ~500k URLs and tune the worker count on the full pipeline.
 - **HTML parser:** selectolax 1.0.1 or later, parsing with scripting on, as a browser that runs scripts does. A head `<noscript>` therefore keeps the later head elements (canonical, meta description, robots, hreflang) in `<head>`, and a body `<noscript>` gives its Links.
-- **Release:** 085 comes last, before the v0.1 tag, and publishes under the product name, OpenLinx. `docs/crawler.md`, the page that 022's User-Agent names, must exist by then.
+- **Release:** 100 adds the installers to the existing 085 workflow. Validate both scripts and the generated Skill before the v0.1 tag. The workflow repeats native installation checks before publishing OpenLinx. `docs/crawler.md`, the page that 022's User-Agent names, must exist by then.
 - **v0.1.1** comes after the v0.1 release: 090. The v0.2 changes come after that.
 
 ### The v0.1 Rules
@@ -255,12 +257,12 @@ If a change needs something another change owns, it depends on that change inste
   - To weigh at its re-grounding, not decided: a polished, terminal-style look with switchable dark palettes and a light one, a monospace and sans-serif pairing, block-character bars, terse copy, and charts richer than a minimal SVG builder; it meets the draft's no-web-fonts rule, its own SVG builder and its offline CSP (070 design, Open Questions).
   - The **end-to-end CI test** on all three OSes: `crawl --detach` → `status` → `issues` → `report`.
 - **080-add-agent-skill** (min in v0.1):
-  - **The Skill** (workflows, install instructions and one-liners), generated from `linx commands` by a developer script (`scripts/generate_skill.py`). In v0.1 the one-liner is `uv tool install`, and the workflows use only v0.1 Commands.
+  - **The Skill** (workflows, install instructions and one-liners), generated from `linx commands` by a developer script (`scripts/generate_skill.py`). In v0.1 it offers `uv tool install` and the scripts from 100. Agents ask before installing and skip installing the Skill again.
   - `skill install`, and the outdated-Skill notice.
   - Large Crawls in v0.1: the Skill starts a Crawl with `crawl --detach`, follows it with `status`, queries it with `issues` and `sql` while it runs, ends it with `stop`, and continues an interrupted one with `resume`. Whether it also passes `--max-urls` is decided when 080 is re-grounded.
   - `doctor`, whose TLS check uses 022's TLS setup.
   - An **SQL cookbook** in the Skill: `sql` recipes over the public schema. **(v0.2)** Segment recipes.
-  - **(v0.2)** the Full audit workflow (it needs 070's `report brief`); the dry run and the Hand-off rule (when the URL estimate is `null`, the Skill hands the command to the user), which need 060; the install-script one-liners (100); Segments and their recipes; `doctor --proxy`; and the plugin marketplace, which ships with 090's `.mcp.json`.
+  - **(v0.2)** the Full audit workflow (it needs 070's `report brief`); the dry run and the Hand-off rule (when the URL estimate is `null`, the Skill hands the command to the user), which need 060; Segments and their recipes; `doctor --proxy`; and the plugin marketplace, which ships with 090's `.mcp.json`.
   - **(v0.2)** The **fix and verify** workflow: the agent reads the Issues, fixes the site's code in the repository, re-crawls only the Affected URLs in List mode, and confirms that the Issue is gone. It depends on 024 and on `rules apply`.
   - **(v0.2)** Plugins: a Claude Code plugin (`.claude-plugin/plugin.json`) bundles the Skill and 090's MCP server and installs with one command, and a Cursor plugin sits next to it.
   - To weigh at its re-grounding: the Skill runs the tool through `uvx openlinx` when no command is installed, and several narrow task Skills (a site audit, broken-link fixes, a pre-launch gate) replace one general Skill.
@@ -272,8 +274,8 @@ If a change needs something another change owns, it depends on that change inste
   - The documented install with `uv tool install` or `pipx` (moved from 100).
   - An install smoke check instead of a pin test: on Windows, macOS and Linux, the workflow installs the built wheel with uv on the Python version from `.python-version` (3.14), then runs `linx --version` and `linx doctor`.
   - **(v0.1.1)** The `.mcpb` bundle that 090 builds, attached to every GitHub release.
-- **100-add-installers** (v0.2):
-  - `install.sh` and `install.ps1`: pin Python 3.14, run `doctor`, and ask before installing the Skill. They are attached to 085's GitHub release.
+- **100-add-installers** (v0.1):
+  - The scripts bootstrap uv if needed, select Python 3.14, install the CLI, set up PATH, run `linx doctor` and ask before installing the Skill. They ship with 085's GitHub release.
   - **Installer exit codes** are their own: 0 ok, 1 failed, 2 usage, 10 installed but `doctor` failed.
 - **110-add-ci-gate** (v0.2; not drafted yet): SEO regression testing in CI, "SEO checks that block a bad deploy, the way tests do".
   - Crawl Diff (`diff A B`), pulled forward from v0.3. The diff Report stays in v0.3.
@@ -347,11 +349,10 @@ The changes deferred by the 2026-10-05 scope cut come first, then the link-graph
 | 024 | `024-add-list-and-sitemap-modes` | `crawl-modes` | `crawl --list`, `crawl --sitemap` | [Draft for v0.2](openspec/changes/024-add-list-and-sitemap-modes/tasks.md). Foreground Follow links mode is available in main. |
 | 060 | `060-add-crawl-control` | `crawl-control` | `crawl --dry-run`, `crawls`, detached List mode | planned, rest after v0.1 |
 | 070 | `070-add-html-report` | `reporting` | `report`, `report brief` | planned |
-| 100 | `100-add-installers` | `installation` | none (install scripts) | planned |
 | 110 | `110-add-ci-gate` | decided when it is drafted | `diff A B`, `--fail-on`; a GitHub Action | planned, not drafted yet |
 
-- **The rest of the v0.1 and v0.1.1 changes,** marked **(v0.2)** under "What each change owns": the rest of 060; 090's tools for the v0.2 Commands and its MCP UI widgets; the future fetching items listed under 022 (bot-challenge detection with the External re-check and Web Bot Auth); 030's readability, language, the remaining pixel widths and HTML storage; 040's `ai_search` category and the Rules pack; 050's `export` (with Pages as Markdown), the fix-first ranking, Segments, the full `--where`, the `csv` format, `--no-bom` and `-o`; 080's Full audit, fix and verify, dry run and Hand-off, install-script one-liners, plugin marketplace and plugins.
-- **Order:** 024 first. The rest of 060 needs 022 and 024 (List mode, and the sitemap reader for the dry-run estimate). 070 needs 050's `export` and CSV writer, and 060 for its end-to-end test. 110 needs 024 and 040's Issues. 100 comes last.
+- **The rest of the v0.1 and v0.1.1 changes,** marked **(v0.2)** under "What each change owns": the rest of 060; 090's tools for the v0.2 Commands and its MCP UI widgets; the future fetching items listed under 022 (bot-challenge detection with the External re-check and Web Bot Auth); 030's readability, language, the remaining pixel widths and HTML storage; 040's `ai_search` category and the Rules pack; 050's `export` (with Pages as Markdown), the fix-first ranking, Segments, the full `--where`, the `csv` format, `--no-bom` and `-o`; 080's Full audit, fix and verify, dry run and Hand-off, plugin marketplace and plugins.
+- **Order:** 024 first. The rest of 060 needs 022 and 024 (List mode, and the sitemap reader for the dry-run estimate). 070 needs 050's `export` and CSV writer, and 060 for its end-to-end test. 110 needs 024 and 040's Issues.
 - Link graph views: `links <url> --in|--out`.
 - Redirect Chain analysis: `redirects`, with per-hop headers and timing.
 - Sitemap analysis: `sitemaps` (sitemap vs crawl, non-indexable URLs in the sitemap).

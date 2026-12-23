@@ -135,14 +135,6 @@ def test_installed_guidance_uses_available_commands(temp_workspace: TempWorkspac
     assert "v0.2" in link_score
 
     metadata = {entry["name"]: entry for entry in run_cli("commands").json()["commands"]}
-    install_options = {option["name"]: option for option in metadata["skill install"]["options"]}
-    assert install_options["--target"]["choices"] == ["claude", "codex", "all"]
-    assert install_options["--target"]["default"] == "all"
-    assert install_options["--project"]["default"] is False
-    assert install_options["--force"]["default"] is False
-    command_reference = (root / "references/commands.md").read_text(encoding="utf-8")
-    command_section = command_reference.split("## linx skill install\n", 1)[1].split("\n## ", 1)[0]
-    assert all(f"`{flag}`" in command_section for flag in ("--target", "--project", "--force"))
 
     examples = []
     for path in root.rglob("*.md"):
@@ -175,6 +167,37 @@ def test_installed_guidance_uses_available_commands(temp_workspace: TempWorkspac
             flags = [part.split("=", 1)[0] for part in args[1:] if part.startswith("-")]
             assert set(flags) <= accepted, line
     assert {"crawl", "issues", "status", "sql", "skill install"} <= checked
+
+
+def test_flags_of_skill_install(temp_workspace: TempWorkspace) -> None:
+    help_result = run_cli("skill", "install", "--help")
+    assert help_result.exit_code == 0, help_result.stderr
+    assert b"--require-missing" in help_result.stdout
+
+    result = run_cli("commands", "--format", "json")
+    assert result.exit_code == 0, result.stderr
+    (command,) = [item for item in result.json()["commands"] if item["name"] == "skill install"]
+    options = {option["name"]: option for option in command["options"]}
+    assert options["--target"]["choices"] == ["claude", "codex", "all"]
+    assert options["--target"]["default"] == "all"
+    option = options["--require-missing"]
+    assert option["required"] is False
+    assert option["global"] is False
+    assert option["setting"] is None
+    assert "--force" in option["description"]
+    assert not list(temp_workspace.root.iterdir())
+
+    install = run_cli("skill", "install", "--target", "codex", "--project")
+    assert install.exit_code == 0, install.stderr
+    reference = temp_workspace.root / ".agents/skills/openlinx/references/commands.md"
+    commands = reference.read_text(encoding="utf-8")
+    section = commands.split("## linx skill install\n", 1)[1].split("\n## ", 1)[0]
+    target = '`--target` (choice). Default `"all"`. Accepted values `claude`, `codex`, `all`.'
+    assert target in section
+    for flag in ("--project", "--force", "--require-missing"):
+        assert options[flag]["type"] == "boolean"
+        assert options[flag]["default"] is False
+        assert f"`{flag}` (boolean). Default `false`." in section
 
 
 def test_quick_check_reads_the_crawl_it_started(

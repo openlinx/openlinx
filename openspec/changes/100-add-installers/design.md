@@ -1,162 +1,200 @@
-> **Draft** — re-grounded against the code with `/opsx:update` before this change starts; `Green:` names are hints, not requirements.
-
 ## Context
 
-See proposal.md for the motivation. The facts the scripts must respect:
-- **The URLs are already quoted.** `080-add-agent-skill` owns the one-liners that the Skill quotes, with placeholder URLs, including the options `--yes --no-skill` and `-Yes -NoSkill`. This change must serve scripts at exactly those URLs and implement those options.
-- **uv installers.** uv 0.12.x downloads Python by itself. Astral's official installers are `curl -LsSf https://astral.sh/uv/install.sh | sh` and `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`. They put uv in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows) and add that folder to the user's PATH configuration.
-- **`uv tool install` ignores `requires-python` when it picks an interpreter** (uv issue #14110). Python 3.15, released on 2026-10-01, has no wheels yet for aiohttp, selectolax, msgspec and zstandard, so an unpinned install on a machine whose newest Python is 3.15 fails. `uv tool upgrade <pkg>` upgrades a tool, and `uv tool update-shell` puts its bin folder on PATH.
-- **`curl … | sh` feeds the script through stdin,** so prompts must read from `/dev/tty`.
-- **In PowerShell, `irm … | iex` runs the script inside the caller's session,** so `exit` would close the user's window.
-- **Codex runs commands with network access off by default,** so the installer's downloads fail inside the Codex sandbox until the user approves them.
-- **The product name, the PyPI name and `OWNER/REPO` are placeholders.** Publishing needs a PyPI trusted-publisher entry for the final project name.
+The [release workflow](../085-add-release/design.md) already verifies the
+source, Skill and Python distributions. These scripts give a user without
+Python the same release that the [Skill](../080-add-agent-skill/design.md)
+names. A pre-release can precede the first stable version.
 
 ## Goals / Non-Goals
 
-**Goals:**
-- One command per OS that works on a fresh machine without administrator rights, can be run again safely, and is fully scriptable for agents (`--yes --no-skill`).
-- Installer behaviour tested for real: real uv, a real wheel built from the checkout, real runners on all three OSes, before anything is published.
-- A release that cannot publish a package whose Skill copy, plugin version or install path is broken.
-
-**Non-Goals:**
-- Replacing uv's own install logic. The scripts orchestrate uv; they do not reimplement it.
-- Managing Python installations beyond `--python 3.14`.
+Support one command per platform, a repeatable default install, an explicit
+wheel for tests and a plan that leaves the profile unchanged. Keep Python
+management with uv and publication with the existing release workflow.
+The scripts run without administrator rights.
 
 ## Decisions
 
-### D1. Thin scripts that delegate to uv
-uv gives isolated tool environments, Python downloads, upgrades and PATH handling on all three OSes. The scripts only glue these together and add three things of our own: verification, the Skill offer and clear exit codes.
-- *Alternative:* our own Python bootstrap. It is a chicken-and-egg problem, because the user may have no Python.
-- *Alternative:* pipx. It needs a working Python first and cannot download 3.14. It remains a documented developer option.
-- *Alternative:* a zipapp. It still needs a compatible interpreter.
+### D1. Let uv manage the tool
 
-### D2. `--python 3.14`, one constant per script, and a test that ties them together
-Each script declares `PYTHON_VERSION=3.14` (in PowerShell, `$PythonVersion = '3.14'`) once. A test checks that this value and `requires-python` agree. When the dependencies ship 3.15 wheels, one pull request raises `requires-python` and both constants together. In v0.1.1, `090-add-mcp-server` adds the bundle's `.python-version` to the same test.
+**In short:** Bootstrap uv when needed and use its tool environment.
 
-### D3. Install, upgrade and reinstall commands
-The script chooses its command by what `uv tool list` shows:
-- **OpenLinx not installed:** `uv tool install --python 3.14 openlinx`
-- **OpenLinx installed, no `--package`:** `uv tool upgrade openlinx`
-- **`--package <spec>`:** `uv tool install --python 3.14 --reinstall <spec>`. This covers a wheel file, a pinned version or a git URL.
+A custom Python installer would duplicate interpreter selection, downloads
+and PATH management. pipx remains available to people who already have Python.
+Look for uv on PATH, in `UV_INSTALL_DIR`, in `XDG_BIN_HOME`, then in the
+user's `.local/bin`. If needed, download the official Astral installer,
+check download success and nonempty content before execution, and verify
+the resulting uv executable. Respect `--no-modify-path` during bootstrap too.
+Use absolute paths after discovery, including the executable in the directory
+reported by `uv tool dir --bin`. A different `linx` may be first on PATH.
 
-The old and new versions come from `uv tool list` before and after, and give the `linx <old> -> <new>` line. A later default run upgrades from a pinned spec only after `--package openlinx` resets it. The docs say so.
+### D2. Pin the Python line
 
-### D4. Minimum uv version 0.9.0
-This is the first release with stable Python 3.14 downloads. Implementation re-checks the value and keeps it in one constant.
-- When uv is older, the script runs `uv self update`.
-- When uv came from a package manager, `uv self update` refuses. The script then stops with exit code 1 and a hint to upgrade uv the same way it was installed.
+**In short:** Pass `--python 3.14` for every installation.
 
-### D5. Agent detection is presence-based
-- Claude Code counts as present when `~/.claude` exists or `claude` is on PATH.
-- Codex counts as present when `~/.codex` exists or `codex` is on PATH.
+Use one constant per script and check it against `.python-version`, the
+supported range and wheel metadata. Letting the machine choose its newest
+Python could select a line outside the tested range. Change the pin together
+with the native wheel and installer checks.
 
-Either sign is enough, because both folders are created on first use and the commands may not be on PATH in a fresh shell. The Skill goes to user-level folders only, and the script never uses `--project`. Tests use the folder signs only, so that no fake `claude` or `codex` program is ever needed.
+### D3. Bind the script and package to the same release
 
-### D6. Prompts
-- **`install.sh`** reads its answers from `/dev/tty`. When `/dev/tty` cannot be opened (CI, agents, a new session without a controlling terminal) and `--yes` is not given, the script prints the commands to run later and skips the question.
-- **`install.ps1`** asks with `Read-Host` only when the host is interactive and stdin is not redirected.
+**In short:** An explicit package wins, otherwise the script selects its own version.
 
-In both, the default answer is yes.
+Each script carries the package version checked against `project.version`
+at build time. For `v0.1.0rc1` the default invocation is
+`uv tool install --python 3.14 openlinx==0.1.0rc1`. An unqualified upgrade
+can follow a different release or retain a previous constraint.
 
-### D7. PowerShell specifics
-- **Parameters:** there is no `[CmdletBinding()]`. The parameters are plain switches plus `-Package`, and leftover arguments land in `$args`. The script then prints usage and returns 2. This gives the same exit code 2 for `-Bogus` as `install.sh` gives for `--bogus`.
-- **Exit:** when the script runs from a file (`$PSCommandPath` is set), it ends with `exit <code>`. Inside an existing session (`iex` or a script block), it sets `$global:LASTEXITCODE` and returns instead, so it never closes the user's window.
-- **Downloads and errors:** the script sets `[Net.ServicePointManager]::SecurityProtocol` to TLS 1.2 or higher for Windows PowerShell 5.1 downloads, and `$ErrorActionPreference = 'Stop'` inside a try block that maps failures to exit codes.
-- **Encoding:** the script saves `[Console]::OutputEncoding`, sets it to UTF-8 while `linx` runs so that paths with non-ASCII characters print correctly, and restores it afterwards.
+- For an absent or older uv tool, install the exact package. Compare the
+  actual installed version with the requested version before reporting success.
+- Keep an equal or newer version on a default rerun. Use Python package
+  version order, including pre-releases. If ordering cannot be established,
+  stop with a hint instead of risking a downgrade.
+- With `--package` or `-Package`, run
+  `uv tool install --python 3.14 --reinstall <spec>`. Pass the wheel path or
+  pinned requirement as a single argument. This is the explicit replacement
+  path, including when a release check supplies a local wheel.
+- Read the old version from the uv tool inventory and check the resulting
+  executable with `linx --version`. Report the actual change. A successful
+  uv process alone cannot establish that the expected CLI runs.
 
-### D8. Output format
-- Steps print as `==> …` lines on stdout.
-- Failures print as `error: …` and then `hint: …` on stderr.
-- A dry run prints `would run: …` and `would ask: …` lines.
-- Colour appears only on a terminal without `NO_COLOR`.
+### D4. Inspect uv without changing the profile
 
-This format is plain enough for an agent to parse, and the tests assert on it.
+**In short:** A plan must leave the home and cache trees unchanged.
 
-### D9. The installers' own exit codes: 0, 1, 2 and 10
-- These are separate from the CLI's table in `010-add-workspace-and-cli-contract`.
-- 10 means "installed, but `linx doctor` found a failed check". It sits far from the small codes, so no one confuses it with a CLI code. An agent or CI job can then tell a broken install (1) from a machine problem, such as a blocked network or TLS inspection, that `doctor` already explained.
-- When Codex's `CODEX_SANDBOX_NETWORK_DISABLED=1` is set, the hint for 1 explains the Codex fix. Reading that variable is detection, not a setting.
+Use `uv tool dir --bin` for the bin path. During a real install, read the
+inventory with `uv tool list --no-cache --offline`. Even with caching
+disabled, listing tools can start their interpreters and run startup
+hooks such as `sitecustomize.py`. A dry run must instead read the local
+uv receipt and installed package metadata without running those hooks.
+If the installed version is unclear, show the blocker in the plan.
+Check empty and populated profiles before and after a dry run.
 
-### D10. The release gates live in a small Python script
-`scripts/release_check.py` holds the gates:
-- the tag against the package version
-- the Skill copy against a fresh run of `scripts/generate_skill.py` into a temporary folder
-- the plugin version
-- pre-release detection
+Print the bootstrap or update plan without executing it.
+Use 0.9.0 as the minimum uv version. For an older uv, run
+`uv self update` only during a real install, verify the result and explain
+how to update a package-managed uv if it refuses.
 
-Its output and exit codes can be tested locally with literal expected values. The workflow YAML stays glue.
-- *Alternative:* inline shell in the workflow. It cannot be tested before a real tag is pushed.
+### D5. Detect agents and preserve existing Skills
 
-### D11. Workflow shape
-```
-verify ──► build ──► smoke (ubuntu sh · macos sh · windows powershell 5.1 · windows pwsh 7) ──► publish ──► release ──► post-release check
-```
-- **`verify`** runs `release_check.py` and the full test suite, reusing the CI workflow of `000-scaffold-project`.
-- **`build`** runs `uv build`, writes `SHA256SUMS`, and uploads the files as workflow artifacts. In v0.1.1, `090-add-mcp-server` adds `scripts/build_mcpb.py` to this job.
-- **`smoke`** installs the built wheel with `--package`, so a broken package never reaches PyPI.
-- **`publish`** uses `pypa/gh-action-pypi-publish` with trusted publishing. It needs `id-token: write` and the `pypi` environment, and it produces PEP 740 attestations.
-  - *Alternative:* `uv publish`, which also supports trusted publishing. The official action is kept for its attestations and wide use.
-- **`release`** runs `gh release create` with the assets, adding `--prerelease` when the gate says so.
-- **`post-release check`** is not blocking. It runs the real `latest/download` one-liners on the three OSes and reports failures, because by then the package is already public.
-- **Rehearsals:** a `workflow_dispatch` input rehearses the pipeline against TestPyPI.
+**In short:** Offer a missing user Skill once per detected agent.
 
-### D12. Hosting
-- GitHub release assets give `latest/download` URLs for free, and a fixed URL per version. Raw default-branch URLs stay available for testing unreleased scripts.
-- The scripts install the latest release unless `--package` is given. A script is not stamped with its release's version, so re-running the latest one-liner always upgrades.
+A `.claude` or `.codex` directory under the home folder works even when the
+corresponding executable is off PATH. Also accept `claude` or `codex` on PATH.
+Apply `--no-skill` or `-NoSkill` before detection even with automatic acceptance.
+Skip destinations already present when deciding which Skills to offer.
+Check again immediately before invoking the CLI, after any prompt. If the
+destination now exists, skip it without error. This preserves a Skill
+created while the user answered.
+
+A Skill can appear while the CLI starts, after the last check, and can
+contain local edits even if its version matches. The
+[Skill Command in 080](../080-add-agent-skill/design.md#d5-staged-installation)
+enforces `--require-missing` at the final rename to preserve those edits.
+Retrying without the flag could replace them. The
+[installation specification](specs/installation/spec.md#requirement-offer-the-skill-to-detected-agents)
+defines the exact Commands and failure exit code.
+
+### D6. Keep answers separate from script input
+
+**In short:** Ask on a terminal and allow unattended use.
+
+Read from `/dev/tty` in sh because stdin may carry the script itself.
+In PowerShell use `Read-Host` only in an interactive host with unredirected
+input. Enter accepts the offer. Without a terminal, print the later Command
+unless automatic acceptance was requested. Dry runs print the planned
+questions without reading an answer.
+
+### D7. Return to the PowerShell caller
+
+**In short:** Preserve the caller's session and report the installer status.
+
+Use plain switches and handle unrecognised arguments in the script so both
+shells return 2 for usage errors. In a script block set
+`$global:LASTEXITCODE` and return. With `-File` exit with the installer
+status. A child started with `-Command` must explicitly propagate
+`exit $LASTEXITCODE` after the block. A bare exit inside the block can close
+the caller. Check native command status explicitly. Keep terminating download
+errors separate from native status. Restore console encoding and any changed
+TLS or error preferences in a finally block.
+
+### D8. Print a plan and observable progress
+
+**In short:** Use the same step, failure and plan lines on both platforms.
+
+Prefixes distinguish progress, errors, hints, planned commands and questions
+without requiring a terminal renderer. Keep diagnostics on stderr. Respect
+`NO_COLOR` and redirected output. Print the current-shell PATH instruction
+even when the user declines persistent changes.
+
+### D9. Distinguish a failed install from a failed Doctor check
+
+**In short:** Reserve 10 for a working installation with failed Doctor checks.
+
+Return 0 for success, 1 for an installation failure and 2 for invalid options.
+After a failed Doctor check, finish the Skill step and report 10 if all
+other steps succeeded. A blocked download needs a network approval hint when
+Codex reports network restrictions. Preserve the underlying error.
+
+### D10. Extend the existing release checks
+
+**In short:** Keep one source check and one record of the tested files.
+
+Reuse `scripts/release.py` for source verification, the Skill comparison,
+reproducible build, handoff and publication. A second release checker could
+accept a different commit. Take both scripts from the same verified source
+archive as the distributions. Check the version pins and write a deterministic
+`SHA256SUMS` over the four payloads in filename order. Record all five
+digests, including that of the checksum file, both in the build record and
+in independent job outputs. Compare clean rebuilds, exact filenames and
+regular-file bytes at handoff and consumption. Keep `build.json` internal.
+
+### D11. Make installer success a prerequisite for both destinations
+
+**In short:** Add four native installer runs to the three wheel checks.
+
+Retain `build`, `smoke`, `pypi` and `github-release`. Run each installer
+in a separate clean profile with the verified wheel and no discoverable uv.
+The direct wheel checks exercise the installed CLI independently of bootstrap.
+Both sets must pass before PyPI. Stage exactly the wheel and sdist for PyPI.
+Iterating every digest here would also upload scripts and checksums. Attach
+all five checked assets to the GitHub draft, preserving tag checks before
+every write and verification of any existing assets.
+
+### D12. Use the exact release URL
+
+**In short:** The URL carries the same tag as the package pin.
+
+A floating release URL can point at a different version. The documented
+commands fetch the entire script before executing it. A simple shell pipe
+can hide a failed or partial download. Keep a download-and-inspect alternative
+in the guide. The Skill adds unattended options after consent. Native
+pre-publication tests use local files. A separate TestPyPI rehearsal cannot
+select a production destination. Only the optional check of already public
+URLs can fail without blocking the release.
 
 ## Test seams
 
-- **Install and packaging (8):** every installer scenario is tested here.
-  - **Where:** the tests live in `tests/install/`. They run in the CI install job on `ubuntu-latest`, `macos-latest` and `windows-latest` (the last under both `powershell` 5.1 and `pwsh` 7), on pull requests that touch the scripts and in the release workflow's `smoke` job.
-  - **What they use:**
-    - the real scripts
-    - real uv, either missing (removed from PATH) or installed:
-      - 0.12 for the normal runs
-      - 0.8.0 from its PyPI wheel, for "uv too old"
-    - a wheel built from the checkout, passed with `--package`
-    - a second wheel built with the version set to `0.0.1`, for "Upgrade reported"
-  - **Isolation:** every run gets a new temporary home folder. On Windows, uv resolves some folders through OS APIs rather than `USERPROFILE`, so the tests also set `UV_INSTALL_DIR`, `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`, `UV_PYTHON_INSTALL_DIR` and `UV_CACHE_DIR` inside it. These are uv's own variables, not settings of ours.
-  - **Also covered here:**
-    - the `--dry-run` plan
-    - the `release_check.py` gates
-    - the pin-consistency test
-    - the parsed `release.yml` and `docs/installation.md`
-    - the static search for `sudo` and `RunAs`
-  - **Linters:** `shellcheck -s sh` and PSScriptAnalyzer run in CI.
-- **No test doubles.** Our CLI is never replaced: every test that reaches `linx` runs the real one from the installed wheel. Agents are detected through the `~/.claude` and `~/.codex` folders, so no fake `claude` or `codex` program exists. The failure paths use real conditions:
-  - a wheel path that does not exist
-  - an `openlinx.toml` that makes `doctor` fail
-  - a new session without a terminal
+Use [install and packaging, seam 8](../../../docs/testing.md#seams) for the
+scripts, installed subprocesses, release files and workflow checks. Exercise
+generated Skill text at the [CLI seam](../080-add-agent-skill/design.md).
+Use a real uv, a wheel built from the checkout and real older and newer
+versions built from temporary copies. Exercise a missing wheel, an invalid
+Workspace, a session without a terminal and an interrupted download from
+the loopback fixture at seam 3. Detect agents by folders. No new doubles.
+
+Use neutral working directories and fresh home folders. On Windows include
+a space in the profile path and place `UV_INSTALL_DIR`, `UV_TOOL_DIR`,
+`UV_TOOL_BIN_DIR`, `UV_PYTHON_INSTALL_DIR` and `UV_CACHE_DIR` inside it.
+Check persistent user PATH only on disposable runners. Exercise both
+PowerShell hosts. Keep network-dependent installation tests in a dedicated
+CI job and in release checks. Run ShellCheck and PSScriptAnalyzer in CI.
 
 ## Risks / Trade-offs
 
-- **Installer tests are slow and need the network** (uv, Python 3.14 and dependencies from PyPI).
-  - Mitigation: they run only in the CI install job, on pull requests that touch the scripts, and in releases. They are not part of the default local `pytest` run. uv's cache is shared between runs of one job.
-- **`curl | sh` needs trust.**
-  - Mitigation: HTTPS only, short and readable scripts, a documented "download, read, then run" alternative, and `SHA256SUMS` on every release.
-- **Astral changes its installer or its URLs.**
-  - Mitigation: the smoke tests on every release catch it, and the post-release check catches it after publishing.
-- **The PyPI name is not settled.**
-  - Mitigation: placeholders everywhere. Publishing stays blocked until the name is free on PyPI and GitHub, but nothing else is.
-- **Corporate proxies and TLS inspection.**
-  - Mitigation: uv honours `HTTPS_PROXY` and the system certificate store (with `--native-tls` when needed). The docs cover both, and `linx doctor`'s `tls` check explains failures after install (exit code 10).
-- **GitHub runners have administrator rights,** so "no admin needed" cannot be shown by running without them.
-  - Mitigation: the static check, the "only user-scoped locations" rule, and runs with the home folder and all uv folders inside a temporary folder.
-- **A user who pastes `irm … | iex` into a constrained-language-mode session.**
-  - Mitigation: the docs point to the `powershell -ExecutionPolicy ByPass -c` form, which starts a fresh process.
-
-## Migration Plan
-
-This is new functionality with nothing to migrate. When the product name is chosen:
-1. Replace the placeholders in both scripts, the docs and the workflow, together with the constants of `080-add-agent-skill`.
-2. Register the PyPI trusted publisher.
-3. Cut `v0.1.0`.
-
-Later changes to the Python pin follow D2.
-
-## Open Questions
-
-- Should the release copy of each script default to that release's version, for reproducible installs from a fixed URL? Right now it always installs the latest release unless `--package` is given.
-- Should there be an `--uninstall` / `-Uninstall` mode, or should uninstalling stay documentation only? It would reuse the documented steps.
-- Should the one-liners move to a short custom domain once the name is chosen? That would change the URLs in `080-add-agent-skill` as well.
-- Should uv's `--native-tls` be passed automatically when the first download fails with a certificate error?
+- A local wheel still needs its dependencies and possibly Python and uv.
+  Exercise bootstrap on fresh runners and cover proxy and TLS failures in the guide.
+- A download can change after release. Check published files against the
+  independent build outputs and document inspection before execution.
+- A tag can move during publication. Keep the existing protection and
+  [recovery procedure](../../../docs/releasing.md) for a partial publication.

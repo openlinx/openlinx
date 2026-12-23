@@ -24,17 +24,16 @@ Later changes require evidence for their own revision.
 
 ### Work remaining for v0.1
 
+- Deliver one-command installation for Linux, macOS and Windows (100).
+  Test both scripts with the release wheel in fresh profiles and verify
+  the generated Skill's install instructions before publication.
+  [Installer tasks](../openspec/changes/100-add-installers/tasks.md)
 - Exercise Ctrl+C and Ctrl+Break on a physical Windows keyboard during
   worker bootstrap and Page preparation (026.4.2b).
   [Page preparation tasks](../openspec/changes/026-add-parse-pool/tasks.md)
 - Run the installed Skill's Quick check in an authorized Claude Code client
   and repeat the Codex walkthrough with the final Skill (080.12.1a).
   [Skill tasks](../openspec/changes/080-add-agent-skill/tasks.md)
-- Resolve whether the release can rely on trusted control of the crawl file
-  and its sidecars after read-only selection. SQLite may apply a journal when
-  it opens for writing. The recovery procedure copies a known database and
-  journal pair to a private directory outside the Workspace.
-  [Crawl recovery](crawl-control.md#recover-a-crawl-whose-process-ended)
 - Qualify the final revision and verify tag protection, trusted publishing
   and prerelease settings with the release owner.
   [Release tasks](../openspec/changes/085-add-release/tasks.md) ·
@@ -42,6 +41,21 @@ Later changes require evidence for their own revision.
 
 The D6 comparison (026.5.1) is deferred. The 500,000-URL runs are scoped
 to after v0.1. [Benchmark results by revision](benchmarks.md)
+
+### Crawl file trust in v0.1
+
+The release assumes that only trusted users and processes can modify or
+replace a crawl file and its sidecars throughout each Command and any
+detached run. Status, Stop and Resume can open the selected file for
+writing. SQLite may apply a rollback journal before the Crawl ID is checked
+again. The writer claim alone cannot establish that the journal belongs to
+that file.
+
+For a verified database and journal pair, follow the
+[recovery procedure](crawl-control.md#recover-a-crawl-whose-process-ended)
+on a separate copy in a private directory outside the Workspace. Keep the
+originals closed. If the pair's provenance or control is uncertain, use a
+known-good backup or start a new Crawl.
 
 ## Where to start
 

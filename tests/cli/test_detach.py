@@ -19,7 +19,7 @@ from openlinx.services.detach_process import spawn_detached
 from openlinx.store.records import CrawlFile
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
-from tests.support.cli import PROCESS_TIMEOUT, CliResult, run_cli_process
+from tests.support.cli import CRAWL_PROCESS_TIMEOUT, PROCESS_TIMEOUT, CliResult, run_cli_process
 from tests.support.crawl_barriers import await_end, await_pages, pass_barrier
 from tests.support.crawls import create_crawl_at, current_workspace, query
 from tests.support.isolation import PROXY_VARIABLES
@@ -81,14 +81,15 @@ def test_detach_keeps_the_reserved_start_across_a_second_boundary(
             spawn=spawn,
         )
         [child] = children
-        assert child.wait(timeout=PROCESS_TIMEOUT) == 0
+        assert (result.state, result.run, result.pid) == ("running", 1, child.pid)
+        # Admission has its own deadline. The child still has to finish the Crawl.
+        assert child.wait(timeout=CRAWL_PROCESS_TIMEOUT) == 0
     finally:
         for child in children:
             if child.poll() is None:
                 child.kill()
                 child.wait(timeout=PROCESS_TIMEOUT)
 
-    assert (result.state, result.run) == ("running", 1)
     file = Path(result.crawl_file)
     assert query(file, "SELECT state FROM crawl") == [("completed",)]
     assert query(file, "SELECT count(*) FROM pages") == [(1,)]

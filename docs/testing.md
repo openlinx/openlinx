@@ -9,8 +9,8 @@ Terms follow [CONTEXT.md](../CONTEXT.md). Test names use them too ("section craw
 1. **Pick one scenario** from the change's spec (`#### Scenario:` in `openspec/changes/<id>/specs/`).
 2. **Red:** write one test at an agreed seam (below) and watch it fail for the right reason.
 3. **Green:** write only enough code to pass it. Don't anticipate the next test.
-4. **Run the full suite and commit.** Each green slice is one commit, and its message names the scenario. Then pick the next scenario.
-5. **Review:** at the end of every task group, run the `code-review` skill on the group's commits, then refactor with the suite green. Refactoring is not part of the red → green loop.
+4. **Run the [quick checks](../CONTRIBUTING.md#checks) and the affected tests, then commit.** Each green slice is one commit, and its message names the scenario. Then pick the next scenario.
+5. **Review:** at the end of every task group, [review the commits for Standards and Spec](../CONTRIBUTING.md#test-driven-development), then check and commit any fixes. Run the [full check](../CONTRIBUTING.md#checks) on the clean commit after review and before a pull request. Reuse a passing result on the same clean commit. Keep refactoring outside the red → green loop.
 6. **Check the scenarios.** Run `uv run python scripts/scenario_coverage.py openspec/changes/<id>/specs/<capability>/spec.md --release 0.1` to check for exactly one collected test per scenario through that release. Later scenarios are listed as waiting. Name tests `test_` followed by the scenario title in snake case. Drop the trailing platform tag unless two scenarios differ only by platform. Collection checks the mapping. Native runs are required to verify the tests on each platform.
 
 Work in **vertical slices**, one scenario at a time from test to code. Never write all the tests first and all the code afterwards.
@@ -89,6 +89,7 @@ does not add it to the direct test seams.
 | `tests/query/` | 2, the Query Service reading the [Issue list](../tests/query/test_issue_list.py), [Rule detail](../tests/query/test_issue_detail.py), [Page listing](../tests/query/test_page_list.py), [Page sorting and cursors](../tests/query/test_page_sort.py), [Page detail](../tests/query/test_page_detail.py) and [Crawl summary](../tests/query/test_summary.py) from a real Crawl Store; 1 and 3+6, CLI output from the same queries after a Crawl of the fixture site |
 | `tests/extract/` | 4, the Page extractor and the Page handler; 3+6, Crawls of the fixture site read through the Page data tables |
 | `tests/contract/` | 6, the store contract (`test_schema.py`, which reads `docs/schema.md` with `openlinx.services.schema_doc.parse_tables`), and the hand-written expected JSON of the CLI contract tests (`commands/`) |
+| [`tests/install/`](../tests/install/) | 8, installer scripts in isolated profiles, local wheels and examples in the [installation guide](installation.md) |
 | [`tests/test_release.py`](../tests/test_release.py) | 8, release verification in temporary Git repositories and offline wheel and sdist builds |
 | [`tests/test_release_workflow.py`](../tests/test_release_workflow.py) and [`tests/test_release_docs.py`](../tests/test_release_docs.py) | 8, the release job graph, package installation documentation and User-Agent link |
 | `tests/js/` | 9, the Report script |
@@ -149,6 +150,131 @@ Never replace our own modules or our own CLI with a double. Installer tests use 
 Release tests build offline from a temporary checkout using the exact `uv-build` from
 `uv sync --locked` and an empty uv cache. Publication tests use a real local Git
 origin and a recording GitHub destination that checks the bytes it receives.
+
+The default POSIX installer tests build local wheels with the locked backend
+and run offline. To repeat the version checks on Linux or macOS, prepare real uv
+binaries in an empty temporary directory outside the checkout. Without
+`OPENLINX_TEST_UV_OLD`, pytest skips the uv 0.8.0 check.
+
+```sh
+tools=$(mktemp -d)
+for v in 0.8.0 0.12.24 0.13.4; do
+    uv pip install --target "$tools/$v" --only-binary=:all: --no-deps "uv==$v" || exit 1
+done
+for v in 0.12.24 0.13.4; do
+    OPENLINX_TEST_UV_OLD="$tools/0.8.0/bin/uv" OPENLINX_TEST_UV="$tools/$v/bin/uv" \
+        uv run pytest tests/install --no-cov || exit 1
+done
+```
+
+For the [POSIX installation tests](../tests/install/test_sh_install.py) and
+the [upgrade tests](../tests/install/test_sh_upgrade.py), run
+pytest with Python 3.14 and point `OPENLINX_TEST_WHEELHOUSE` at a directory
+containing the locked runtime wheels for that platform. With the variable
+unset, pytest skips the real installs. Each test uses a locally built wheel,
+exposes the real uv and Python 3.14 on a restricted PATH, and creates a fresh
+profile with all uv destinations under it and a temporary Workspace beside it.
+The tool bin starts off PATH. The successful install test starts a new Bash
+session with the generated startup file and checks that `command -v linx`
+selects the installed executable and that it reports the wheel's version.
+uv uses the local wheelhouse with its index and Python downloads disabled.
+
+The upgrade plan and upgrade report tests build OpenLinx 0.0.1 from a
+temporary source copy and verify that `linx --version` reports it after
+installation with uv.
+The plan test checks the default `--dry-run` output and verifies that the
+installed version and the entire profile, including uv's cache, stay unchanged.
+The real upgrade runs `--no-skill --package <wheel>` with Doctor and checks
+both the exact line `linx 0.0.1 -> 0.1.0rc1` on stdout and the new version
+reported by `linx --version` in uv's tool bin.
+The default upgrade test verifies that the installer upgrades OpenLinx
+from 0.0.1 to 0.1.0rc1 without `--reinstall` even when 0.1.0 is also available.
+
+The reinstall test runs `--no-skill --package <wheel>` twice with the same
+wheel and checks the installed version after each run. Between runs it adds
+a comment to the generated `linx` script inside the temporary uv tool directory.
+Only the second run should print `linx is already up to date`. That run must
+replace the marked script and print no `error:` lines on stdout or stderr.
+
+A default rerun keeps the marked launcher for an equal or newer CLI.
+Trace a real install with `sh -x` first to check that the trace sees the
+`uv tool install` command, then require its absence on the rerun. An equal
+pin can leave the script unchanged even if the command ran. For a dry run,
+compare the whole profile before and after planning. A `.pth` file in the tool's
+`site-packages` must leave a marker on normal startup and leave none on a dry run.
+
+To check the wrong CLI diagnostic, install two real builds. Put the expected
+version first on PATH and in uv's inventory, but point the tool bin at the
+older executable. The installer must name both versions and stop before
+writing a user or project Skill.
+
+A separate install checks for at least four progress lines starting with
+`==> ` on stdout. The POSIX job requires both the successful install and the
+progress test to run and pass exactly once in the pytest report.
+
+On Linux, the real Doctor process connects through a loopback proxy to a TLS
+fixture for `example.com`. It trusts the fixture CA through a process-local
+`SSL_CERT_FILE`. The test checks the CONNECT authority and Doctor's report.
+On macOS, set `OPENLINX_TEST_LIVE_DOCTOR=1` on a runner that can reach
+`https://example.com/` with its system trust store.
+
+The [Claude Code Skill test](../tests/install/test_sh_skill.py) creates
+`~/.claude` in the temporary profile and runs the installer with
+`--yes --package <wheel>` and the same Doctor checks. It runs
+[`scripts/generate_skill.py`](../scripts/generate_skill.py) in a separate
+directory with the installed tool's `python -I` and compares the six
+relative paths and file contents byte for byte.
+
+The same module starts with an edited Claude Code Skill and a missing
+Codex Skill. With `--yes` it checks that the original tree stays intact,
+including its permissions and empty directories, and that all six Codex
+files match the generated Skill. With `--yes --no-skill` it checks that the
+original tree stays intact and the Codex Skill remains absent.
+
+The older CLI test archives commit `4f4f0d26ebb36408030c790a6035c051b7d483a4` and
+builds its wheel offline. The POSIX CI job checks out the full history to
+retain access to that commit after merge. A local checkout must contain
+the commit and its source files. The test uses Git's `--no-lazy-fetch`
+option and fails if the historical source is unavailable.
+
+The no-terminal test starts a new session with no controlling terminal.
+It verifies the installed CLI and both standalone `linx skill install`
+Commands for Claude Code and Codex, each with `--require-missing`. Both Skill
+destinations must stay absent. Doctor may also mention Skill installation
+in a table.
+
+On Linux, `script -qec` provides a controlling terminal while a pipe
+carries the installer to `sh -s`. Wait for the question before answering.
+After `n` the Skill must be absent. After Enter all six files must match
+the Skill generated from the installed wheel.
+
+```sh
+mkdir -p .cache
+install_tmp=$(mktemp -d "$PWD/.cache/install-test.XXXXXXXX")
+TMPDIR="$install_tmp" OPENLINX_TEST_WHEELHOUSE=/path/to/wheels \
+    uv run --locked --python 3.14 pytest tests/install --no-cov
+```
+
+The dedicated POSIX job also sets `OPENLINX_TEST_UV_BOOTSTRAP=1`. Add it
+to the command above to exercise the live Astral download. The test starts
+with no uv on PATH or in the temporary home. It verifies the new uv and
+the CLI in that profile, runs Doctor and checks the exit code. A second
+profile starts with shell startup files. With `--no-modify-path`, those
+files must keep their original bytes and no new startup file may appear.
+The job requires both tests to pass exactly once. The OpenLinx wheel and
+its dependencies still come from local files.
+
+Use `--no-skill` to skip Skills or `--yes` to install missing user
+Skills for detected agents. The failure test places a file at
+`~/.claude/skills` in the temporary profile. Even after Doctor reports an
+invalid Workspace, the requested Skill is attempted. Its write failure
+takes precedence over the Doctor result and leaves that file intact.
+
+When the tool bin is off PATH, the installer checks the startup files uv uses
+for Bash, Zsh, fish, Ksh or Csh before asking uv to update them. Startup files
+that resolve outside HOME or have multiple hard links require
+`--no-modify-path` or an existing PATH entry. `--no-modify-path` still prints the
+current-shell export instruction.
 
 ## Rules
 

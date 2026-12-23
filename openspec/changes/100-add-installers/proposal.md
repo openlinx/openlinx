@@ -1,91 +1,64 @@
 ## Why
 
-Most people who ask an agent for an SEO audit have no Python set up, and the agent needs a CLI it can install after one yes from the user. The Skill of `080-add-agent-skill` already quotes one install command per operating system. This change builds the scripts behind those commands. The scripts must:
-- work on a fresh machine without administrator rights
-- pin a Python that every dependency has wheels for
-- verify the install
-- offer the Skill to the agents they find
-
-Every release must also publish the same artifacts reproducibly: the PyPI package and the install scripts. The repository's Skill copy must match the release.
+A user with no Python installation should be able to install the version
+of OpenLinx named by the Skill. A pre-release needs an exact download URL
+and package version. An unversioned package can select a different release.
 
 ## What Changes
 
-> **Scope (2026-10-05, see ROADMAP.md):** this change is **v0.2** and keeps only the install scripts, their options and their exit codes. The release pipeline below (the tag workflow, `release_check.py` with the Skill-copy check, `uv build`, PyPI trusted publishing and the GitHub release) and the documented developer install move to `085-add-release` in v0.1. This change then adds its scripts and their smoke tests to 085's workflow.
+For [v0.1](../../../ROADMAP.md#v01-first-public-pre-release), extend the
+[085 release workflow](../085-add-release/design.md) with two user-level
+installers. [080](../080-add-agent-skill/specs/agent-skill/spec.md) owns
+the generated Skill instructions.
 
-- **`scripts/install.sh` (POSIX `sh`, macOS and Linux) and `scripts/install.ps1` (Windows PowerShell 5.1 and PowerShell 7).**
-  - They are served at the URLs that `080-add-agent-skill` quotes, as GitHub release assets:
-    - macOS and Linux: `curl -LsSf https://github.com/OWNER/REPO/releases/latest/download/install.sh | sh`
-    - Windows: `powershell -ExecutionPolicy ByPass -c "irm https://github.com/OWNER/REPO/releases/latest/download/install.ps1 | iex"`
-  - They are also available as raw files on the default branch.
-  - The scripts:
-    1. find uv, or install it with Astral's official installer. When uv is older than the declared minimum, they run `uv self update`.
-    2. run `uv tool install --python 3.14 openlinx` on first install, and `uv tool upgrade openlinx` when the script runs again.
-    3. make sure the tool's bin folder is on PATH (`uv tool update-shell`), and print the command that adds it to PATH in the current terminal.
-    4. verify the install with `linx --version` and `linx doctor --format table`.
-    5. detect Claude Code and Codex, and ask before running `linx skill install --target claude|codex` for each.
-- **Options, the same in both scripts:**
-  - `--yes` / `-Yes`: no prompts, and install the Skill for every detected agent.
-  - `--no-skill` / `-NoSkill`: skip the Skill step.
-  - Small additions:
-    - `--package <spec>` / `-Package <spec>` installs a wheel or a pinned spec. Every installer test uses it with a locally built wheel.
-    - `--no-modify-path` / `-NoModifyPath` leaves shell profiles and the user PATH alone.
-    - `--dry-run` / `-DryRun` prints the plan and changes nothing.
-    - `--help` / `-Help` prints usage and the uninstall steps.
-- **Installer exit codes,** separate from the CLI's own table:
-  - 0: installed
-  - 1: failed
-  - 2: invalid options
-  - 10: installed, but `linx doctor` reported a failed check
-- **Release pipeline `.github/workflows/release.yml`,** triggered by `v*` tags:
-  1. gates in `scripts/release_check.py` (a small addition):
-     - the tag matches the package version.
-     - `scripts/generate_skill.py` from `080-add-agent-skill`, run into a temporary folder, produces exactly the committed `skills/openlinx/`.
-     - the plugin version matches.
-  2. the test suite.
-  3. `uv build` (wheel and sdist).
-  4. install-script smoke tests with the built wheel on Windows (PowerShell 5.1 and 7), macOS and Linux.
-  5. PyPI trusted publishing.
-  6. a GitHub release with the wheel, the sdist, both scripts and `SHA256SUMS`.
-- **Python pin.** The package declares `requires-python = ">=3.12,<3.15"`, and the installers pass `--python 3.14`. This is needed because `uv tool install` ignores `requires-python` when it picks an interpreter (uv issue #14110), and Python 3.15 has no wheels yet for aiohttp, selectolax, msgspec and zstandard. A consistency test guards the pin, and the docs explain it.
-- **Documentation.**
-  - `docs/installation.md` covers:
-    - install and options
-    - what changes on the machine
-    - upgrade and uninstall
-    - the developer install with `uv tool install --python 3.14 openlinx` or `pipx install --python 3.14 openlinx`
-    - troubleshooting
-  - `RELEASING.md` covers the release process.
+- Serve `scripts/install.sh` for macOS and Linux and `scripts/install.ps1`
+  for Windows PowerShell 5.1 and PowerShell 7 under
+  `https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/`.
+- Find or bootstrap uv, select Python 3.14 and install `openlinx==0.1.0rc1`
+  for this release. Keep a newer CLI on a default rerun. Set up PATH,
+  check `linx --version` and `linx doctor --format table`, then offer only
+  [missing user Skills](specs/installation/spec.md#requirement-offer-the-skill-to-detected-agents)
+  to detected agents.
+- Expose matching script options. The [Skill change](../080-add-agent-skill/proposal.md)
+  owns the CLI flag `--require-missing`. The scripts add no CLI Commands or MCP tools.
+
+| POSIX sh | PowerShell | Effect |
+|---|---|---|
+| `--yes`, `-y` | `-Yes` | Install missing Skills for detected agents without prompting. |
+| `--no-skill` | `-NoSkill` | Skip all Skill actions, including with automatic replies. |
+| `--package <spec>` | `-Package <spec>` | Explicitly reinstall a local wheel or a pinned package. |
+| `--no-modify-path` | `-NoModifyPath` | Keep startup files and user PATH unchanged. |
+| `--dry-run` | `-DryRun` | Print the plan without changing the profile or downloading files. |
+| `--help` | `-Help` | Show usage and uninstall instructions. |
+
+The installer exits with 0 for success, 1 for failure, 2 for invalid options
+or 10 when installation succeeded and Doctor reported a failed check.
 
 ## Capabilities
 
 ### New Capabilities
-- `installation`: the install scripts and their options, plans, output and exit codes; the Python pin; hosting; the developer install; and the tag-triggered release pipeline with its gates, smoke tests and published artifacts.
+
+- `installation` covers the scripts, user profile, version choice, checks,
+  exit codes, installation guide and native installer tests.
 
 ### Modified Capabilities
-(none)
+
+The active [release change](../085-add-release/specs/release/spec.md)
+owns publication and the direct developer install. Its three wheel checks
+remain mandatory. Four additional installer runs use the same verified wheel.
 
 ## Non-goals
 
-- Signed standalone binaries and winget come **after v1.0** (Backlog: distribution).
-- A Homebrew tap, a Scoop bucket and a multi-arch Docker image on GHCR come in **v1.0**.
-- A short custom domain for the one-liners is still open, and `OWNER/REPO` is a placeholder for the repository. Publishing is blocked until the name is free on PyPI and GitHub, but the specs are not.
-- An `--uninstall` mode is not part of v0.1. The uninstall steps are documented only, and the mode is an open question.
-- Offline or air-gapped installation is not planned.
-- The `.mcpb` bundle is not a v0.1 release asset. It comes with the MCP server in **v0.1.1** (`090-add-mcp-server`).
+- The MCP bundle belongs to v0.1.1 and marketplace checks to v0.2.
+- Homebrew, Scoop and a multi-architecture container image belong to v1.0.
+  Signed standalone binaries and winget remain in the distribution backlog.
+- Offline installation, a short domain and an uninstall mode are outside v0.1.
+  The help and guide cover manual removal.
 
 ## Impact
 
-- **New files:**
-  - `scripts/install.sh`, `scripts/install.ps1`, `scripts/release_check.py`
-  - `.github/workflows/release.yml`
-  - `docs/installation.md`, `RELEASING.md`
-  - tests under `tests/install/`, which run in the CI install job against a locally built wheel
-- **Changed:** `pyproject.toml` gets the Python 3.12–3.14 classifiers. `000-scaffold-project` already sets `requires-python = ">=3.12,<3.15"`, and this change's consistency test guards it.
-- **Depends on:**
-  - `000-scaffold-project`: pyproject, the CI workflow (which the release workflow reuses) and Node in CI
-  - `080-add-agent-skill`: the one-liners the scripts must serve, `linx doctor`, `linx skill install`, `scripts/generate_skill.py`, `skills/openlinx/` and `.claude-plugin/plugin.json`
-- **Used by:** `090-add-mcp-server` in v0.1.1, which adds the `.mcpb` bundle to the `build` and `release` jobs and its `.python-version` to the pin test.
-- **External:**
-  - Astral's installers at `astral.sh`
-  - a PyPI trusted-publisher entry, which needs the final project name
-  - the GitHub-hosted Windows, macOS and Linux runners
+Add the scripts, `tests/install/` and `docs/installation.md`. Extend packaging
+metadata, the CI install checks, `scripts/release.py`, the existing release
+workflow and `docs/releasing.md`. Verify both scripts and `SHA256SUMS`
+alongside the two distributions. GitHub receives all five files. PyPI
+receives only the wheel and source distribution through trusted publishing.

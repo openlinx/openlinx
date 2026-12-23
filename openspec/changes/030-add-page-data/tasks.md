@@ -1,6 +1,6 @@
 Each task is one red → green slice and one commit (see docs/testing.md).
 - **Red:** write the failing test for the named scenario at the named seam and watch it fail for the right reason.
-- **Green:** write only the code that makes it pass, then run the whole suite.
+- **Green:** write only the code that makes it pass, then run the [quick checks](../../../CONTRIBUTING.md#checks) and the affected tests.
 
 Seams: 1 CLI, 2 services and store API, 4 pure-logic modules (including the Page extractor), 6 store contract. "Seam 3+6" means crawl the fixture site, then read the documented tables read-only.
 

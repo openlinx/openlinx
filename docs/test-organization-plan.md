@@ -169,9 +169,9 @@ for suppressed import rules. Review changed checks against their own diff.
 2. Preserve scenario names, inputs, expected values, assertions, timeouts, platform
    guards and strictness. Maintain an old-to-new collected-ID manifest and account
    for every parameterized case; do not accept unexplained missing tests.
-3. Run affected tests while moving, obtain independent review, then run the full
-   required check before each commit. Keep platform-specific runtime verification
-   where needed; static type targets do not replace it.
+3. Run affected tests while moving, obtain independent review and follow the
+   [check schedule](../CONTRIBUTING.md#checks) for commits, groups and pull requests.
+   Keep the required runtime checks on each platform.
 4. Preserve coverage thresholds and existing guards. No retries, extra skips or
    weaker assertions to make a move pass. Mutation-prove any new guard that was
    green immediately, as required by AGENTS.md.

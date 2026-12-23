@@ -97,3 +97,69 @@ jobs:
 
       - name: Report script (seam 9)
         run: node --test "tests/js/**/*.test.mjs"
+
+  install-posix:
+    name: POSIX installer / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          python-version: "3.14"
+          version: "0.13.4"
+
+      - name: Check POSIX sh
+        if: runner.os == 'Linux'
+        run: shellcheck -s sh scripts/install.sh
+
+      - name: Prepare offline dependencies and the older uv
+        run: |
+          bash scripts/prepare_installer_wheels.sh
+          uv pip install --target "$RUNNER_TEMP/old" --only-binary=:all: --no-deps uv==0.8.0
+
+      - name: Exercise the installer in fresh profiles
+        env:
+          OPENLINX_TEST_UV_BOOTSTRAP: "1"
+          OPENLINX_TEST_UV_OLD: ${{ runner.temp }}/old/bin/uv
+          OPENLINX_TEST_WHEELHOUSE: ${{ runner.temp }}/wheels
+          OPENLINX_TEST_LIVE_DOCTOR: ${{ runner.os == 'macOS' && '1' || '0' }}
+          OPENLINX_TEST_ROOT_WARNING: ${{ runner.os == 'Linux' && '1' || '0' }}
+        run: |
+          uv run pytest tests/install --no-cov --junitxml="$RUNNER_TEMP/pytest-install-posix.xml"
+          uv run python - "$RUNNER_TEMP/pytest-install-posix.xml" <<'PY'
+          from os import environ
+          from sys import argv
+          from xml.etree import ElementTree
+
+          report = ElementTree.parse(argv[1])
+          required = {
+              "test_successful_install": "test_sh_install",
+              "test_step_lines": "test_sh_install",
+              "test_uv_installed_into_the_home_folder": "test_sh_bootstrap",
+              "test_bootstrap_respects_the_path_option": "test_sh_bootstrap",
+              "test_older_cli_rejects_the_skill_flag_in_sh": "test_sh_skill",
+          }
+          if environ["RUNNER_OS"] == "Linux":
+              required["test_root_warning"] = "test_sh"
+          for name, module in required.items():
+              cases = report.findall(
+                  f".//testcase[@classname='tests.install.{module}']"
+                  f"[@name='{name}']"
+              )
+              if len(cases) != 1 or any(
+                  child.tag in {"skipped", "failure", "error"} for child in cases[0]
+              ):
+                  raise SystemExit(f"{name} must run and pass exactly once")
+          PY

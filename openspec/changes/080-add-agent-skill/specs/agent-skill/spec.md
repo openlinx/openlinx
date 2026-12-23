@@ -70,19 +70,52 @@ The `description` SHALL say what the Skill does and when to use it. It SHALL con
 - **THEN** it contains each of `seo audit`, `crawl`, `broken links`, `redirects`, `meta descriptions`, `canonical`, `indexability` and `seo report`
 
 ### Requirement: Install instructions
-`SKILL.md` SHALL contain an `## Install` section. It SHALL tell the agent to ask the user before installing the CLI, and SHALL give `uv tool install --python 3.14 "openlinx==<version>"`, pinning the CLI version that generated the Skill. In v0.2 it also gives these commands:
-- macOS and Linux: `curl -LsSf https://github.com/OWNER/REPO/releases/latest/download/install.sh | sh -s -- --yes --no-skill`
-- Windows: `powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://github.com/OWNER/REPO/releases/latest/download/install.ps1))) -Yes -NoSkill"`
 
-`100-add-installers` provides the scripts behind these URLs.
+**In short:** Ask before installing the CLI and select the release named by the Skill.
 
-#### Scenario: One-liners for every OS (v0.2)
-- **WHEN** the `## Install` section of the installed `SKILL.md` is read
-- **THEN** it contains `releases/latest/download/install.sh | sh -s -- --yes --no-skill` and `releases/latest/download/install.ps1))) -Yes -NoSkill`
+The `## Install` section SHALL direct the agent to compare `linx --version`
+with the Skill stamp before taking action. When uv is available, also check
+`uv tool list --no-cache` before using the direct uv command. A missing
+`linx` on PATH does not establish that the uv tool is absent. If the tool
+inventory cannot be read, stop before a direct install. If the CLI is
+absent or older, explain that the scripts can change the user PATH and
+ask for consent before downloading or installing anything. For an equal
+version skip the install. For a newer CLI offer to update the Skill in its
+existing target and scope, and wait for consent before replacing files.
+
+The section SHALL give `uv tool install --python 3.14 "openlinx==<version>"`
+and the [tagged commands](../../../100-add-installers/specs/installation/spec.md)
+with the stamp substituted for the version. The scripts SHALL be invoked
+with unattended options that skip Skill installation. For `0.1.0rc1` the
+generated commands are
+
+```sh
+(s=$(curl -fsSL https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.sh) && [ -n "$s" ] || exit 1; sh -c "$s" sh --yes --no-skill)
+```
+
+```powershell
+& { $global:LASTEXITCODE = 1; $s = Invoke-RestMethod -ErrorAction Stop https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.ps1; if ([string]::IsNullOrWhiteSpace($s)) { throw 'Empty installer' }; & ([scriptblock]::Create($s)) -Yes -NoSkill }
+```
+
+#### Scenario: One-liners for every OS (v0.1)
+- **WHEN** the installed `## Install` section for `0.1.0rc1` is read
+- **THEN** the POSIX and PowerShell commands use `https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/` with `install.sh` and `install.ps1` respectively, and pass `--yes --no-skill` and `-Yes -NoSkill`
 
 #### Scenario: Ask before installing
-- **WHEN** the `## Install` section is read
-- **THEN** it asks the user before installing and shows the version-pinned `uv tool install` Command
+- **WHEN** the installed `## Install` section for `0.1.0rc1` is read
+- **THEN** the version check and request for consent precede all three installation commands, including `uv tool install --python 3.14 "openlinx==0.1.0rc1"`
+
+#### Scenario: Stamp selects another candidate
+- **WHEN** the installed Skill carries the stamp `0.1.0rc2`
+- **THEN** its install examples select `openlinx==0.1.0rc2` and both `/releases/download/v0.1.0rc2/` URLs with no reference to `0.1.0rc1`
+
+#### Scenario: Newer uv tool outside PATH
+- **WHEN** the installed `0.1.0rc1` Skill is followed with no `linx` on PATH and `uv tool list --no-cache` reporting `openlinx v0.1.0rc2`
+- **THEN** the instructions preserve `0.1.0rc2` and direct the agent to the existing tool before any install
+
+#### Scenario: Newer CLI leaves the Skill in place
+- **WHEN** the instructions for a Codex project Skill stamped `0.1.0rc1` are followed with CLI `0.1.0rc2`
+- **THEN** they offer a project-level Codex Skill update and require consent before replacement
 
 ### Requirement: Quick check workflow
 `SKILL.md` SHALL contain a `## Quick check` section for one page or a small site. It SHALL be a numbered list of steps that run, in this order:
@@ -252,7 +285,7 @@ In v0.2, the Guardrails SHALL also tell the agent to run `linx crawl --dry-run` 
 
 #### Scenario: Flags of skill install
 - **WHEN** the `## linx skill install` section of `references/commands.md` is read
-- **THEN** it lists `--target` with the accepted values `claude`, `codex` and `all` and the default `all`, and it lists `--project` and `--force`
+- **THEN** it lists `--target` with the accepted values `claude`, `codex` and `all` and the default `all`, and it lists `--project`, `--force` and `--require-missing` with default `false`
 
 ### Requirement: Columns reference
 `references/columns.md` SHALL list every column of the `pages` table that `linx schema pages --format json` reports, with its type and description. For each column that stays null until a later release, it SHALL name that release, as its schema description does. In v0.2, it SHALL also list the `segment` field accepted by `linx pages --fields`.
@@ -405,7 +438,20 @@ Every line in a fenced code block of any generated file that starts with `linx `
 - **THEN** `targets[0].path` in the JSON result is `<tmp>\Ana Lopez\.claude\skills\openlinx`, and `SKILL.md` exists in that folder
 
 ### Requirement: Replacing an installed Skill
-When the destination folder already exists, `linx skill install` SHALL act as follows:
+**In short:** `--require-missing` permits creation only. By default the stamp determines replacement.
+
+With `--require-missing`, `linx skill install` SHALL install the complete generated
+Skill only if the destination is absent when the Skill is put in place. This
+condition SHALL hold atomically for each selected target. Any occupied destination,
+including an empty folder or an edited Skill with the current stamp, SHALL remain
+in place and unchanged. If the destination is occupied or atomic creation without
+replacement is unavailable, the target SHALL report `failed` with `skill_write_failed`.
+In either case the Command SHALL report `skill_install_incomplete` and exit 1.
+
+Combining `--require-missing` and `--force` SHALL produce `usage_error` and exit 2
+with empty stdout before writing any target.
+
+Without `--require-missing`, the following rules SHALL apply to an existing folder.
 - **Generated Skill, same or older version:** replace it. The folder SHALL then contain exactly the generated files.
 - **Stamp names a newer version than the CLI:** leave the folder unchanged, and report the target as `skipped` with reason `newer_installed`.
 - **No OpenLinx stamp:** leave the folder unchanged, and report the target as `skipped` with reason `not_generated`.
@@ -414,13 +460,39 @@ When the destination folder already exists, `linx skill install` SHALL act as fo
 
 After the complete new Skill is renamed into place, a cleanup failure SHALL retain the complete new Skill and its `installed` or `updated` status. For each affected target the Command SHALL write a `skill_cleanup_failed` warning to stderr, with the remaining staging path in `details.path` and a hint to review and remove that folder manually. This warning SHALL leave the exit code unchanged. An install SHALL only clean up its own staging folders.
 
+#### Scenario: Require missing creates a Skill
+- **WHEN** `linx skill install --target claude --require-missing` runs in an empty home folder
+- **THEN** it exits 0, reports `installed` and writes exactly the six generated files
+  under `<home>/.claude/skills/openlinx`
+
+#### Scenario: Require missing refuses an edited Skill
+- **WHEN** `linx skill install --target claude --require-missing` finds a generated Skill
+  stamped with the CLI version and an edited `references/recipes.md`
+- **THEN** it exits 1 with `skill_install_incomplete`, reports the target as `failed`
+  with `skill_write_failed` and leaves the entire tree byte-for-byte unchanged
+
+#### Scenario: Require missing preserves a late empty directory on POSIX
+- **WHEN** an empty directory appears at `<home>/.agents/skills/openlinx` just as
+  `linx skill install --target codex --require-missing` attempts the final rename on POSIX
+- **THEN** it exits 1, reports `failed` and leaves the very same directory empty and in place
+
+#### Scenario: Require missing preserves a late Skill on Windows
+- **WHEN** a generated Skill with an edited reference appears at
+  `<home>\.agents\skills\openlinx` while `linx skill install --target codex --require-missing`
+  is preparing a new Skill on Windows
+- **THEN** it exits 1, reports `failed` and preserves the entire tree byte for byte
+
+#### Scenario: Require missing conflicts with force
+- **WHEN** `linx skill install --require-missing --force` runs in an empty home folder
+- **THEN** it exits 2, reports `usage_error` on stderr, leaves stdout empty and writes nothing
+
 #### Scenario: Upgrade replaces an older Skill and removes stale files
 - **WHEN** `<home>/.claude/skills/openlinx/` holds a `SKILL.md` stamped `0.0.1` and an extra file `references/old.md`, and `linx skill install --target claude` runs
 - **THEN** the folder holds exactly the six generated files, and the target reports `status` `"updated"` with `previous_version` `"0.0.1"`
 
 #### Scenario: An older generated Skill has a plain description with spaces
 - **WHEN** an older Skill has a single-line unquoted `description` with spaces and a direct generated stamp in block or inline metadata
-- **THEN** the installer recognises the older stamp and upgrades the Skill
+- **THEN** the default install recognises the older stamp and upgrades the Skill
 
 #### Scenario: Newer Skill is kept
 - **WHEN** `<home>/.agents/skills/openlinx/SKILL.md` is stamped `999.0.0` and `linx skill install --target codex` runs
@@ -440,11 +512,11 @@ After the complete new Skill is renamed into place, a cleanup failure SHALL reta
 
 #### Scenario: A nested metadata map resembles a generated stamp
 - **WHEN** `metadata` contains a nested map with `generator` and `version` instead of direct entries
-- **THEN** installation without `--force` reports `not_generated` and keeps the existing files
+- **THEN** the default install reports `not_generated` and keeps the existing files
 
 #### Scenario: An inline metadata value resembles a generated stamp
 - **WHEN** a quoted value in an inline `metadata` map contains commas and text resembling `generator` and `version` entries
-- **THEN** installation without `--force` reports `not_generated` and keeps the existing files byte-for-byte
+- **THEN** the default install reports `not_generated` and keeps the existing files byte-for-byte
 
 #### Scenario: The old Skill includes an unwritable directory (POSIX)
 - **WHEN** a previously installed Skill contains a directory whose files cannot be removed

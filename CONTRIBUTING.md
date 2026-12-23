@@ -19,7 +19,7 @@
 4. **Show the difference.** Reproduce the problem in a test at an
    [agreed seam](docs/testing.md#seams). Confirm it fails for the expected
    reason, fix the cause and rerun that test. Update the relevant docs.
-   Run [the full check](#checks) before each commit.
+   Run the [quick checks](#checks) before each commit and the full check before the pull request.
 5. **Open a pull request.** Push your branch to your fork and select
    `openlinx/openlinx` and `main` as the base. Link the issue or scenario,
    describe what failed before the fix and include the commands and results.
@@ -154,7 +154,7 @@ Code is written test-first, in vertical slices. [docs/testing.md](docs/testing.m
 
 1. **Red:** write one failing test for one scenario, at an agreed seam, and watch it fail for the right reason.
 2. **Green:** write only enough code to pass it.
-3. Run `uv run scripts/check.py`, then commit. One green slice is one commit, and its message names the scenario.
+3. Run the [quick checks](#checks), then commit. One green slice is one commit, and its message names the scenario.
 
 Every task group ends with a review of the group's commits, then refactoring with the checks green. Refactoring happens only there, never inside the red → green loop. The review has two axes:
 - **Standards:** does the code follow [Code style](#code-style), [ADR-0006](docs/adr/0006-functional-core-frozen-records-protocols.md) and the rules that only review catches ([AGENTS.md](AGENTS.md))?
@@ -166,20 +166,52 @@ A person or an agent can run it. The repository ships no review skill; an agent 
 
 - **One commit per green slice.** The subject starts with `feat:`, `fix:`, `test:`, `refactor:` or `docs:` (`docs(plan):` for planning documents, `docs(roadmap):` for ROADMAP.md) and says in one sentence what changed and why. A task of an OpenSpec change ends with its number, such as `(task 10.7)`.
 - **No attribution trailers:** no `Co-Authored-By` lines and no "generated with" footers, in commits or pull request descriptions.
-- **No competitor names** anywhere in the repository: code, tests, docs, plans, commits or pull requests. Screaming Frog is the one exception, as a plain mention that helps a newcomer, never as a benchmark or a reference to match. Describe a borrowed idea as our own requirement.
 - **A pull request** goes into `main`, fills in the template's checklist, and is merged once CI is green on every OS and a maintainer has reviewed it.
 
 ## Checks
 
-Run the local checks before committing. The script stops at the first failure.
-CI also builds and smoke-tests the wheel and checks repeat-interrupt results
-on Windows.
+### Before each commit
 
+Run the quick checks below and the tests for the changed behaviour. Include
+the other users of a shared helper or interface. Stop at the first failure.
+
+```sh
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy --platform win32 --cache-dir .mypy_cache/win32
+uv run mypy --platform linux --cache-dir .mypy_cache/linux
+uv run mypy --platform darwin --cache-dir .mypy_cache/darwin
+uv run pytest tests/test_code_style.py tests/test_naming.py tests/test_dependencies.py --no-cov
 ```
+
+Choose the affected tests from the [test map](#find-the-code-and-its-tests).
+For example, for the POSIX installer run `uv run pytest tests/install --no-cov`
+with the [installer fixtures](docs/testing.md) and `shellcheck -s sh scripts/install.sh`.
+Check that the required scenarios actually ran and passed. For OpenSpec or
+Report script changes, run the corresponding gate below. Keep outstanding
+native checks visible in the handoff.
+
+### After a task group and before a pull request
+
+A task group is one numbered section of an OpenSpec change's `tasks.md`.
+After reviewing the group and committing any fixes, run the full check on
+a clean checkout. Also run it before submitting or updating a pull request,
+including for a small fix without an OpenSpec change.
+
+```sh
+git status --short
+git rev-parse HEAD
 uv run scripts/check.py
 ```
 
-Each gate on its own:
+Record the commit ID, outcome and any skipped checks. Reuse a successful
+local result only if HEAD still matches and the checkout is still clean.
+A new commit needs a new full check at the next group or pull request.
+Run one full check at a time on a shared machine. The full suite enforces
+90% coverage. CI also builds and smoke-tests the wheel and checks
+repeat-interrupt results on Windows.
+
+### Individual checks
 
 | Gate | Command |
 |---|---|

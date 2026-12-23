@@ -367,9 +367,18 @@ and [background process result](crawl-control.md#run-a-crawl-in-the-background).
 
 ## Skill installation
 
-`linx skill install [--target claude|codex|all] [--project] [--force]` writes
-the generated Skill. A skipped or failed target produces a partial JSON
-result and exits 1 with `skill_install_incomplete`. A failed target embeds
+`linx skill install [--target claude|codex|all] [--project] [--force | --require-missing]`
+writes the generated Skill. By default it replaces a generated Skill of the
+same or an older version. Use `--force` to replace a newer or hand-made Skill.
+
+With `--require-missing`, the Command creates each Skill only if its destination
+is still absent when the files are put in place. An occupied path or a filesystem
+that cannot guarantee atomic creation without replacement makes that target
+fail. Combining `--require-missing` and `--force` produces `usage_error` and
+exit code 2 with empty stdout before the Command writes either target.
+
+A skipped or failed target produces a partial JSON result and exit code 1
+with `skill_install_incomplete`. A target with status `failed` embeds
 a `skill_write_failed` diagnostic. If cleanup fails after a successful swap,
 the target retains `installed` or `updated` and stderr gets a
 `skill_cleanup_failed` warning with the path to the remaining staging folder.

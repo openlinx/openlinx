@@ -3,7 +3,7 @@
 Every task is one red → green slice and one commit whose message names its scenario:
 1. Write the failing test at the named seam (docs/testing.md) and watch it fail for the right reason.
 2. Write only enough code to make it pass.
-3. Run the full suite.
+3. Run the [quick checks](../../../CONTRIBUTING.md#checks) and the affected tests.
 
 `<home>` and `<cwd>` are temporary folders. On Windows, `<home>` is set through `USERPROFILE`. The Skill's content is read from the folder that `linx skill install` wrote.
 
@@ -46,13 +46,33 @@ Every task is one red → green slice and one commit whose message names its sce
 - [x] 2.8a Exercise a real symbolic link in each managed path component, a file in place of the destination, nested stamp metadata, quoted inline metadata with commas, and a POSIX unwritable directory in the previous Skill. Check all previous files after failure.
 - [x] 2.8b Drive "An older generated Skill has a plain description with spaces" for block and inline stamps with BOM and CRLF variants. Keep the existing author-file preservation cases green.
 - [x] 2.8c Drive "Filesystem refuses staging cleanup after a successful swap" for each target, with an empty staging directory and a partly deleted backup. Check stdout, stderr, all installed bytes and a later install that leaves unrelated staging folders intact.
+- [x] 2.8d Drive "Require missing creates a Skill" at CLI seam 1. Check all six files and
+  extend "Flags of skill install" to verify the flag and its false default in `linx commands`
+  and the generated reference.
+- [x] 2.8e Drive "Require missing refuses an edited Skill" at CLI seam 1. Check the target
+  and Command diagnostics and all original bytes. Repeat without the flag on a separate
+  copy to verify that the default install still replaces the same version.
+- [ ] 2.8f Drive "Require missing preserves a late empty directory on POSIX" at CLI seam 1.
+  Create the directory at the final rename boundary on Linux and macOS. Check its identity
+  and contents after failure. Verify refusal if the filesystem lacks an exclusive rename.
+- [ ] 2.8g Drive "Require missing preserves a late Skill on Windows" at CLI seam 1 on Windows.
+  Check the entire competing tree after the attempted install.
+- [x] 2.8h Drive "Require missing conflicts with force" at CLI seam 1. Check exit 2, the
+  usage diagnostic, empty stdout and both untouched destinations.
 - [x] 2.9 Docs: add an "Install the Skill" section to the README, and the replacement rules and `--force` to `docs/skill.md`.
 - [ ] 2.10 Review: run the code-review skill on group 2's commits, then refactor with the whole suite green.
 
 ## 3. SKILL.md: frontmatter, install and workflows
 
 - [x] 3.1 Drive "Frontmatter fields" and "Description names the trigger topics" (CLI seam). This is a trivial pair: both parse the same frontmatter. Keep the description at 1024 characters or fewer.
-- [ ] 3.2 (v0.2) Drive "One-liners for every OS" (CLI seam).
+- [ ] 3.2 (v0.1) Drive "One-liners for every OS (v0.1)", "Stamp selects another
+  candidate", "Newer uv tool outside PATH" and "Newer CLI leaves the Skill
+  in place" at the CLI seam with 100.
+  Read the installed `## Install` section. Extend the consent check from 3.3
+  to cover the PATH notice and consent before any download or install command.
+  Check the uv pin, tagged URLs and both pairs of unattended options. At
+  seam 8 compare with the tested commands from 100. Regenerate the repository
+  copy in the release commit and run `scripts/release.py verify-skill`.
 - [x] 3.3 Drive "Ask before installing" (CLI seam).
 - [x] 3.4 Drive "Quick check order" (CLI seam).
 - [ ] 3.4a (v0.2) Drive "Quick check starts with a dry run" (CLI seam).
@@ -131,7 +151,7 @@ Every task is one red → green slice and one commit whose message names its sce
 - [ ] 7.7 (v0.2) Drive "Copy and plugin share one version" (install-and-packaging seam).
 - [ ] 7.8 (085 release gate) Drive "Copy matches the generator at a release tag" (install-and-packaging seam) with a test marked `release`, which the release workflow of `085-add-release` runs. Check it on a commit whose copy was just regenerated, and again after changing one byte of the copy, when it must fail.
 - [ ] 7.9 (v0.2) Docs: write README sections for the Claude Code plugin (`claude plugin marketplace add OWNER/REPO`, `claude plugin install openlinx@openlinx`), the Codex plugin (`codex plugin marketplace add OWNER/REPO`) and other agents (`npx skills add OWNER/REPO --skill openlinx`). Check each by hand against a local clone and record the results in the PR.
-- [ ] 7.10 (085 release docs) Docs: in `RELEASING.md`, add the release-commit steps: run `scripts/generate_skill.py skills/openlinx` and bump `plugin.json`.
+- [ ] 7.10 (085 release docs) Document `scripts/generate_skill.py skills/openlinx` and `scripts/release.py verify-skill` in `docs/releasing.md`. Defer the plugin version step to the v0.2 marketplace release.
 - [ ] 7.11 Review: run the code-review skill on group 7's commits, then refactor with the whole suite green.
 
 ## 8. `linx doctor` framework and local checks

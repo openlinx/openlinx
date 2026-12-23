@@ -24,12 +24,29 @@ locations.
 | `codex` | `~/.agents/skills/openlinx/` | `%USERPROFILE%\.agents\skills\openlinx\` | `.agents/skills/openlinx/` |
 | `all` (default) | both | both | both |
 
-The installer skips an existing directory without a recognized OpenLinx
-stamp unless you pass `--force`. An update of a generated Skill replaces
-the entire directory, including stale files and local edits. Back up local
-edits before updating and avoid editing the destination during installation.
-`--force` also allows replacement of a newer Skill. The installer refuses
-symbolic links and junctions in the managed path, including with `--force`.
+## Protect an existing Skill
+
+To install only at a new destination, add `--require-missing`. For example,
+to install the user Skill for Claude Code while preserving any local copy, run
+
+```sh
+linx skill install --target claude --require-missing
+```
+
+The Command leaves any existing entry in place, including an empty directory
+or a Skill with the current version stamp and local edits. It also preserves
+an entry that appears while the Command prepares the files. If the destination
+is occupied or the filesystem cannot guarantee atomic creation without
+replacement, that target reports `failed` with `skill_write_failed`. With
+`--target all`, the Command still tries the other target. The exit code is 1.
+
+Without `--require-missing`, the Command replaces a generated Skill of the
+same or an older version. This removes stale files and local edits. Back up
+your edits before updating and avoid editing the destination during installation.
+The Command skips a newer Skill or a directory without a recognized OpenLinx
+stamp unless you pass `--force`. Combining `--force` and `--require-missing`
+returns `usage_error` (exit 2) without writing anything. The Command refuses
+symbolic links and junctions in the managed path in all modes.
 
 ## Result and warnings
 
