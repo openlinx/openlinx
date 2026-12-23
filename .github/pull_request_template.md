@@ -14,4 +14,4 @@
 - [ ] Changed comments explain a current decision, invariant or non-obvious reason.
 - [ ] Docs updated in the same pull request: `docs/schema.md` for tables and columns, and the area's doc for new codes, settings, options or Commands
 - [ ] Terms are CONTEXT.md's, and no decision with an ADR is reopened
-- [ ] Commits follow CONTRIBUTING.md: one green slice each, no attribution trailers, no competitor names except Screaming Frog
+- [ ] Commits follow the [contribution guidelines](https://github.com/openlinx/openlinx/blob/main/CONTRIBUTING.md#commits-and-pull-requests)

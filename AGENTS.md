@@ -48,7 +48,7 @@ OpenLinx is an open-source, agent-first SEO crawler, run as the `linx` command: 
 - **Test organization:** place a new scenario with the behavior it exercises. When a module grows a distinct responsibility, follow the [test organization plan](docs/test-organization-plan.md#safe-migration) for moving its cases and update the navigation in [testing.md](docs/testing.md).
 - **Store:** a unit that runs once per URL or Page executes a statement built at import. A unit may run twice, so it has no effect outside its connection.
 - **Docs in the same slice:** new codes, settings, options and Commands are documented where their area is.
-- **Commits and pull requests:** follow the format in [CONTRIBUTING.md](CONTRIBUTING.md#commits-and-pull-requests). No `Co-Authored-By` or "generated with" lines. No competitor names except Screaming Frog.
+- **Commits and pull requests:** follow the format in [CONTRIBUTING.md](CONTRIBUTING.md#commits-and-pull-requests). No `Co-Authored-By` or "generated with" lines.
 
 ## Where things are
 
