@@ -1,12 +1,14 @@
 # Install OpenLinx
 
-OpenLinx 0.1.0rc1 is an unpublished release candidate. The download
-commands below will work once the release assets are public. For now,
-[set up a checkout](../CONTRIBUTING.md#set-up) to try the CLI. This
-checkout supports `sh scripts/install.sh --help` and
-`sh scripts/install.sh --dry-run` for inspecting the installation plan.
+OpenLinx 0.1.0rc1 is an unpublished release candidate. On Linux and macOS,
+follow the [source installation steps](../README.md#linux-and-macos) to
+build a wheel, preview the plan and install the CLI now. Run
+`sh scripts/install.sh --help` from the checkout for the list of options.
+You can also [run the CLI from a checkout](../CONTRIBUTING.md#set-up).
 
 ## Linux and macOS
+
+### Download after publication
 
 After publication, run this in a POSIX shell as your regular user. It
 downloads the whole script for the selected tag before passing it to sh.

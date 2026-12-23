@@ -15,6 +15,22 @@ GUIDE = Path(__file__).resolve().parents[2] / "docs/installation.md"
 POSIX_URL = "https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.sh"
 
 
+@pytest.mark.slow
+def test_readme_previews_and_installs_the_wheel_built_from_the_checkout(wheel: Path) -> None:
+    readme = (GUIDE.parents[1] / "README.md").read_text(encoding="utf-8")
+    install = _guide_section(readme, "Install")
+    commands = [
+        line
+        for line in install.splitlines()
+        if line.startswith(("uv build ", "sh scripts/install.sh "))
+    ]
+    assert commands == [
+        "uv build --wheel",
+        f"sh scripts/install.sh --dry-run --package ./dist/{wheel.name}",
+        f"sh scripts/install.sh --package ./dist/{wheel.name}",
+    ]
+
+
 def test_posix_install_examples_use_the_candidate_and_document_the_options() -> None:
     guide = GUIDE.read_text(encoding="utf-8")
     url = POSIX_URL

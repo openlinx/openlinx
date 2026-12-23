@@ -7,7 +7,7 @@ OpenLinx is an open-source SEO crawler for people and coding agents. Run
 URLs. Each Crawl is a SQLite file with a [public schema](docs/schema.md).
 You can reproduce the results with [read-only SQL](docs/querying.md).
 
-**[Run a two-Page example](docs/quickstart.md)** · [Commands and JSON](docs/cli.md#audit-command-reference) · [Troubleshooting](docs/troubleshooting.md) · [Contribute](CONTRIBUTING.md)
+**[Install](#install)** · [Run a two-Page example](docs/quickstart.md) · [Commands and JSON](docs/cli.md#audit-command-reference) · [Troubleshooting](docs/troubleshooting.md) · [Contribute](CONTRIBUTING.md)
 
 OpenLinx needs no account, sends no telemetry and never calls an LLM
 ([ADR-0004](docs/adr/0004-tool-never-calls-an-llm.md)). An agent can run
@@ -17,7 +17,8 @@ the same CLI through its own shell.
 
 This checkout is an **unpublished v0.1.0rc1 candidate**. See the
 [changes](CHANGELOG.md) and [known limitations](docs/releases/v0.1.0rc1.md).
-For a local trial, use the [source checkout](#development-quick-start).
+You can [install it on Linux or macOS](#linux-and-macos) or
+[run it from a checkout](#development-quick-start).
 
 - `linx crawl <url>` follows Links from one Seed and prepares Pages in a process pool. Use `--detach` to run a Crawl in the background. `linx status`, `linx stop` and `linx resume` work with the same crawl file. [Crawl control](docs/crawl-control.md)
 - A new Crawl evaluates 42 built-in Rules. Use `linx issues` to find which Rules fired and `linx issues <rule-id>` to page through their Affected URLs. The `summary`, `pages`, `page` and `sql` Commands read the recorded data. [Rules](docs/rules.md) · [Querying](docs/querying.md) · [Summary JSON contract](docs/contracts/summary.md)
@@ -29,9 +30,39 @@ The `openlinx` project on PyPI and GitHub uses `openlinx.toml` for settings and 
 
 ## Install
 
-When the v0.1 pre-release is available on PyPI, install the OpenLinx CLI on
-Python 3.14 with either of these commands. The examples select release candidate
-`0.1.0rc1` explicitly. For pipx, have Python 3.14 installed first.
+### Linux and macOS
+
+You can install `0.1.0rc1` from source now. With Git and
+[uv](https://docs.astral.sh/uv/getting-started/installation/) installed,
+run these commands as your regular user to build the wheel and preview the
+installation. If you already have a checkout, start at `uv build` in its root.
+
+```sh
+git clone https://github.com/openlinx/openlinx.git
+cd openlinx
+uv build --wheel
+sh scripts/install.sh --dry-run --package ./dist/openlinx-0.1.0rc1-py3-none-any.whl
+```
+
+Review the plan before continuing. **`--package` replaces any version of
+OpenLinx installed by uv, including a newer one.** The installer uses Python
+3.14, can update your shell startup files and offers the [Skill](docs/skill.md)
+for detected agents. To proceed, run this in the same directory.
+
+```sh
+sh scripts/install.sh --package ./dist/openlinx-0.1.0rc1-py3-none-any.whl
+```
+
+If the installer prints an `export PATH` command, run it in this terminal.
+Check that `linx --version` prints `OpenLinx 0.1.0rc1`, then try the
+[two-Page example](docs/quickstart.md#start-a-local-site).
+See the [installer guide](docs/installation.md) for options, PATH settings,
+Doctor checks, exit codes and removal.
+
+### PyPI after publication
+
+Once `0.1.0rc1` is available on PyPI, install the OpenLinx CLI with either
+command. For pipx, have Python 3.14 installed first.
 
 ```sh
 uv tool install --python 3.14 'openlinx==0.1.0rc1'
