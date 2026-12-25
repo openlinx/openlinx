@@ -78,6 +78,7 @@ def _assert_usage_error(stderr: str) -> None:
     option = r"(?:command[- ]line )?(?:option|switch|argument|parameter|flag)"
     unknown = r"(?:unknown|unrecogni[sz]ed|unsupported|unexpected|invalid)"
     known = r"(?:valid|recogni[sz]ed|supported)"
+    assert not re.search(rf"\bnot (?:an? )?{unknown} {option} -bogus\b", error), error
     assert re.search(
         rf"(?:^| )(?:(?:{unknown}|no such) {option} -bogus"
         rf"|does not (?:recogni[sz]e|support) (?:the )?{option} -bogus"

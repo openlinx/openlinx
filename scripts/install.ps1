@@ -36,7 +36,8 @@ $bootstrap = {
     };
     $s = Invoke-RestMethod @request -ErrorAction Stop https://astral.sh/uv/install.ps1;
     if ([string]::IsNullOrWhiteSpace($s)) { throw 'Empty uv installer' };
-    & ([scriptblock]::Create($s))
+    & ([scriptblock]::Create($s));
+    exit $LASTEXITCODE
 }
 
 if ($args.Count -gt 0) {
@@ -58,10 +59,25 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
 '@)
     $status = 0
 } elseif ($DryRun) {
-    if (-not (Find-Uv)) {
+    $uv = Find-Uv
+    if (-not $uv) {
         $body = $bootstrap.ToString().Trim() -replace '\r?\n\s*', ' '
         'would run: & "$PSHOME\' + $child +
             '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command { ' + $body + ' }'
+    }
+    # The child cannot put uv on the caller's PATH. Show how to reach it in this session.
+    $directory = if ($uv) {
+        [IO.Path]::GetDirectoryName($uv)
+    } elseif ($env:UV_INSTALL_DIR) {
+        $env:UV_INSTALL_DIR
+    } elseif ($env:XDG_BIN_HOME) {
+        $env:XDG_BIN_HOME
+    } else {
+        "$env:USERPROFILE\.local\bin"
+    }
+    if (($env:PATH -split ';') -notcontains $directory) {
+        $quoted = $directory.Replace('`', '``').Replace('$', '`$').Replace('"', '`"')
+        'would run: $env:Path = "' + $quoted + ';$env:Path"'
     }
     "would run: uv tool install --python $PythonVersion openlinx==$OpenLinxVersion"
     $status = 0

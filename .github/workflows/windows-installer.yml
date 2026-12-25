@@ -24,3 +24,35 @@ jobs:
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short --durations=8
+      - name: Check local uv discovery and TLS settings for each shell
+        shell: bash
+        run: |
+          uv run --locked python - <<'PY'
+          import subprocess, sys
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          def exercise(file, text, replacement, scenario, message):
+              path = Path(file)
+              source = path.read_bytes()
+              assert source.count(text)==1
+              try:
+                  path.write_bytes(source.replace(text, replacement))
+                  run = subprocess.run([sys.executable, "-m", "pytest", "--no-cov", "-q",
+                      f"tests/install/test_powershell.py::{scenario}",
+                      "--junitxml=mutated.xml", "--tb=short"])
+                  assert run.returncode == 1
+                  cases = ET.parse("mutated.xml").findall(".//testcase")
+                  assert len(cases)==2
+                  for case in cases:
+                      failure = case.find("failure")
+                      assert failure is not None and message in failure.get("message", "")
+                      print("Caught mutation in", case.get("name"))
+              finally:
+                  path.write_bytes(source)
+          exercise("scripts/install.ps1",b"$uv = Find-Uv", b"$uv = $null",
+              "test_uv_in_user_bin_needs_no_download", "https://astral.sh/uv/install.ps1")
+          for value in (b"[Net.SecurityProtocolType]::Tls12", b"$request.SslProtocol = 'Tls12'"):
+              exercise("scripts/install.ps1",value,value.replace(b"Tls12",b"Tls"),
+                  "test_uv_missing_on_windows","Tls12")
+          PY
+          git diff --exit-code -- scripts/install.ps1 tests/install/test_powershell.py
