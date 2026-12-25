@@ -829,6 +829,56 @@ def _check_installed_cli(env: dict[str, str], expected: str) -> None:
     assert installed.stdout.splitlines() == [expected]
 
 
+def _seed_cli(env: dict[str, str], uv_bin: Path, wheel: Path, expected: str) -> Path:
+    workspace = Path(env["USERPROFILE"]).parent
+    (workspace / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    subprocess.run(
+        [uv_bin / "uv.exe", "tool", "install", "--python", "3.14", wheel],
+        cwd=workspace,
+        env=env,
+        check=True,
+        timeout=45,
+    )
+    _check_installed_cli(env, expected)
+    return Path(env["UV_TOOL_DIR"]) / "openlinx"
+
+
+@pytest.mark.parametrize("newer_wheel", ["0.1.0rc2"], indirect=True)
+def test_windows_keeps_a_later_candidate(
+    powershell: str,
+    windows_install: dict[str, str],
+    uv_bin: Path,
+    newer_wheel: tuple[Path, str],
+) -> None:
+    env = windows_install
+    expected = "OpenLinx 0.1.0rc2"
+    tool = _seed_cli(env, uv_bin, newer_wheel[0], expected)
+    # A default preview must never run the installed Python's startup hooks.
+    site = tool / "Lib/site-packages"
+    assert site.resolve(strict=True).is_relative_to(Path(env["USERPROFILE"]).resolve(strict=True))
+    marker = site / "site-loaded"
+    with (site / "openlinx-startup-probe.pth").open("x", encoding="utf-8") as hook:
+        hook.write(f"import pathlib; pathlib.Path({str(marker)!r}).touch()\n")
+    env["PATH"] += os.pathsep + env["UV_TOOL_BIN_DIR"]
+    launcher = Path(env["UV_TOOL_BIN_DIR"]) / "linx.exe"
+    before = launcher.stat()
+    preview = _run(powershell, env, "-File", str(SCRIPT), "-NoSkill", "-DryRun")
+    assert preview.returncode == 0, (preview.stdout, preview.stderr)
+    assert not marker.exists()
+    assert "uv tool install" not in preview.stdout
+    assert "would run: linx --version" in preview.stdout.splitlines()
+
+    result = _run(powershell, env, "-File", str(SCRIPT), "-NoSkill", timeout=90)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert marker.is_file()
+    assert launcher.stat().st_ino == before.st_ino
+    assert launcher.stat().st_mtime_ns == before.st_mtime_ns
+    assert expected in result.stdout.splitlines()
+    assert "linx is already up to date" in result.stdout.splitlines()
+    assert re.search(r"\btls\s*│\s*ok\b", result.stdout)
+    _check_installed_cli(env, expected)
+
+
 def _assert_skill_failure(stderr: str, destination: Path) -> None:
     error, hint = stderr.splitlines()[-2:]
     assert re.fullmatch(
