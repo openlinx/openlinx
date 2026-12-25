@@ -17,6 +17,19 @@ if ($args.Count -gt 0) {
     [Console]::Error.WriteLine('hint: run with -Help for available options')
     [Console]::Error.WriteLine($usage)
     $status = 2
+} elseif ($Help) {
+    [Console]::Out.WriteLine($usage)
+    [Console]::Out.WriteLine(@'
+The Windows installer is under development. Only -Help and -DryRun are available.
+
+To uninstall the CLI, run: uv tool uninstall openlinx
+Remove the Skill folders and any project copies:
+  %USERPROFILE%\.claude\skills\openlinx
+  %USERPROFILE%\.agents\skills\openlinx
+Crawl data in %USERPROFILE%\.openlinx and project .openlinx folders stays until you delete it.
+To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninstallation
+'@)
+    $status = 0
 } elseif ($DryRun) {
     Write-Output "would run: uv tool install --python $PythonVersion openlinx==$OpenLinxVersion"
     $status = 0

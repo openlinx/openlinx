@@ -84,7 +84,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 - [x] 3.2 Drive "Session survives a dry run" (install-and-packaging seam). Call `exit` only when `$PSCommandPath` is set. Otherwise set `$global:LASTEXITCODE` and return.
 - [x] 3.3 Drive "Session survives an invalid option" (install-and-packaging seam).
 - [x] 3.3a Drive "Child status in PowerShell" and "Failed download in PowerShell" at seams 3 and 8 in both hosts. Check the calling session after the failure.
-- [ ] 3.4 Drive "PowerShell help" (install-and-packaging seam).
+- [x] 3.4 Drive "PowerShell help" (install-and-packaging seam).
 - [ ] 3.5 Drive "uv missing on Windows" (install-and-packaging seam), with TLS 1.2 or higher for downloads.
 - [ ] 3.6 Drive "Profile path with a space" (install-and-packaging seam), including agent detection under `USERPROFILE`, and `Read-Host` only in an interactive, non-redirected host.
 - [ ] 3.7 Drive "Pinned Windows plan" and "Windows dry run preserves the profile" at seam 8, including both hosts and an absent cache.
