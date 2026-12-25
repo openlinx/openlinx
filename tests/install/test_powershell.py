@@ -779,6 +779,43 @@ def test_windows_codex_hint_when_uv_cannot_resolve_dependencies(
     )
 
 
+def test_windows_user_path(
+    powershell: str, windows_install: dict[str, str], wheel: Path, tmp_path: Path
+) -> None:
+    # USERPROFILE isolates the files, but the registry belongs to the actual Windows account.
+    if os.environ.get("OPENLINX_TEST_WINDOWS_PATH") != "1":
+        pytest.skip("user PATH writes require a disposable Windows account")
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    env = {**windows_install, "WHEEL": str(wheel)}
+    tools = Path(env["USERPROFILE"]) / ".local/bin"
+    assert str(tools) not in env["PATH"].split(os.pathsep)
+    result = _run_block(
+        powershell,
+        env,
+        "-NoSkill -Package $env:WHEEL",
+        before_script=(
+            "$machine = [Environment]::GetEnvironmentVariable('Path', 'Machine'); "
+            "$user = [Environment]::GetEnvironmentVariable('Path', 'User'); "
+            "if (($user -split ';') -contains $env:UV_TOOL_BIN_DIR) { exit 91 }"
+        ),
+        after_script=(
+            "$updated = [Environment]::GetEnvironmentVariable('Path', 'User'); "
+            "if ($machine -cne [Environment]::GetEnvironmentVariable('Path', 'Machine')) "
+            "{ exit 92 }; "
+            "foreach ($entry in $user -split ';') { "
+            "if ($entry -and ($updated -split ';') -notcontains $entry) { exit 93 } }; "
+            "foreach ($entry in $updated -split ';') { "
+            "if ($entry -eq $env:UV_TOOL_BIN_DIR) { Write-Output ('added: ' + $entry) } }"
+        ),
+        timeout=90,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    lines = result.stdout.splitlines()
+    assert f'$env:Path = "{tools};$env:Path"' in lines
+    assert lines.count(f"added: {tools}") == 1
+    _check_installed_cli(env, "OpenLinx 0.1.0rc1")
+
+
 def _check_installed_cli(env: dict[str, str], expected: str) -> None:
     installed = subprocess.run(
         [Path(env["UV_TOOL_BIN_DIR"]) / "linx.exe", "--version"],
