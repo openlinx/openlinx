@@ -284,6 +284,55 @@ def test_powershell_help(powershell: str, profile: dict[str, str]) -> None:
     assert _profile_tree(home) == before
 
 
+@pytest.mark.parametrize("variable", ["UV_INSTALL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR"])
+def test_windows_rejects_writes_outside_the_profile(
+    powershell: str,
+    profile: dict[str, str],
+    profile_with_uv: dict[str, str],
+    tmp_path: Path,
+    variable: str,
+) -> None:
+    home = Path(profile["USERPROFILE"])
+    outside = tmp_path / "Test User Other"
+    outside.mkdir()
+    target = outside / "missing"
+    if variable == "UV_CACHE_DIR":
+        alias = home / "redirect"
+        command = profile["ComSpec"]
+        subprocess.run(
+            f'"{command}" /d /v:off /c mklink /J "%TEST_ALIAS%" "%TEST_TARGET%"',
+            env={**os.environ, "TEST_ALIAS": str(alias), "TEST_TARGET": str(outside)},
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+        target = alias / "missing"
+    env = dict(profile if variable == "UV_INSTALL_DIR" else profile_with_uv)
+    env[variable] = str(target)
+    before = _profile_tree(home)
+    args = ("-File", str(SCRIPT), "-NoSkill", "-NoModifyPath")
+    preview = _run(powershell, env, *args, "-DryRun")
+    assert preview.returncode == 0, (preview.stdout, preview.stderr)
+    assert "https://" not in preview.stdout
+    assert "uv tool install" not in preview.stdout
+    assert variable in preview.stdout
+    assert "profile" in preview.stdout.casefold()
+    assert _profile_tree(home) == before
+
+    result = _run(powershell, env, *args)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "==> Install" not in result.stdout
+    error, hint = result.stderr.splitlines()[-2:]
+    assert re.fullmatch(
+        rf"error: {variable} (?:must stay|must be) inside (?:the|your) user profile\.?", error, re.I
+    )
+    assert re.fullmatch(
+        rf"hint: (?:set|point) {variable} to a directory under %USERPROFILE%\.?", hint, re.I
+    )
+    assert _profile_tree(outside) == {}
+    assert _profile_tree(home) == before
+
+
 def test_uv_missing_on_windows(powershell: str, profile: dict[str, str]) -> None:
     home = Path(profile["USERPROFILE"])
     assert shutil.which("uv.exe", path=profile["PATH"]) is None
@@ -300,8 +349,10 @@ def test_uv_missing_on_windows(powershell: str, profile: dict[str, str]) -> None
     path_step = f'would run: $env:Path = "{directory};$env:Path"'
     assert (
         lines.index(bootstrap)
-        < lines.index(path_step)
         < lines.index("would run: uv tool install --python 3.14 openlinx==0.1.0rc1")
+        < lines.index("would run: uv tool update-shell")
+        < lines.index(path_step)
+        < lines.index("would run: linx --version")
     )
     assert (
         "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12"
@@ -373,8 +424,11 @@ def test_uv_in_user_bin_needs_no_download(
     assert "https://astral.sh/uv/install.ps1" not in result.stdout
     lines = result.stdout.splitlines()
     path_step = f'would run: $env:Path = "{directory};$env:Path"'
-    assert lines.index(path_step) < lines.index(
-        "would run: uv tool install --python 3.14 openlinx==0.1.0rc1"
+    assert (
+        lines.index("would run: uv tool install --python 3.14 openlinx==0.1.0rc1")
+        < lines.index("would run: uv tool update-shell")
+        < lines.index(path_step)
+        < lines.index("would run: linx --version")
     )
     assert _profile_tree(home) == before
 

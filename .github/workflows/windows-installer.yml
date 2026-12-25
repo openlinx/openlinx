@@ -39,11 +39,11 @@ jobs:
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           $env:OPENLINX_TEST_WINDOWS_PATH = '1'
           $env:OPENLINX_TEST_WINDOWS_BOOTSTRAP = '1'
-          uv run --locked pytest tests/install/test_powershell.py -k 'test_windows_uv_too_old' --no-cov -vv --tb=short --durations=4 --junitxml=windows.xml
+          uv run --locked pytest tests/install/test_powershell.py -k 'test_uv_missing_on_windows or test_uv_in_user_bin_needs_no_download or test_windows_rejects_writes_outside_the_profile' --no-cov -vv --tb=short --durations=4 --junitxml=windows.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$tests = Get-Content -Raw windows.xml
           $cases = @($tests.testsuites.testsuite.testcase)
-          if ($cases.Count -lt 2 -or @($cases | Where-Object { $_.skipped }).Count) { throw 'Required cases missing or skipped' }
+          if ($cases.Count -lt 10 -or @($cases | Where-Object { $_.skipped }).Count) { throw 'Required cases missing or skipped' }
           foreach ($hostName in 'windows-5.1', 'windows-7') {
-            if (@($cases | Where-Object { $_.name -like "*$hostName*" }).Count -lt (2 / 2)) { throw "Missing tests for $hostName" }
+            if (@($cases | Where-Object { $_.name -like "*$hostName*" }).Count -lt (10 / 2)) { throw "Missing tests for $hostName" }
           }
