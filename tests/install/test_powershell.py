@@ -15,6 +15,7 @@ from packaging.utils import canonicalize_name
 
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Responses, Site, Status
+from tests.support.installer import skill_calls, watch_skill_install
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/install.ps1"
@@ -1071,16 +1072,7 @@ def test_windows_default_upgrade_then_equal_rerun(
     _check_installed_cli(env, "OpenLinx 0.1.0rc1")
 
 
-@pytest.mark.parametrize("no_skill", [False, True], ids=["yes", "yes-no-skill"])
-def test_windows_preserves_an_existing_skill(
-    powershell: str,
-    windows_install: dict[str, str],
-    uv_bin: Path,
-    wheel: Path,
-    *,
-    no_skill: bool,
-) -> None:
-    env = windows_install
+def _install_codex_skill(env: dict[str, str], uv_bin: Path, wheel: Path) -> Path:
     home = Path(env["USERPROFILE"])
     (home / ".codex").mkdir()
     _seed_cli(env, uv_bin, wheel, "OpenLinx 0.1.0rc1")
@@ -1093,7 +1085,21 @@ def test_windows_preserves_an_existing_skill(
         check=True,
         timeout=15,
     )
-    existing = home / ".agents/skills/openlinx"
+    return home / ".agents/skills/openlinx"
+
+
+@pytest.mark.parametrize("no_skill", [False, True], ids=["yes", "yes-no-skill"])
+def test_windows_preserves_an_existing_skill(
+    powershell: str,
+    windows_install: dict[str, str],
+    uv_bin: Path,
+    wheel: Path,
+    *,
+    no_skill: bool,
+) -> None:
+    env = windows_install
+    home = Path(env["USERPROFILE"])
+    existing = _install_codex_skill(env, uv_bin, wheel)
     entry = existing / "SKILL.md"
     entry.write_bytes(entry.read_bytes() + b"\r\nMy local instructions.\r\n")
     (existing / "empty").mkdir()
@@ -1122,10 +1128,12 @@ def test_windows_preserves_an_existing_skill(
     _check_installed_cli(env, "OpenLinx 0.1.0rc1")
 
 
-def _assert_skill_failure(stderr: str, destination: Path) -> None:
+def _assert_skill_failure(stderr: str, destination: Path, agent: str) -> None:
     error, hint = stderr.splitlines()[-2:]
     assert re.fullmatch(
-        r"error: (?i:(?:Skill installation failed|could not install the Skill) for Claude Code)\.?",
+        r"error: (?i:(?:Skill installation failed|could not install the Skill) for "
+        + re.escape(agent)
+        + r")\.?",
         error,
     ), error
     assert re.fullmatch(
@@ -1134,6 +1142,118 @@ def _assert_skill_failure(stderr: str, destination: Path) -> None:
         + r"\.?",
         hint,
     ), hint
+
+
+def _stage_edited_skill(destination: Path, site: Path) -> dict[Path, bytes | None]:
+    recipe = destination / "references/recipes.md"
+    recipe.write_bytes(recipe.read_bytes() + b"\r\nMy own recipe\r\n")
+    (destination / "empty").mkdir()
+    before = _profile_tree(destination)
+    destination.rename(site / "staged")
+    return before
+
+
+def test_late_skill_conflict_in_powershell(
+    powershell: str, windows_install: dict[str, str], uv_bin: Path, wheel: Path
+) -> None:
+    env = windows_install
+    destination = _install_codex_skill(env, uv_bin, wheel)
+    site = watch_skill_install(env, Path(env["USERPROFILE"]))
+    before = _stage_edited_skill(destination, site)
+    result = _run(
+        powershell,
+        env,
+        "-File",
+        str(SCRIPT),
+        "-Yes",
+        "-NoModifyPath",
+        "-Package",
+        str(wheel),
+        timeout=90,
+    )
+
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert skill_calls(site) == [["skill", "install", "--target", "codex", "--require-missing"]]
+    assert (site / "recipe-at-startup").read_bytes() == before[Path("references/recipes.md")]
+    assert _profile_tree(destination) == before
+    _assert_skill_failure(result.stderr, destination, "Codex")
+    (error,) = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+    assert error["code"] == "skill_install_incomplete", result.stderr
+    assert error["details"]["targets"] == ["codex"]
+
+
+def test_older_cli_rejects_the_skill_flag_in_powershell(
+    powershell: str, windows_install: dict[str, str], legacy_cli_wheel: Path, tmp_path: Path
+) -> None:
+    env = windows_install
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    home = Path(env["USERPROFILE"])
+    (home / ".codex").mkdir()
+    site = watch_skill_install(env, home)
+    result = _run(
+        powershell,
+        env,
+        "-File",
+        str(SCRIPT),
+        "-Yes",
+        "-NoModifyPath",
+        "-Package",
+        str(legacy_cli_wheel),
+        timeout=90,
+    )
+
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert skill_calls(site) == [["skill", "install", "--target", "codex", "--require-missing"]]
+    _assert_skill_failure(result.stderr, home / ".agents/skills/openlinx", "Codex")
+    assert not (home / ".agents").exists()
+    (error,) = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+    assert error["code"] == "usage_error", result.stderr
+    assert re.fullmatch(
+        r"(?:no such|unknown|unrecognized) option:? --require-missing\.?", error["message"], re.I
+    )
+
+
+def test_deferred_codex_skill_in_powershell(
+    powershell: str, windows_install: dict[str, str], wheel: Path, tmp_path: Path
+) -> None:
+    env = windows_install
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    home = Path(env["USERPROFILE"])
+    (home / ".codex").mkdir()
+    (home / ".claude").mkdir()
+    result = subprocess.run(
+        [
+            powershell,
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            SCRIPT,
+            "-NoModifyPath",
+            "-Package",
+            wheel,
+        ],
+        cwd=tmp_path,
+        env=env,
+        input="yes\nyes\n",
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=90,
+        check=False,
+    )
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert [
+        line for line in result.stdout.splitlines() if line.startswith("linx skill install")
+    ] == [
+        "linx skill install --target claude --require-missing",
+        "linx skill install --target codex --require-missing",
+    ]
+    assert "Install the OpenLinx Skill for" not in result.stdout
+    assert not (home / ".agents").exists()
+    assert _profile_tree(home / ".claude") == {}
+    _check_installed_cli(env, "OpenLinx 0.1.0rc1")
 
 
 @pytest.mark.parametrize("skill", ["skip", "blocked", "missing"])
@@ -1188,7 +1308,7 @@ def test_windows_doctor_failure(
         assert parent.read_bytes() == b"keep"
         assert errors[1]["code"] == "skill_install_incomplete"
         assert errors[1]["details"]["targets"] == ["claude"]
-        _assert_skill_failure(result.stderr, parent / "openlinx")
+        _assert_skill_failure(result.stderr, parent / "openlinx", "Claude Code")
     else:
         root = parent / "openlinx"
         assert {

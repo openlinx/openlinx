@@ -25,10 +25,8 @@ def wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture
-def legacy_cli_wheel(
-    offline_install: dict[str, str], tmp_path_factory: pytest.TempPathFactory
-) -> Path:
-    """Build the CLI before --require-missing once the real install fixtures are available."""
+def legacy_cli_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build the CLI before --require-missing after the caller sets up its platform fixtures."""
     scratch = tmp_path_factory.mktemp("legacy-cli")
     tar_path = scratch / "source.tar"
     revision = "4f4f0d26ebb36408030c790a6035c051b7d483a4"
