@@ -278,3 +278,26 @@ def test_uv_missing_on_windows(powershell: str, profile: dict[str, str]) -> None
     assert lines.index(bootstrap) < lines.index(
         "would run: uv tool install --python 3.14 openlinx==0.1.0rc1"
     )
+    assert "Tls12" in bootstrap
+    assert "-ErrorAction Stop" in bootstrap
+    assert "[string]::IsNullOrWhiteSpace" in bootstrap
+    assert "UV_NO_MODIFY_PATH" in bootstrap
+
+
+def test_uv_in_user_bin_needs_no_download(
+    powershell: str, profile: dict[str, str], uv_bin: Path
+) -> None:
+    home = Path(profile["USERPROFILE"])
+    directory = home / ".local/bin"
+    directory.mkdir(parents=True)
+    shutil.copy2(uv_bin / "uv.exe", directory)
+    env = {**profile, "UV_INSTALL_DIR": str(home / "other")}
+    before = _profile_tree(home)
+    result = _run(powershell, env, "-File", str(SCRIPT), "-DryRun")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert "https://astral.sh/uv/install.ps1" not in result.stdout
+    assert (
+        "would run: uv tool install --python 3.14 openlinx==0.1.0rc1" in result.stdout.splitlines()
+    )
+    assert _profile_tree(home) == before

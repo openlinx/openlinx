@@ -12,6 +12,33 @@ $PythonVersion = '3.14'
 $OpenLinxVersion = '0.1.0rc1'
 $usage = 'usage: install.ps1 [-Yes] [-NoSkill] [-Package <spec>] [-NoModifyPath] [-DryRun] [-Help]'
 
+function Find-Uv {
+    $directories = @($env:PATH -split ';') + @(
+        $env:UV_INSTALL_DIR, $env:XDG_BIN_HOME, "$env:USERPROFILE\.local\bin"
+    )
+    foreach ($directory in $directories) {
+        if (-not $directory) { continue }
+        $file = [IO.Path]::Combine($directory.Trim('"'), 'uv.exe')
+        if ([IO.File]::Exists($file)) { return [IO.Path]::GetFullPath($file) }
+    }
+}
+
+# Keep TLS policy, uv settings and any exit in Astral's script in a child.
+$child = if ($PSVersionTable.PSVersion.Major -eq 5) { 'powershell.exe' } else { 'pwsh.exe' }
+$bootstrap = {
+    Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop;
+    $env:UV_NO_MODIFY_PATH = '1';
+    $request = @{};
+    if ($PSVersionTable.PSVersion.Major -eq 5) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    } else {
+        $request.SslProtocol = 'Tls12'
+    };
+    $s = Invoke-RestMethod @request -ErrorAction Stop https://astral.sh/uv/install.ps1;
+    if ([string]::IsNullOrWhiteSpace($s)) { throw 'Empty uv installer' };
+    & ([scriptblock]::Create($s))
+}
+
 if ($args.Count -gt 0) {
     [Console]::Error.WriteLine("error: unknown option: $($args[0])")
     [Console]::Error.WriteLine('hint: run with -Help for available options')
@@ -31,7 +58,12 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
 '@)
     $status = 0
 } elseif ($DryRun) {
-    Write-Output "would run: uv tool install --python $PythonVersion openlinx==$OpenLinxVersion"
+    if (-not (Find-Uv)) {
+        $body = $bootstrap.ToString().Trim() -replace '\r?\n\s*', ' '
+        'would run: & "$PSHOME\' + $child +
+            '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command { ' + $body + ' }'
+    }
+    "would run: uv tool install --python $PythonVersion openlinx==$OpenLinxVersion"
     $status = 0
 } else {
     [Console]::Error.WriteLine('error: Windows installation is not available in this build')
