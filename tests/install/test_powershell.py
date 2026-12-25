@@ -779,6 +779,76 @@ def test_windows_codex_hint_when_uv_cannot_resolve_dependencies(
     )
 
 
+def _startup_files(env: dict[str, str]) -> dict[Path, bytes | None]:
+    home = Path(env["USERPROFILE"])
+    paths = {home / name for name in (".profile", ".bash_profile", ".bashrc", ".zshrc")}
+    # Windows can resolve Documents independently of the temporary USERPROFILE.
+    for shell in ("powershell.exe", "pwsh.exe"):
+        host = shutil.which(shell)
+        assert host is not None
+        result = _run(
+            host,
+            env,
+            "-Command",
+            "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+            "$PROFILE.CurrentUserAllHosts; $PROFILE.CurrentUserCurrentHost",
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        shared, current = result.stdout.splitlines()
+        paths.update((Path(shared), Path(current)))
+    assert all(path.is_absolute() for path in paths)
+    return {path: path.read_bytes() if path.exists() else None for path in paths}
+
+
+def test_windows_bootstrap_respects_the_path_option(
+    powershell: str,
+    windows_install: dict[str, str],
+    uv_bin: Path,
+    wheel: Path,
+    tmp_path: Path,
+) -> None:
+    if os.environ.get("OPENLINX_TEST_WINDOWS_BOOTSTRAP") != "1":
+        pytest.skip("installing uv from Astral requires a disposable Windows account")
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    env = {**windows_install, "WHEEL": str(wheel)}
+    home = Path(env["USERPROFILE"])
+    directory = home / "uv bin"
+    env["UV_INSTALL_DIR"] = str(directory)
+    paths = env["PATH"].split(os.pathsep)
+    paths.remove(str(uv_bin))
+    env["PATH"] = os.pathsep.join(paths)
+    assert shutil.which("uv.exe", path=env["PATH"]) is None
+    assert not (directory / "uv.exe").exists()
+    assert not (home / ".local/bin/uv.exe").exists()
+    assert "XDG_BIN_HOME" not in env
+    (home / ".profile").write_bytes(b"# existing profile\r\n")
+    before = _startup_files(env)
+    result = _run_block(
+        powershell,
+        env,
+        "-NoModifyPath -NoSkill -Package $env:WHEEL",
+        before_script=(
+            "$pathBefore = $env:Path; "
+            "$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); "
+            "$userBefore = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')"
+        ),
+        after_script=(
+            "if ($pathBefore -cne $env:Path) { exit 91 }; "
+            "if ($userBefore -cne $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')) "
+            "{ exit 92 }"
+        ),
+        timeout=120,
+    )
+    assert _startup_files(env) == before
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    installed = subprocess.run(
+        [directory / "uv.exe", "--version"], env=env, capture_output=True, check=True, timeout=15
+    )
+    assert installed.stdout.startswith(b"uv ")
+    assert f'$env:Path = "{env["UV_TOOL_BIN_DIR"]};$env:Path"' in result.stdout.splitlines()
+    _check_installed_cli(env, "OpenLinx 0.1.0rc1")
+
+
 def test_windows_user_path(
     powershell: str, windows_install: dict[str, str], wheel: Path, tmp_path: Path
 ) -> None:
@@ -996,6 +1066,55 @@ def test_windows_default_upgrade_then_equal_rerun(
     assert rerun.returncode == 0, (rerun.stdout, rerun.stderr)
     assert "linx is already up to date" in rerun.stdout.splitlines()
     assert receipt.stat().st_mtime_ns == before
+    _check_installed_cli(env, "OpenLinx 0.1.0rc1")
+
+
+@pytest.mark.parametrize("no_skill", [False, True], ids=["yes", "yes-no-skill"])
+def test_windows_preserves_an_existing_skill(
+    powershell: str,
+    windows_install: dict[str, str],
+    uv_bin: Path,
+    wheel: Path,
+    *,
+    no_skill: bool,
+) -> None:
+    env = windows_install
+    home = Path(env["USERPROFILE"])
+    (home / ".codex").mkdir()
+    _seed_cli(env, uv_bin, wheel, "OpenLinx 0.1.0rc1")
+    launcher = Path(env["UV_TOOL_BIN_DIR"]) / "linx.exe"
+    subprocess.run(
+        [launcher, "skill", "install", "--target", "codex", "--require-missing"],
+        cwd=home.parent,
+        env=env,
+        capture_output=True,
+        check=True,
+        timeout=15,
+    )
+    existing = home / ".agents/skills/openlinx"
+    entry = existing / "SKILL.md"
+    entry.write_bytes(entry.read_bytes() + b"\r\nMy local instructions.\r\n")
+    (existing / "empty").mkdir()
+    before = _profile_tree(home / ".agents")
+    # A missing destination makes dropping -NoSkill observable.
+    claude = home / ".claude"
+    if no_skill:
+        claude.mkdir()
+
+    options = ["-Yes", "-NoModifyPath", "-Package", str(wheel)]
+    if no_skill:
+        options.append("-NoSkill")
+    result = _run(powershell, env, "-File", str(SCRIPT), *options, timeout=90)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert _profile_tree(home / ".agents") == before
+    assert _skill_lines(result.stdout) == []
+    assert not any(
+        line.startswith(("==> Install the OpenLinx Skill", "Install the OpenLinx Skill"))
+        for line in result.stdout.splitlines()
+    ), result.stdout
+    if no_skill:
+        assert _profile_tree(claude) == {}
     _check_installed_cli(env, "OpenLinx 0.1.0rc1")
 
 

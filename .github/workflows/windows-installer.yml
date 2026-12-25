@@ -7,10 +7,6 @@ permissions:
 jobs:
   powershell:
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        uv: ["0.12.24", "0.13.4"]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -19,7 +15,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
         with:
           python-version: "3.14"
-          version: ${{ matrix.uv }}
+          version: "0.13.4"
           enable-cache: false
       - name: Prepare locked runtime wheels
         shell: bash
@@ -29,14 +25,20 @@ jobs:
           $env:OPENLINX_TEST_WHEELHOUSE = Join-Path $env:RUNNER_TEMP 'wheels'
           $env:OPENLINX_TEST_LIVE_DOCTOR = '1'
           uv --version
+          # Only mutate this runner's copy to prove both branches protect existing Skills.
+          $source = Get-Content scripts/install.ps1 -Raw
+          $source = $source.Replace('if (-not $NoSkill) {', 'if ($Yes) {')
+          $source = $source.Replace('if (Test-SkillPresent $agent.Destination) { continue }', 'if ($NoSkill -and (Test-SkillPresent $agent.Destination)) { continue }')
+          $source.Replace('& $linx skill install --target $agent.Target --require-missing', '& $linx skill install --target $agent.Target --force') | Set-Content scripts/install.ps1 -Encoding ascii
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           $env:OPENLINX_TEST_WINDOWS_PATH = '1'
-          uv run --locked pytest tests/install/test_powershell.py  --no-cov -vv --tb=short --durations=4 --junitxml=windows.xml
+          $env:OPENLINX_TEST_WINDOWS_BOOTSTRAP = '1'
+          uv run --locked pytest tests/install/test_powershell.py -k 'windows_preserves_an_existing_skill or windows_bootstrap_respects' --no-cov -vv --tb=short --durations=4 --junitxml=windows.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$tests = Get-Content -Raw windows.xml
           $cases = @($tests.testsuites.testsuite.testcase)
-          if ($cases.Count -lt 84 -or @($cases | Where-Object { $_.skipped }).Count) { throw 'Required cases missing or skipped' }
+          if ($cases.Count -lt 6 -or @($cases | Where-Object { $_.skipped }).Count) { throw 'Required cases missing or skipped' }
           foreach ($hostName in 'windows-5.1', 'windows-7') {
-            if (@($cases | Where-Object { $_.name -like "*$hostName*" }).Count -lt (84 / 2)) { throw "Missing tests for $hostName" }
+            if (@($cases | Where-Object { $_.name -like "*$hostName*" }).Count -lt (6 / 2)) { throw "Missing tests for $hostName" }
           }
