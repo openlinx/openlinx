@@ -186,8 +186,7 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         Show-SkillPlan
     }
     $status = 0
-} elseif (-not $NoSkill -or -not $NoModifyPath -or $Package -notlike '*.whl' -or
-          -not (Test-OpenLinxPackage $Package)) {
+} elseif ($Package -notlike '*.whl') {
     [Console]::Error.WriteLine('error: this build only installs local OpenLinx wheels')
     [Console]::Error.WriteLine('hint: use -NoSkill -NoModifyPath -Package <path-to-openlinx-wheel>')
     $status = 1
@@ -200,6 +199,11 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         $hint = 'check the wheel path supplied to -Package'
         $wheel = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Package)
         if (-not [IO.File]::Exists($wheel)) { throw "wheel not found: $Package" }
+        if (-not (Test-OpenLinxPackage $Package)) { throw 'expected a local OpenLinx wheel' }
+        if (-not $NoSkill -or -not $NoModifyPath) {
+            $hint = 'use -NoSkill -NoModifyPath to install a local wheel'
+            throw 'this build cannot install Skills or update the user PATH'
+        }
         $expected = [IO.Path]::GetFileName($wheel).Split('-')[1]
 
         '==> Check uv'
