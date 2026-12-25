@@ -140,7 +140,8 @@ if ($args.Count -gt 0) {
     [Console]::Out.WriteLine($usage)
     [Console]::Out.WriteLine(@'
 Preview with -DryRun. To install a local wheel with uv 0.9.0 or later, use:
-  .\install.ps1 -NoSkill -NoModifyPath -Package <path-to-openlinx-wheel>
+  .\install.ps1 -NoSkill -Package <path-to-openlinx-wheel>
+Use -NoModifyPath to leave the user PATH unchanged.
 Replace -NoSkill with -Yes to install missing Skills for detected agents.
 Other installation modes are still under development.
 
@@ -224,9 +225,9 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
             throw "wheel not found: $Package"
         }
         if (-not (Test-OpenLinxPackage $Package)) { throw 'expected a local OpenLinx wheel' }
-        if (-not $NoModifyPath -or (-not $NoSkill -and -not $Yes)) {
-            $hint = 'use -NoModifyPath and either -NoSkill or -Yes to install a local wheel'
-            throw 'this build requires an explicit Skill choice and no user PATH update'
+        if (-not $NoSkill -and -not $Yes) {
+            $hint = 'use either -NoSkill or -Yes to install a local wheel'
+            throw 'this build requires an explicit Skill choice'
         }
         $expected = [IO.Path]::GetFileName($wheel).Split('-')[1]
 
@@ -251,7 +252,14 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         if ($LASTEXITCODE -ne 0) { throw 'OpenLinx installation failed' }
 
         '==> Check PATH'
-        if (-not (Test-OnPath $toolBin)) { Show-PathCommand $toolBin }
+        if (-not (Test-OnPath $toolBin)) {
+            if (-not $NoModifyPath) {
+                $hint = 'check your user PATH or retry with -NoModifyPath'
+                & $uv tool update-shell
+                if ($LASTEXITCODE -ne 0) { throw 'user PATH update failed' }
+            }
+            Show-PathCommand $toolBin
+        }
 
         '==> Verify the CLI'
         $linx = [IO.Path]::Combine($toolBin, 'linx.exe')
