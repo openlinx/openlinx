@@ -1,0 +1,26 @@
+name: Windows installer scenarios
+on:
+  push:
+    branches: [ci/windows-installer]
+permissions:
+  contents: read
+jobs:
+  powershell:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+        with:
+          python-version: "3.14"
+          version: "0.13.4"
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Exercise Windows PowerShell 5.1 and PowerShell 7
+        run: |
+          powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short
