@@ -209,8 +209,10 @@ if ($args.Count -gt 0) {
 } elseif ($Help) {
     [Console]::Out.WriteLine($usage)
     [Console]::Out.WriteLine(@'
-Preview with -DryRun. To install a local wheel with uv 0.9.0 or later, use:
+Preview with -DryRun. To install a local wheel, use:
   .\install.ps1 -NoSkill -Package <path-to-openlinx-wheel>
+If uv is missing, the script downloads it from Astral. Existing uv must be 0.9.0 or later.
+Omit -Package to keep an equal or newer CLI. Use -Package openlinx==<version> to reinstall.
 Use -NoModifyPath to leave the user PATH unchanged.
 Replace -NoSkill with -Yes to install missing Skills for detected agents.
 Other installation modes are still under development.
@@ -316,9 +318,16 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         }
 
         '==> Check uv'
-        $hint = 'install uv 0.9.0 or later and run the installer again'
         $uv = Find-Uv
-        if (-not $uv) { throw 'uv not found' }
+        if (-not $uv) {
+            '==> Install uv'
+            $hint = Get-InstallHint 'install uv from https://astral.sh/uv and run the installer again'
+            & "$PSHOME\$child" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $bootstrap
+            if ($LASTEXITCODE -ne 0) { throw 'uv installation failed' }
+            $uv = Find-Uv
+            if (-not $uv) { throw 'cannot find uv after installation' }
+        }
+        $hint = 'install uv 0.9.0 or later and run the installer again'
         $info = & $uv --version
         if ($LASTEXITCODE -ne 0 -or $info -notmatch '^uv (\d+\.\d+\.\d+)(?: |$)') {
             throw 'cannot read uv version'
@@ -354,6 +363,10 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         }
 
         '==> Check PATH'
+        $directory = [IO.Path]::GetDirectoryName($uv)
+        if ($directory -ne $toolBin -and -not (Test-OnPath $directory)) {
+            Show-PathCommand $directory
+        }
         if (-not (Test-OnPath $toolBin)) {
             if (-not $NoModifyPath) {
                 $hint = 'check your user PATH or retry with -NoModifyPath'

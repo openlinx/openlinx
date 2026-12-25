@@ -25,20 +25,25 @@ jobs:
           $env:OPENLINX_TEST_WHEELHOUSE = Join-Path $env:RUNNER_TEMP 'wheels'
           $env:OPENLINX_TEST_LIVE_DOCTOR = '1'
           uv --version
-          # Only mutate this runner's copy to prove both branches protect existing Skills.
-          $source = Get-Content scripts/install.ps1 -Raw
-          $source = $source.Replace('if (-not $NoSkill) {', 'if ($Yes) {')
-          $source = $source.Replace('if (Test-SkillPresent $agent.Destination) { continue }', 'if ($NoSkill -and (Test-SkillPresent $agent.Destination)) { continue }')
-          $source.Replace('& $linx skill install --target $agent.Target --require-missing', '& $linx skill install --target $agent.Target --force') | Set-Content scripts/install.ps1 -Encoding ascii
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           $env:OPENLINX_TEST_WINDOWS_PATH = '1'
           $env:OPENLINX_TEST_WINDOWS_BOOTSTRAP = '1'
-          uv run --locked pytest tests/install/test_powershell.py -k '(windows_preserves_an_existing_skill and yes-no-skill) or windows_bootstrap_respects' --no-cov -vv --tb=short --durations=4 --junitxml=windows.xml
+          uv run --locked pytest tests/install/test_powershell.py -k 'windows_preserves_an_existing_skill or windows_bootstrap_respects or uv_bootstrap_reports_child_status or powershell_help or uv_missing_on_windows' --no-cov -vv --tb=short --durations=4 --junitxml=windows.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$tests = Get-Content -Raw windows.xml
           $cases = @($tests.testsuites.testsuite.testcase)
-          if ($cases.Count -lt 4 -or @($cases | Where-Object { $_.skipped }).Count) { throw 'Required cases missing or skipped' }
+          if ($cases.Count -lt 12 -or @($cases | Where-Object { $_.skipped }).Count) { throw 'Required cases missing or skipped' }
           foreach ($hostName in 'windows-5.1', 'windows-7') {
-            if (@($cases | Where-Object { $_.name -like "*$hostName*" }).Count -lt (4 / 2)) { throw "Missing tests for $hostName" }
+            if (@($cases | Where-Object { $_.name -like "*$hostName*" }).Count -lt (12 / 2)) { throw "Missing tests for $hostName" }
+          }
+      - name: Check the PowerShell installer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Repository PSGallery -Force
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
+          $issues = @(Invoke-ScriptAnalyzer -Path scripts/install.ps1)
+          if ($issues) {
+            $issues | Format-Table -AutoSize | Out-Host
+            throw 'PSScriptAnalyzer reported diagnostics'
           }
