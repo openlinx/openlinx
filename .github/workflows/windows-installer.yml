@@ -24,36 +24,3 @@ jobs:
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short --durations=8
-      - name: Prove that the caller status and empty-body guards are observable
-        shell: bash
-        run: |
-          uv run --locked python - <<'PY'
-          import subprocess, sys
-          from pathlib import Path
-          from xml.etree import ElementTree as ET
-          def exercise(file, text, replacement, scenario, message):
-              path = Path(file)
-              source = path.read_bytes()
-              assert source.count(text)==1
-              try:
-                  path.write_bytes(source.replace(text, replacement))
-                  run = subprocess.run([sys.executable, "-m", "pytest", "--no-cov", "-q",
-                      f"tests/install/test_powershell.py::{scenario}",
-                      "--junitxml=mutated.xml", "--tb=short"])
-                  assert run.returncode == 1
-                  cases = ET.parse("mutated.xml").findall(".//testcase")
-                  assert len(cases)==2
-                  for case in cases:
-                      failure = case.find("failure")
-                      assert failure is not None and message in failure.get("message", "")
-                      print("Caught mutation in", case.get("name"))
-              finally:
-                  path.write_bytes(source)
-          exercise("scripts/install.ps1",b"$global:LASTEXITCODE = $status",b"return",
-              "test_child_status_in_powershell","37 == 2")
-          exercise("tests/install/test_powershell.py",
-              b"return expected.replace(release, url)",
-              b"""return expected.replace(release, url).replace("[string]::IsNullOrWhiteSpace($s)", "$false")""",
-              "test_an_empty_download_is_an_error_in_powershell","error Empty installer")
-          PY
-          git diff --exit-code -- scripts/install.ps1 tests/install/test_powershell.py

@@ -232,3 +232,31 @@ def test_an_empty_download_is_an_error_in_powershell(
     _assert_rejected_download(
         powershell, profile, fixture_site, tmp_path, empty, "error Empty installer"
     )
+
+
+def test_powershell_help(powershell: str, profile: dict[str, str]) -> None:
+    home = Path(profile["USERPROFILE"])
+    before = _profile_tree(home)
+    result = _run(powershell, profile, "-File", str(SCRIPT), "-Help")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    for literal in (
+        "usage:",
+        "-Yes",
+        "-NoSkill",
+        "-Package",
+        "-NoModifyPath",
+        "-DryRun",
+        "-Help",
+        "uv tool uninstall openlinx",
+        r"%USERPROFILE%\.claude\skills\openlinx",
+        r"%USERPROFILE%\.agents\skills\openlinx",
+        "https://docs.astral.sh/uv/getting-started/installation/#uninstallation",
+    ):
+        assert literal in result.stdout
+    assert re.search(r"(?i)(?:delete|remove) .*project copies", result.stdout)
+    (data,) = (line for line in result.stdout.splitlines() if "Crawl" in line)
+    assert r"%USERPROFILE%\.openlinx" in data
+    assert "project .openlinx" in data
+    assert re.search(r"\b(stays?|remains?|is kept|is preserved) until you (delete|remove)\b", data)
+    assert _profile_tree(home) == before
