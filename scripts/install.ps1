@@ -32,7 +32,7 @@ function Test-OnPath([string]$Directory) {
 }
 
 function Show-PathCommand([string]$Directory) {
-    $quoted = $Directory.Replace('`', '``').Replace('$', '`$').Replace('"', '`"')
+    $quoted = $Directory.Replace('`', '``').Replace('$', '`$') -replace '(["\u201c-\u201e])', '`$1'
     'would run: $env:Path = "' + $quoted + ';$env:Path"'
 }
 
@@ -109,6 +109,12 @@ $bootstrap = {
 if ($args.Count -gt 0) {
     [Console]::Error.WriteLine("error: unknown option: $($args[0])")
     [Console]::Error.WriteLine('hint: run with -Help for available options')
+    [Console]::Error.WriteLine($usage)
+    $status = 2
+} elseif ($PSBoundParameters.ContainsKey('Package') -and
+          ([string]::IsNullOrWhiteSpace($Package) -or $Package.StartsWith('-'))) {
+    [Console]::Error.WriteLine('error: -Package requires a wheel path or a pinned version')
+    [Console]::Error.WriteLine('hint: start a relative path with ./ if it begins with a dash')
     [Console]::Error.WriteLine($usage)
     $status = 2
 } elseif ($Help) {
