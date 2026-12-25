@@ -24,6 +24,8 @@ source checkout and CI fixtures. The final candidate requires its own evidence.
 
 Start with [installer tasks](../openspec/changes/100-add-installers/tasks.md).
 Groups 1 and 2 have merged. The remaining 50 of 91 tasks span five groups.
+See [Installer architecture](installer-architecture.md) for the boundaries
+between shell scripts, uv, the CLI and the release workflow.
 
 1. **Windows (100.3).** Exercise the same installation in Windows PowerShell
    5.1 and PowerShell 7. Check the caller's session, profile, PATH and existing
