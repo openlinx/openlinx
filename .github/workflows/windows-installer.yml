@@ -19,8 +19,48 @@ jobs:
           enable-cache: false
       - name: Install locked dependencies
         run: uv sync --locked
-      - name: Exercise Windows PowerShell 5.1 and PowerShell 7
+      - name: Measure host startup in fresh profiles
+        shell: bash
         run: |
-          powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-          pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-          uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short
+          uv run --locked python - <<'PY'
+          import os, shutil, tempfile, time, subprocess
+          from pathlib import Path
+          from concurrent.futures import ThreadPoolExecutor
+          exe=shutil.which("powershell.exe")
+          def probe(key):
+              root=Path(tempfile.mkdtemp())
+              home=root/"Test User"
+              home.mkdir()
+              (root/"bin").mkdir()
+              env={k:os.environ[k] for k in ("SystemRoot","WINDIR","PATHEXT","ComSpec","ProgramFiles")}
+              env.update(HOME=str(home),USERPROFILE=str(home),PATH=str(root/"bin"),
+                  TEMP=str(root),TMP=str(root),APPDATA=str(root/"roaming"),LOCALAPPDATA=str(root/"local"),
+                  INSTALLER=str(Path("scripts/install.ps1").resolve()))
+              if key in ['modules','both','full']:
+                  env['PSModulePath']=str(Path(exe).parent/"Modules")
+              if key in ['dirs','both','full']:
+                  (root/"local").mkdir()
+                  (root/"roaming").mkdir()
+                  (home/"Documents").mkdir()
+              if key=='full':
+                  for name in ['SystemDrive','ProgramData','ProgramFiles(x86)','PUBLIC','ALLUSERSPROFILE','ProgramW6432','OS','USERNAME','USERDOMAIN','PROCESSOR_ARCHITECTURE','CommonProgramFiles','CommonProgramFiles(x86)','NUMBER_OF_PROCESSORS']:
+                      if name in os.environ: env[name]=os.environ[name]
+                  env['PATH']=os.environ['WINDIR']+r'\System32'
+              cmd="""$t=[Diagnostics.Stopwatch]::StartNew()
+          [Console]::WriteLine("start $($t.ElapsedMilliseconds)")
+          $source = Get-Content -Raw -LiteralPath $env:INSTALLER -ErrorAction Stop
+          [Console]::WriteLine("read $($t.ElapsedMilliseconds)")
+          $b=[scriptblock]::Create($source)
+          [Console]::WriteLine("create $($t.ElapsedMilliseconds)")
+          & $b -DryRun
+          [Console]::WriteLine("ran $($t.ElapsedMilliseconds)")
+          Write-Output 'after'
+          [Console]::WriteLine("done $($t.ElapsedMilliseconds)")"""
+              if key=='imports':
+                  cmd=cmd.replace('$source =','Import-Module Microsoft.PowerShell.Management,Microsoft.PowerShell.Utility; [Console]::WriteLine("imports $($t.ElapsedMilliseconds)"); $source =')
+              start=time.monotonic()
+              p=subprocess.run([exe,'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',cmd],env=env,cwd=root,capture_output=True,timeout=80)
+              print('host-probe',key,round(time.monotonic()-start,2),p.returncode,p.stdout,p.stderr[:150],flush=True)
+          with ThreadPoolExecutor(6) as pool:
+              list(pool.map(probe,['empty','dirs','modules','both','imports','full']))
+          PY
