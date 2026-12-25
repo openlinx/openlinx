@@ -54,6 +54,13 @@ function Format-PackageArgument([string]$Spec) {
     return "'$literal'"
 }
 
+function Get-InstallHint([string]$Advice) {
+    if ($env:CODEX_SANDBOX_NETWORK_DISABLED -eq '1') {
+        return "$Advice. For downloads, approve network access in Codex or set network_access = true"
+    }
+    return $Advice
+}
+
 function Test-AgentPresent([string]$Name) {
     if ([IO.Directory]::Exists("$env:USERPROFILE\.$Name")) { return $true }
     # Get-Command can stall on a missing command in a fresh Windows PowerShell profile.
@@ -212,7 +219,10 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
         $hint = 'check the wheel path supplied to -Package'
         $wheel = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Package)
-        if (-not [IO.File]::Exists($wheel)) { throw "wheel not found: $Package" }
+        if (-not [IO.File]::Exists($wheel)) {
+            $hint = Get-InstallHint $hint
+            throw "wheel not found: $Package"
+        }
         if (-not (Test-OpenLinxPackage $Package)) { throw 'expected a local OpenLinx wheel' }
         if (-not $NoModifyPath -or (-not $NoSkill -and -not $Yes)) {
             $hint = 'use -NoModifyPath and either -NoSkill or -Yes to install a local wheel'
@@ -236,7 +246,7 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         }
 
         '==> Install OpenLinx'
-        $hint = "check the package and Python $PythonVersion"
+        $hint = Get-InstallHint "check the package and Python $PythonVersion"
         & $uv tool install --python $PythonVersion --reinstall $wheel
         if ($LASTEXITCODE -ne 0) { throw 'OpenLinx installation failed' }
 

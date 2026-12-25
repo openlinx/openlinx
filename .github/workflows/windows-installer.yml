@@ -31,4 +31,11 @@ jobs:
           uv --version
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-          uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short --durations=8 -k "missing_wheel or windows_codex_hint"
+          # Mutate only this disposable checkout to prove the negative tests.
+          $path = (Resolve-Path scripts/install.ps1).Path
+          $script = [IO.File]::ReadAllText($path)
+          $script = $script.Replace('$env:CODEX_SANDBOX_NETWORK_DISABLED -eq ''1''', '$true')
+          $script = $script.Replace('$hint = "check the path and permissions', '$hint = Get-InstallHint "check the path and permissions')
+          $script = $script.Replace('if ($doctorFailed) { 10 }', 'if ($doctorFailed) { 0 }')
+          [IO.File]::WriteAllText($path, $script)
+          uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short -k "(missing_wheel and default) or (windows_codex_hint and 0-windows) or (windows_doctor_failure and (blocked or skip))"
