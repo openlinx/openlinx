@@ -88,7 +88,6 @@ def powershell(shell: str, version: str, profile: dict[str, str]) -> str:
     host = _run(executable, profile, "-Command", "$PSVersionTable.PSVersion.ToString()")
     assert host.returncode == 0, host.stderr
     assert host.stdout.strip().startswith(version), host.stdout
-
     return executable
 
 
@@ -108,6 +107,9 @@ def _run_block(
 ) -> subprocess.CompletedProcess[str]:
     env = {**profile, "INSTALLER": str(SCRIPT)}
     command = (
+        # A fresh Windows PowerShell profile can spend a minute discovering Get-Content.
+        "Import-Module Microsoft.PowerShell.Management,Microsoft.PowerShell.Utility "
+        "-ErrorAction Stop; "
         "$global:LASTEXITCODE = 37; "
         "$source = Get-Content -Raw -LiteralPath $env:INSTALLER -ErrorAction Stop; "
         f"& ([scriptblock]::Create($source)) {option}; "
