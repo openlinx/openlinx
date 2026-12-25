@@ -115,7 +115,12 @@ def test_unknown_option_in_powershell(powershell: str, profile: dict[str, str]) 
 
 
 def _run_block(
-    powershell: str, profile: dict[str, str], option: str, after_script: str = ""
+    powershell: str,
+    profile: dict[str, str],
+    option: str,
+    after_script: str = "",
+    *,
+    before_script: str = "",
 ) -> subprocess.CompletedProcess[str]:
     env = {**profile, "INSTALLER": str(SCRIPT)}
     command = (
@@ -124,8 +129,10 @@ def _run_block(
         "-ErrorAction Stop; "
         "$global:LASTEXITCODE = 37; "
         "$source = Get-Content -Raw -LiteralPath $env:INSTALLER -ErrorAction Stop; "
-        f"& ([scriptblock]::Create($source)) {option}; "
     )
+    if before_script:
+        command += f"{before_script}; "
+    command += f"& ([scriptblock]::Create($source)) {option}; "
     if after_script:
         command += f"{after_script}; "
     return _run(powershell, env, "-Command", command + "exit $LASTEXITCODE")
@@ -416,3 +423,78 @@ def test_plan_with_no_agents_shows_the_command_for_later(
     assert re.fullmatch(
         r"would run: Write-Output '[^']*linx skill install --require-missing'", hint
     )
+
+
+def test_pinned_windows_plan(powershell: str, profile_with_uv: dict[str, str]) -> None:
+    env = profile_with_uv
+    result = _run(powershell, env, "-File", str(SCRIPT), "-DryRun")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout.splitlines()[:5] == [
+        "would run: uv tool install --python 3.14 openlinx==0.1.0rc1",
+        "would run: uv tool update-shell",
+        f'would run: $env:Path = "{env["UV_TOOL_BIN_DIR"]};$env:Path"',
+        "would run: linx --version",
+        "would run: linx doctor --format table",
+    ]
+
+
+def test_windows_dry_run_preserves_the_profile(
+    powershell: str, profile_with_uv: dict[str, str]
+) -> None:
+    home = Path(profile_with_uv["USERPROFILE"])
+    (home / ".claude").mkdir()
+    cache = Path(profile_with_uv["UV_CACHE_DIR"])
+    assert not cache.exists()
+    before = _profile_tree(home)
+    result = _run_block(
+        powershell,
+        profile_with_uv,
+        "-DryRun -Yes",
+        before_script=(
+            "$processPath = $env:Path; "
+            "$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')"
+        ),
+        after_script=(
+            "if ($processPath -cne $env:Path) { exit 91 }; "
+            "if ($userPath -cne [Environment]::GetEnvironmentVariable('Path', 'User')) { exit 92 }"
+        ),
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout.splitlines()[-3:] == [
+        "would run: linx --version",
+        "would run: linx doctor --format table",
+        "would run: linx skill install --target claude --require-missing",
+    ]
+    assert not cache.exists()
+    assert _profile_tree(home) == before
+
+
+def test_no_modify_path_still_plans_the_terminal_command(
+    powershell: str, profile_with_uv: dict[str, str]
+) -> None:
+    folder = Path(profile_with_uv["USERPROFILE"]) / "Custom tools"
+    env = {**profile_with_uv, "UV_TOOL_BIN_DIR": str(folder)}
+    result = _run(powershell, env, "-File", str(SCRIPT), "-DryRun", "-NoModifyPath", "-NoSkill")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout.splitlines() == [
+        "would run: uv tool install --python 3.14 openlinx==0.1.0rc1",
+        f'would run: $env:Path = "{folder};$env:Path"',
+        "would run: linx --version",
+        "would run: linx doctor --format table",
+    ]
+
+
+def test_tool_bin_already_on_path(powershell: str, profile_with_uv: dict[str, str]) -> None:
+    env = profile_with_uv
+    env["PATH"] += os.pathsep + env["UV_TOOL_BIN_DIR"]
+    result = _run(powershell, env, "-File", str(SCRIPT), "-DryRun", "-NoSkill")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout.splitlines() == [
+        "would run: uv tool install --python 3.14 openlinx==0.1.0rc1",
+        "would run: linx --version",
+        "would run: linx doctor --format table",
+    ]
