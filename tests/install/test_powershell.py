@@ -692,3 +692,31 @@ def test_successful_windows_install(
         check=True,
     )
     assert installed.stdout.splitlines() == [expected]
+
+
+def _assert_missing_wheel(stderr: str, wheel: Path) -> None:
+    pair = re.search(r"^error: (.+)\nhint: (.+)$", stderr, re.MULTILINE)
+    assert pair, stderr
+    reason, _, path = pair[1].partition(": ")
+    assert re.fullmatch(r"wheel not found|missing wheel|wheel does not exist", reason, re.I)
+    assert path == str(wheel)
+    assert re.fullmatch(
+        r"(?:check|verify) the (?:wheel )?path (?:supplied to|given to|in) -Package\.?",
+        pair[2],
+        re.I,
+    )
+
+
+def test_windows_install_fails_for_a_missing_wheel(
+    powershell: str, profile_with_uv: dict[str, str], tmp_path: Path
+) -> None:
+    missing = tmp_path / "missing.whl"
+    assert not missing.exists()
+    home = Path(profile_with_uv["USERPROFILE"])
+    before = _profile_tree(home)
+    result = _run(
+        powershell, profile_with_uv, "-File", str(SCRIPT), "-NoSkill", "-Package", str(missing)
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    _assert_missing_wheel(result.stderr, missing)
+    assert _profile_tree(home) == before
