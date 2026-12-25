@@ -24,32 +24,32 @@ jobs:
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short --durations=8
-      - name: Prove that a local uv installation has priority over a download
+      - name: Run the printed uv bootstrap command against a local probe
         shell: bash
         run: |
-          uv run --locked python - <<'PY'
-          import subprocess, sys
-          from pathlib import Path
-          from xml.etree import ElementTree as ET
-          def exercise(file, text, replacement, scenario, message):
-              path = Path(file)
-              source = path.read_bytes()
-              assert source.count(text)==1
-              try:
-                  path.write_bytes(source.replace(text, replacement))
-                  run = subprocess.run([sys.executable, "-m", "pytest", "--no-cov", "-q",
-                      f"tests/install/test_powershell.py::{scenario}",
-                      "--junitxml=mutated.xml", "--tb=short"])
-                  assert run.returncode == 1
-                  cases = ET.parse("mutated.xml").findall(".//testcase")
-                  assert len(cases)==2
-                  for case in cases:
-                      failure = case.find("failure")
-                      assert failure is not None and message in failure.get("message", "")
-                      print("Caught mutation in", case.get("name"))
-              finally:
-                  path.write_bytes(source)
-          exercise("scripts/install.ps1",b"if (-not (Find-Uv))", b"if ($true)",
-              "test_uv_in_user_bin_needs_no_download", "https://astral.sh/uv/install.ps1")
+          cat >> tests/install/test_powershell.py <<'PY'
+
+
+          def test_planned_bootstrap_local(powershell, profile, fixture_site, tmp_path):
+              marker = tmp_path / "ran"
+              env = {**profile, "PROBE_FILE": str(marker)}
+              result = _run(powershell, env, "-File", str(SCRIPT), "-DryRun")
+              assert result.returncode == 0, (result.stdout, result.stderr)
+              command = result.stdout.splitlines()[0].removeprefix("would run: ")
+              url = "https://astral.sh/uv/install.ps1"
+              assert command.count("https://") == 1 and command.count(url) == 1
+              probe = (
+                  "if ($env:UV_NO_MODIFY_PATH -ne '1') { throw 'Incorrect PATH setting' }; "
+                  "if ($PSVersionTable.PSVersion.Major -eq 5 -and "
+                  "[Net.ServicePointManager]::SecurityProtocol -ne 'Tls12') { throw 'Unexpected TLS' }; "
+                  + _PROBE
+              )
+              server = fixture_site(Site(routes={"/uv.ps1": Page(body=probe, content_type=_SCRIPT_TYPE)}))
+              local = command.replace(url, server.url("/uv.ps1"))
+              run = _run(powershell, env, "-Command", local + "; exit $LASTEXITCODE")
+              assert run.returncode == 0, (run.stdout, run.stderr)
+              assert [(r.method, r.path) for r in server.requests] == [("GET", "/uv.ps1")], run
+              assert marker.read_bytes() == b"ran"
           PY
-          git diff --exit-code -- scripts/install.ps1 tests/install/test_powershell.py
+          uv run --locked pytest tests/install/test_powershell.py -k planned_bootstrap_local --no-cov -vv --tb=short
+          git restore -- tests/install/test_powershell.py
