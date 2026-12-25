@@ -261,3 +261,20 @@ def test_powershell_help(powershell: str, profile: dict[str, str]) -> None:
     assert "project .openlinx" in data
     assert re.search(r"\b(stays?|remains?|is kept|is preserved) until you (delete|remove)\b", data)
     assert _profile_tree(home) == before
+
+
+def test_uv_missing_on_windows(powershell: str, profile: dict[str, str]) -> None:
+    home = Path(profile["USERPROFILE"])
+    assert shutil.which("uv.exe", path=profile["PATH"]) is None
+    assert not (home / ".local/bin/uv.exe").exists()
+    before = _profile_tree(home)
+    result = _run(powershell, profile, "-File", str(SCRIPT), "-DryRun")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert _profile_tree(home) == before
+    lines = result.stdout.splitlines()
+    (bootstrap,) = (line for line in lines if "https://astral.sh/uv/install.ps1" in line)
+    assert bootstrap.startswith("would run: ")
+    assert lines.index(bootstrap) < lines.index(
+        "would run: uv tool install --python 3.14 openlinx==0.1.0rc1"
+    )

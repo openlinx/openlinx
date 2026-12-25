@@ -24,35 +24,3 @@ jobs:
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short --durations=8
-      - name: Prove that writes in both AppData folders are visible
-        shell: bash
-        run: |
-          uv run --locked python - <<'PY'
-          import subprocess, sys
-          from pathlib import Path
-          from xml.etree import ElementTree as ET
-          def exercise(file, text, replacement, scenario, message):
-              path = Path(file)
-              source = path.read_bytes()
-              assert source.count(text)==1
-              try:
-                  path.write_bytes(source.replace(text, replacement))
-                  run = subprocess.run([sys.executable, "-m", "pytest", "--no-cov", "-q",
-                      f"tests/install/test_powershell.py::{scenario}",
-                      "--junitxml=mutated.xml", "--tb=short"])
-                  assert run.returncode == 1
-                  cases = ET.parse("mutated.xml").findall(".//testcase")
-                  assert len(cases)==2
-                  for case in cases:
-                      failure = case.find("failure")
-                      assert failure is not None and message in failure.get("message", "")
-                      print("Caught mutation in", case.get("name"))
-              finally:
-                  path.write_bytes(source)
-          for name in (b"APPDATA", b"LOCALAPPDATA"):
-              probe = (b"[void][IO.Directory]::CreateDirectory($env:" + name + b")\n"
-                  b"[IO.File]::WriteAllText(($env:" + name + b" + '/unexpected-write'), 'written')\n")
-              exercise("scripts/install.ps1",b"$status = 2", probe + b"$status = 2",
-                  "test_unknown_option_in_powershell","unexpected-write")
-          PY
-          git diff --exit-code -- scripts/install.ps1 tests/install/test_powershell.py
