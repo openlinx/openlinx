@@ -69,23 +69,34 @@ function Test-AgentPresent([string]$Name) {
     return $false
 }
 
-function Show-SkillPlan {
-    if ($NoSkill) { return }
-    $detected = $false
+function Get-DetectedAgent {
     foreach ($target in 'claude', 'codex') {
         if (-not (Test-AgentPresent $target)) { continue }
-        $detected = $true
-        $agent = if ($target -eq 'claude') { 'Claude Code' } else { 'Codex' }
         $root = if ($target -eq 'claude') { '.claude' } else { '.agents' }
-        $destination = "$env:USERPROFILE\$root\skills\openlinx"
-        if ([IO.Directory]::Exists($destination) -or [IO.File]::Exists($destination)) { continue }
-        if ($Yes) {
-            "would run: linx skill install --target $target --require-missing"
-        } else {
-            "would ask: Install the OpenLinx Skill for ${agent}? [Y/n]"
+        [pscustomobject]@{
+            Target = $target
+            Name = if ($target -eq 'claude') { 'Claude Code' } else { 'Codex' }
+            Destination = "$env:USERPROFILE\$root\skills\openlinx"
         }
     }
-    if (-not $detected) {
+}
+
+function Test-SkillPresent([string]$Destination) {
+    return [IO.Directory]::Exists($Destination) -or [IO.File]::Exists($Destination)
+}
+
+function Show-SkillPlan {
+    if ($NoSkill) { return }
+    $agents = @(Get-DetectedAgent)
+    foreach ($agent in $agents) {
+        if (Test-SkillPresent $agent.Destination) { continue }
+        if ($Yes) {
+            "would run: linx skill install --target $($agent.Target) --require-missing"
+        } else {
+            "would ask: Install the OpenLinx Skill for $($agent.Name)? [Y/n]"
+        }
+    }
+    if (-not $agents) {
         "would run: Write-Output 'Install the Skill later with linx skill install --require-missing'"
     }
 }
@@ -123,6 +134,7 @@ if ($args.Count -gt 0) {
     [Console]::Out.WriteLine(@'
 Preview with -DryRun. To install a local wheel with uv 0.9.0 or later, use:
   .\install.ps1 -NoSkill -NoModifyPath -Package <path-to-openlinx-wheel>
+Replace -NoSkill with -Yes to install missing Skills for detected agents.
 Other installation modes are still under development.
 
 To uninstall the CLI, run: uv tool uninstall openlinx
@@ -193,6 +205,8 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
 } else {
     $status = 1
     $savedEncoding = [Console]::OutputEncoding
+    # Keep native failures as exit codes in this invocation, even in a strict PowerShell 7 host.
+    $PSNativeCommandUseErrorActionPreference = $false
     try {
         # uv reports paths and the CLI writes its tables in UTF-8, even with redirected output.
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -200,9 +214,9 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         $wheel = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Package)
         if (-not [IO.File]::Exists($wheel)) { throw "wheel not found: $Package" }
         if (-not (Test-OpenLinxPackage $Package)) { throw 'expected a local OpenLinx wheel' }
-        if (-not $NoSkill -or -not $NoModifyPath) {
-            $hint = 'use -NoSkill -NoModifyPath to install a local wheel'
-            throw 'this build cannot install Skills or update the user PATH'
+        if (-not $NoModifyPath -or (-not $NoSkill -and -not $Yes)) {
+            $hint = 'use -NoModifyPath and either -NoSkill or -Yes to install a local wheel'
+            throw 'this build requires an explicit Skill choice and no user PATH update'
         }
         $expected = [IO.Path]::GetFileName($wheel).Split('-')[1]
 
@@ -240,7 +254,23 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
 
         '==> Run Doctor'
         & $linx doctor --format table
-        $status = if ($LASTEXITCODE -eq 0) { 0 } else { 10 }
+        $doctorFailed = $LASTEXITCODE -ne 0
+        if (-not $NoSkill) {
+            $agents = @(Get-DetectedAgent)
+            if (-not $agents) {
+                'Install the Skill later with linx skill install --require-missing'
+            }
+            foreach ($agent in $agents) {
+                if (Test-SkillPresent $agent.Destination) { continue }
+                "==> Install the OpenLinx Skill for $($agent.Name)"
+                $hint = "check the path and permissions for $($agent.Destination)"
+                # The CLI also checks at publication in case a Skill appears during startup.
+                if (Test-SkillPresent $agent.Destination) { continue }
+                & $linx skill install --target $agent.Target --require-missing
+                if ($LASTEXITCODE -ne 0) { throw "Skill installation failed for $($agent.Name)" }
+            }
+        }
+        $status = if ($doctorFailed) { 10 } else { 0 }
     } catch {
         [Console]::Error.WriteLine("error: $($_.Exception.Message)")
         [Console]::Error.WriteLine("hint: $hint")
