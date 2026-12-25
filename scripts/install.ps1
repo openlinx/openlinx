@@ -411,7 +411,7 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
             if ($Package -and $Package -notlike '*.whl') {
                 $hint = 'check uv tool list and the requested version'
                 $pin = ($Package -split '==')[1].Trim()
-                $installed = Get-ToolVersion (Get-ToolDirectory $uv) $pin
+                $installed = Get-ToolVersion $paths.Tool $pin
                 if ($installed.Order -ne 'equal') { throw "expected $Package" }
                 $expected = $installed.Version
             }
