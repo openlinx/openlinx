@@ -129,3 +129,13 @@ def test_session_survives_a_dry_run(powershell: str, profile: dict[str, str]) ->
     assert "would run: uv tool install --python 3.14 openlinx==0.1.0rc1" in lines
     assert lines[-1] == "after"
     assert _profile_tree(home) == before
+
+
+def test_session_survives_an_invalid_option(powershell: str, profile: dict[str, str]) -> None:
+    home = Path(profile["USERPROFILE"])
+    before = _profile_tree(home)
+    result = _run_block(powershell, profile, "-Bogus", "Write-Output ('after ' + $LASTEXITCODE)")
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    assert result.stdout.splitlines()[-1:] == ["after 2"]
+    _assert_usage_error(result.stderr)
+    assert _profile_tree(home) == before
