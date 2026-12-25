@@ -32,6 +32,8 @@ def profile(tmp_path: Path, installer_env: dict[str, str]) -> dict[str, str]:
         TMP=str(tmp_path),
         POWERSHELL_TELEMETRY_OPTOUT="1",
         POWERSHELL_UPDATECHECK="Off",
+        # Keep .NET from rewriting its JIT startup profile on every pwsh invocation.
+        DOTNET_MultiCoreJitNoProfileGather="1",
     )
     return env
 
