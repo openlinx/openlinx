@@ -162,6 +162,12 @@ function Test-SkillPresent([string]$Destination) {
     return [IO.Directory]::Exists($Destination) -or [IO.File]::Exists($Destination)
 }
 
+function Test-SkillPrompt {
+    # A host started with -NonInteractive can still have a console attached.
+    return $Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and
+        -not ([Environment]::GetCommandLineArgs() -match '^[-/]noni')
+}
+
 function Show-SkillPlan {
     if ($NoSkill) { return }
     $agents = @(Get-DetectedAgent)
@@ -214,8 +220,8 @@ Preview with -DryRun. To install a local wheel, use:
 If uv is missing, the script downloads it from Astral. Existing uv must be 0.9.0 or later.
 Omit -Package to keep an equal or newer CLI. Use -Package openlinx==<version> to reinstall.
 Use -NoModifyPath to leave the user PATH unchanged.
-Replace -NoSkill with -Yes to install missing Skills for detected agents.
-Other installation modes are still under development.
+Omit -NoSkill to choose missing Skills interactively. Enter accepts each offer.
+With redirected input the script prints commands for later. Use -Yes to accept all offers.
 
 To uninstall the CLI, run: uv tool uninstall openlinx
 Remove the Skill folders and any project copies:
@@ -312,11 +318,6 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
             if (-not (Test-OpenLinxPackage $Package)) { throw 'expected a local OpenLinx wheel' }
             $expected = [IO.Path]::GetFileName($spec).Split('-')[1]
         }
-        if (-not $NoSkill -and -not $Yes) {
-            $hint = 'use either -NoSkill or -Yes'
-            throw 'this build requires an explicit Skill choice'
-        }
-
         '==> Check uv'
         $uv = Find-Uv
         if (-not $uv) {
@@ -399,10 +400,18 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
             }
             foreach ($agent in $agents) {
                 if (Test-SkillPresent $agent.Destination) { continue }
-                "==> Install the OpenLinx Skill for $($agent.Name)"
-                $hint = "check the path and permissions for $($agent.Destination)"
+                if (-not $Yes) {
+                    if (-not (Test-SkillPrompt)) {
+                        "linx skill install --target $($agent.Target) --require-missing"
+                        continue
+                    }
+                    $answer = Read-Host "Install the OpenLinx Skill for $($agent.Name)? [Y/n]"
+                    if ($answer -notmatch '^(y(es)?)?$') { continue }
+                }
                 # The CLI also checks at publication in case a Skill appears during startup.
                 if (Test-SkillPresent $agent.Destination) { continue }
+                "==> Install the OpenLinx Skill for $($agent.Name)"
+                $hint = "check the path and permissions for $($agent.Destination)"
                 & $linx skill install --target $agent.Target --require-missing
                 if ($LASTEXITCODE -ne 0) { throw "Skill installation failed for $($agent.Name)" }
             }

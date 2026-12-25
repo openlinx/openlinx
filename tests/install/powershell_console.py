@@ -34,7 +34,7 @@ if sys.platform == "win32":
             output, buffer, len(buffer), 0, ctypes.byref(count)
         ):
             raise ctypes.WinError(ctypes.get_last_error())
-        return buffer[: count.value].rstrip()
+        return buffer.value[: count.value].rstrip()
 
     def _answer(key: str) -> None:
         handle = wintypes.HANDLE(msvcrt.get_osfhandle(0))
