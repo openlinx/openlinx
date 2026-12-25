@@ -1182,6 +1182,57 @@ def test_late_skill_conflict_in_powershell(
     assert error["details"]["targets"] == ["codex"]
 
 
+@pytest.mark.parametrize("conflict", [False, True], ids=["accept", "edited-while-asking"])
+def test_skill_prompt_in_powershell(
+    powershell: str,
+    windows_install: dict[str, str],
+    uv_bin: Path,
+    wheel: Path,
+    *,
+    conflict: bool,
+) -> None:
+    env = windows_install
+    home = Path(env["USERPROFILE"])
+    (home / ".claude").mkdir()
+    destination = _install_codex_skill(env, uv_bin, wheel)
+    site = watch_skill_install(env, home)
+    if conflict:
+        before = _stage_edited_skill(destination, site)
+    else:
+        before = _profile_tree(destination)
+        destination.rename(site / "original")
+    # Keep all three standard handles attached to a real, isolated console.
+    result = subprocess.run(
+        [
+            sys.executable,
+            Path(__file__).with_name("powershell_console.py"),
+            site,
+            powershell,
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            SCRIPT,
+            "-NoModifyPath",
+            "-Package",
+            wheel,
+        ],
+        creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+        cwd=home.parent,
+        env=env,
+        timeout=55,
+        check=False,
+    )
+
+    assert result.returncode == 0, (site / "screen.txt").read_text(encoding="utf-8")
+    assert _profile_tree(home / ".claude") == {}
+    assert _profile_tree(destination) == before
+    if conflict:
+        assert not (site / "calls").exists()
+    else:
+        assert skill_calls(site) == [["skill", "install", "--target", "codex", "--require-missing"]]
+
+
 def test_older_cli_rejects_the_skill_flag_in_powershell(
     powershell: str, windows_install: dict[str, str], legacy_cli_wheel: Path, tmp_path: Path
 ) -> None:

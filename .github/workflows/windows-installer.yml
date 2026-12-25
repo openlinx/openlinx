@@ -9,7 +9,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba6b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -32,11 +32,11 @@ jobs:
           $env:OPENLINX_TEST_WINDOWS_BOOTSTRAP = '1'
           $script = Get-Content scripts/install.ps1 -Raw
           $script.Replace('& $linx skill install --target $agent.Target --require-missing', '& $linx skill install --target $agent.Target') | Set-Content scripts/install.ps1 -Encoding ascii
-          uv run --locked pytest tests/install/test_powershell.py -k 'late_skill_conflict_in_powershell or older_cli_rejects_the_skill_flag_in_powershell or deferred_codex_skill_in_powershell' --no-cov -vv --tb=short --durations=4 --junitxml=windows.xml
+          uv run --locked pytest tests/install/test_powershell.py -k 'late_skill_conflict_in_powershell or older_cli_rejects_the_skill_flag_in_powershell or deferred_codex_skill_in_powershell or skill_prompt_in_powershell' --no-cov -vv --tb=short --durations=4 --junitxml=windows.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$tests = Get-Content -Raw windows.xml
           $cases = @($tests.testsuites.testsuite.testcase)
-          if ($cases.Count -lt 6 -or @($cases | Where-Object { $_.skipped }).Count) { throw 'Required cases missing or skipped' }
+          if ($cases.Count -lt 10 -or @($cases | Where-Object { $_.skipped }).Count) { throw 'Required cases missing or skipped' }
           foreach ($hostName in 'windows-5.1', 'windows-7') {
-            if (@($cases | Where-Object { $_.name -like "*$hostName*" }).Count -lt (6 / 2)) { throw "Missing tests for $hostName" }
+            if (@($cases | Where-Object { $_.name -like "*$hostName*" }).Count -lt (10 / 2)) { throw "Missing tests for $hostName" }
           }
