@@ -78,6 +78,7 @@ def _assert_usage_error(stderr: str) -> None:
     option = r"(?:command[- ]line )?(?:option|switch|argument|parameter|flag)"
     unknown = r"(?:unknown|unrecogni[sz]ed|unsupported|unexpected|invalid)"
     known = r"(?:valid|recogni[sz]ed|supported)"
+    assert not re.search(rf"\bnot (?:an? )?{unknown} {option} -bogus\b", error), error
     assert re.search(
         rf"(?:^| )(?:(?:{unknown}|no such) {option} -bogus"
         rf"|does not (?:recogni[sz]e|support) (?:the )?{option} -bogus"
@@ -261,3 +262,79 @@ def test_powershell_help(powershell: str, profile: dict[str, str]) -> None:
     assert "project .openlinx" in data
     assert re.search(r"\b(stays?|remains?|is kept|is preserved) until you (delete|remove)\b", data)
     assert _profile_tree(home) == before
+
+
+def test_uv_missing_on_windows(powershell: str, profile: dict[str, str]) -> None:
+    home = Path(profile["USERPROFILE"])
+    assert shutil.which("uv.exe", path=profile["PATH"]) is None
+    assert not (home / ".local/bin/uv.exe").exists()
+    before = _profile_tree(home)
+    result = _run(powershell, profile, "-File", str(SCRIPT), "-DryRun")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert _profile_tree(home) == before
+    lines = result.stdout.splitlines()
+    (bootstrap,) = (line for line in lines if "https://astral.sh/uv/install.ps1" in line)
+    assert bootstrap.startswith("would run: ")
+    directory = home / ".local/bin"
+    path_step = f'would run: $env:Path = "{directory};$env:Path"'
+    assert (
+        lines.index(bootstrap)
+        < lines.index(path_step)
+        < lines.index("would run: uv tool install --python 3.14 openlinx==0.1.0rc1")
+    )
+    assert (
+        "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12"
+        in bootstrap
+    )
+    assert "$request.SslProtocol = 'Tls12'" in bootstrap
+    assert "-ErrorAction Stop" in bootstrap
+    assert "[string]::IsNullOrWhiteSpace" in bootstrap
+    assert "UV_NO_MODIFY_PATH" in bootstrap
+
+
+def test_uv_in_user_bin_needs_no_download(
+    powershell: str, profile: dict[str, str], uv_bin: Path
+) -> None:
+    home = Path(profile["USERPROFILE"])
+    directory = home / ".local/bin"
+    directory.mkdir(parents=True)
+    shutil.copy2(uv_bin / "uv.exe", directory)
+    env = {**profile, "UV_INSTALL_DIR": str(home / "other")}
+    before = _profile_tree(home)
+    result = _run(powershell, env, "-File", str(SCRIPT), "-DryRun")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert "https://astral.sh/uv/install.ps1" not in result.stdout
+    lines = result.stdout.splitlines()
+    path_step = f'would run: $env:Path = "{directory};$env:Path"'
+    assert lines.index(path_step) < lines.index(
+        "would run: uv tool install --python 3.14 openlinx==0.1.0rc1"
+    )
+    assert _profile_tree(home) == before
+
+
+def test_uv_bootstrap_reports_child_status(
+    powershell: str, profile: dict[str, str], fixture_site: StartSite, tmp_path: Path
+) -> None:
+    marker = tmp_path / "ran"
+    env = {**profile, "PROBE_FILE": str(marker)}
+    result = _run(powershell, env, "-File", str(SCRIPT), "-DryRun")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    command = result.stdout.splitlines()[0].removeprefix("would run: ")
+    url = "https://astral.sh/uv/install.ps1"
+    assert command.count("https://") == 1
+    assert command.count(url) == 1
+    # Return a distinctive status without exiting the script block or installing uv.
+    probe = (
+        "if ($env:UV_NO_MODIFY_PATH -ne '1') { throw 'Incorrect PATH setting' }; "
+        "if ($PSVersionTable.PSVersion.Major -eq 5 -and "
+        "[Net.ServicePointManager]::SecurityProtocol -ne 'Tls12') { throw 'Unexpected TLS' }; "
+        "[IO.File]::WriteAllText($env:PROBE_FILE, 'ran'); $global:LASTEXITCODE = 23"
+    )
+    server = fixture_site(Site(routes={"/uv.ps1": Page(body=probe, content_type=_SCRIPT_TYPE)}))
+    local = command.replace(url, server.url("/uv.ps1"))
+    run = _run(powershell, env, "-Command", local + "; exit $LASTEXITCODE")
+    assert [(r.method, r.path) for r in server.requests] == [("GET", "/uv.ps1")], run
+    assert marker.read_bytes() == b"ran"
+    assert run.returncode == 23, (run.stdout, run.stderr)
