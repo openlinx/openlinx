@@ -352,6 +352,15 @@ def test_uv_bootstrap_reports_child_status(
     assert run.returncode == 23, (run.stdout, run.stderr)
 
 
+def _skill_lines(stdout: str) -> list[str]:
+    # The temporary profile path can itself contain "skill" in the test name.
+    return [
+        line
+        for line in stdout.splitlines()
+        if line.startswith("would ask: ") or "linx skill install" in line
+    ]
+
+
 def test_profile_path_with_a_space(
     powershell: str, profile_with_uv: dict[str, str], tmp_path: Path
 ) -> None:
@@ -367,7 +376,7 @@ def test_profile_path_with_a_space(
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert result.stderr == ""
     assert "https://astral.sh/uv/install.ps1" not in result.stdout
-    assert [line for line in result.stdout.splitlines() if "skill" in line.lower()] == [
+    assert _skill_lines(result.stdout) == [
         "would run: linx skill install --target claude --require-missing"
     ]
     assert _profile_tree(home) == before
@@ -383,7 +392,7 @@ def test_dry_run_shows_questions_without_reading_input(
     result = _run_block(powershell, profile_with_uv, "-DryRun")
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert result.stderr == ""
-    assert [line for line in result.stdout.splitlines() if "skill" in line.lower()] == [
+    assert _skill_lines(result.stdout) == [
         "would ask: Install the OpenLinx Skill for Claude Code? [Y/n]",
         "would ask: Install the OpenLinx Skill for Codex? [Y/n]",
     ]
@@ -403,13 +412,13 @@ def test_plan_skips_present_skills_and_respects_no_skill(
     missing = _run(powershell, profile_with_uv, *args)
     assert missing.returncode == 0, (missing.stdout, missing.stderr)
     assert missing.stderr == ""
-    assert [line for line in missing.stdout.splitlines() if "skill" in line.lower()] == [
+    assert _skill_lines(missing.stdout) == [
         "would run: linx skill install --target codex --require-missing"
     ]
     disabled = _run(powershell, profile_with_uv, *args, "-NoSkill")
     assert disabled.returncode == 0, (disabled.stdout, disabled.stderr)
     assert disabled.stderr == ""
-    assert "skill" not in disabled.stdout.lower()
+    assert _skill_lines(disabled.stdout) == []
     assert _profile_tree(home) == before
 
 
@@ -419,7 +428,7 @@ def test_plan_with_no_agents_shows_the_command_for_later(
     result = _run(powershell, profile_with_uv, "-File", str(SCRIPT), "-DryRun", "-Yes")
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert result.stderr == ""
-    (hint,) = (line for line in result.stdout.splitlines() if "skill" in line.lower())
+    (hint,) = _skill_lines(result.stdout)
     assert re.fullmatch(
         r"would run: Write-Output '[^']*linx skill install --require-missing'", hint
     )
