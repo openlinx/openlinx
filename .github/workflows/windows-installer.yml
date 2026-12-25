@@ -29,3 +29,43 @@ jobs:
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short --durations=8
+  archive:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shell: powershell
+            uv: "0.12.24"
+          - shell: pwsh
+            uv: "0.13.4"
+    timeout-minutes: 10
+    steps:
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+        with:
+          python-version: "3.14"
+          version: ${{ matrix.uv }}
+          enable-cache: false
+      - name: Install the pinned GitHub archive without a checkout
+        shell: ${{ matrix.shell }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $profileDir = Join-Path $env:RUNNER_TEMP 'Test User'
+          New-Item -ItemType Directory -Path $profileDir | Out-Null
+          $env:USERPROFILE = $profileDir
+          $env:HOME = $profileDir
+          $env:APPDATA = Join-Path $profileDir 'AppData/Roaming'
+          $env:LOCALAPPDATA = Join-Path $profileDir 'AppData/Local'
+          $env:UV_CACHE_DIR = Join-Path $profileDir '.cache/uv'
+          $env:UV_TOOL_DIR = Join-Path $profileDir '.local/share/uv/tools'
+          $env:UV_TOOL_BIN_DIR = Join-Path $profileDir '.local/bin'
+          Set-Location $profileDir
+          $PSVersionTable.PSVersion.ToString()
+          uv --version
+          uv tool install --python 3.14 'openlinx @ https://github.com/openlinx/openlinx/archive/4e319a93ecf6a53b10bc1899c9293a25faddfb01.tar.gz'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $env:UV_TOOL_BIN_DIR 'linx.exe'
+          $version = & $exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output $version
+          if ($version -cne 'OpenLinx 0.1.0rc1') { throw 'Installed version mismatch' }
