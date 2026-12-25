@@ -151,6 +151,17 @@ Release tests build offline from a temporary checkout using the exact `uv-build`
 `uv sync --locked` and an empty uv cache. Publication tests use a real local Git
 origin and a recording GitHub destination that checks the bytes it receives.
 
+On Windows, run the [PowerShell installer tests](../tests/install/test_powershell.py)
+with both `powershell.exe` 5.1 and `pwsh.exe` 7 on PATH. The tests verify each
+host version, launch with a temporary user profile and exercise the download
+commands against the loopback fixture. They check that the caller can continue
+after a failure. The uv bootstrap probe returns a distinctive status without
+installing uv. These checks do not qualify a real installation.
+
+```powershell
+uv run --locked pytest tests/install/test_powershell.py --no-cov -v
+```
+
 The default POSIX installer tests build local wheels with the locked backend
 and run offline. To repeat the version checks on Linux or macOS, prepare real uv
 binaries in an empty temporary directory outside the checkout. Without
