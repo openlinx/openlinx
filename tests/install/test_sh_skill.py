@@ -175,9 +175,7 @@ def test_preserve_an_existing_skill(
         assert not agents.exists(follow_symlinks=False)
     else:
         assert _skill_files(agents / "skills/openlinx") == files
-        assert skill_calls(site) == [
-            ["skill", "install", "--target", "codex", "--require-missing"]
-        ]
+        assert skill_calls(site) == [["skill", "install", "--target", "codex", "--require-missing"]]
 
 
 def test_late_skill_conflict_in_sh(
