@@ -81,7 +81,7 @@ Our CLI is never replaced, and no fake `claude` or `codex` program is used: agen
 ## 3. `install.ps1`
 
 - [x] 3.1 Drive "Unknown option in PowerShell" (install-and-packaging seam, under `powershell` 5.1 and `pwsh` 7). Write a script skeleton with plain switches, leftover arguments in `$args`, usage on stderr and exit code 2.
-- [ ] 3.2 Drive "Session survives a dry run" (install-and-packaging seam). Call `exit` only when `$PSCommandPath` is set. Otherwise set `$global:LASTEXITCODE` and return.
+- [x] 3.2 Drive "Session survives a dry run" (install-and-packaging seam). Call `exit` only when `$PSCommandPath` is set. Otherwise set `$global:LASTEXITCODE` and return.
 - [ ] 3.3 Drive "Session survives an invalid option" (install-and-packaging seam).
 - [ ] 3.3a Drive "Child status in PowerShell" and "Failed download in PowerShell" at seams 3 and 8 in both hosts. Check the calling session after the failure.
 - [ ] 3.4 Drive "PowerShell help" (install-and-packaging seam).

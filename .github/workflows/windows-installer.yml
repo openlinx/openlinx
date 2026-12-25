@@ -24,3 +24,30 @@ jobs:
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short --durations=8
+      - name: Prove that a premature exit loses the caller
+        shell: bash
+        run: |
+          uv run --locked python - <<'PY'
+          import subprocess, sys
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          path = Path("scripts/install.ps1")
+          original = path.read_bytes()
+          changed = original.replace(b"$status = 2", b"exit 2")
+          assert changed != original
+          try:
+              path.write_bytes(changed)
+              run = subprocess.run([sys.executable, "-m", "pytest", "--no-cov", "-q",
+                  "tests/install/test_powershell.py::test_session_survives_an_invalid_option",
+                  "--junitxml=mutated.xml", "--tb=short"])
+              assert run.returncode == 1
+              cases = ET.parse("mutated.xml").findall(".//testcase")
+              assert len(cases) == 2
+              for case in cases:
+                  failure = case.find("failure")
+                  assert failure is not None and "after 2" in failure.get("message", "")
+                  print("Caught a premature exit in", case.get("name"))
+          finally:
+              path.write_bytes(original)
+          PY
+          git diff --exit-code -- scripts/install.ps1
