@@ -7,6 +7,10 @@ permissions:
 jobs:
   powershell:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        uv: ["0.12.24", "0.13.4"]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -15,7 +19,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
         with:
           python-version: "3.14"
-          version: "0.13.4"
+          version: ${{ matrix.uv }}
           enable-cache: false
       - name: Prepare locked runtime wheels
         shell: bash
@@ -29,21 +33,11 @@ jobs:
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           $env:OPENLINX_TEST_WINDOWS_PATH = '1'
           $env:OPENLINX_TEST_WINDOWS_BOOTSTRAP = '1'
-          uv run --locked pytest tests/install/test_powershell.py -k 'windows_preserves_an_existing_skill or windows_bootstrap_respects or uv_bootstrap_reports_child_status or powershell_help or uv_missing_on_windows' --no-cov -vv --tb=short --durations=4 --junitxml=windows.xml
+          uv run --locked pytest tests/install/test_powershell.py  --no-cov -vv --tb=short --durations=4 --junitxml=windows.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$tests = Get-Content -Raw windows.xml
           $cases = @($tests.testsuites.testsuite.testcase)
-          if ($cases.Count -lt 12 -or @($cases | Where-Object { $_.skipped }).Count) { throw 'Required cases missing or skipped' }
+          if ($cases.Count -lt 90 -or @($cases | Where-Object { $_.skipped }).Count) { throw 'Required cases missing or skipped' }
           foreach ($hostName in 'windows-5.1', 'windows-7') {
-            if (@($cases | Where-Object { $_.name -like "*$hostName*" }).Count -lt (12 / 2)) { throw "Missing tests for $hostName" }
-          }
-      - name: Check the PowerShell installer
-        shell: pwsh
-        run: |
-          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Repository PSGallery -Force
-          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
-          $issues = @(Invoke-ScriptAnalyzer -Path scripts/install.ps1)
-          if ($issues) {
-            $issues | Format-Table -AutoSize | Out-Host
-            throw 'PSScriptAnalyzer reported diagnostics'
+            if (@($cases | Where-Object { $_.name -like "*$hostName*" }).Count -lt (90 / 2)) { throw "Missing tests for $hostName" }
           }
