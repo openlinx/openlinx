@@ -1,5 +1,6 @@
 """Check the Windows installer through both supported PowerShell hosts."""
 
+import json
 import os
 import re
 import shutil
@@ -612,6 +613,8 @@ def windows_install(profile_with_uv: dict[str, str]) -> dict[str, str]:
     wheels = os.environ.get("OPENLINX_TEST_WHEELHOUSE")
     if wheels is None:
         pytest.skip("prepare the locked Python 3.14 wheels as described in docs/testing.md")
+    if os.environ.get("OPENLINX_TEST_LIVE_DOCTOR") != "1":
+        pytest.skip("set OPENLINX_TEST_LIVE_DOCTOR=1 for the live Windows Doctor check")
     assert sys.version_info[:2] == (3, 14)
     python = Path(sys.base_prefix) / "python.exe"
     assert python.is_file()
@@ -633,8 +636,6 @@ def test_successful_windows_install(
     tmp_path: Path,
     invocation: str,
 ) -> None:
-    if os.environ.get("OPENLINX_TEST_LIVE_DOCTOR") != "1":
-        pytest.skip("set OPENLINX_TEST_LIVE_DOCTOR=1 for the live Windows Doctor check")
     (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
     env = windows_install
     tools = Path(env["USERPROFILE"]) / "Custom tools"
@@ -682,16 +683,7 @@ def test_successful_windows_install(
     assert f'$env:Path = "{tools};$env:Path"' in lines
     for check in ("workspace", "network", "tls"):
         assert re.search(rf"\b{check}\s*│\s*ok\b", result.stdout), result.stdout
-    installed = subprocess.run(
-        [tools / "linx.exe", "--version"],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=True,
-    )
-    assert installed.stdout.splitlines() == [expected]
+    _check_installed_cli(env, expected)
 
 
 def _assert_missing_wheel(stderr: str, wheel: Path) -> None:
@@ -720,3 +712,80 @@ def test_windows_install_fails_for_a_missing_wheel(
     assert result.returncode == 1, (result.stdout, result.stderr)
     _assert_missing_wheel(result.stderr, missing)
     assert _profile_tree(home) == before
+
+
+def _check_installed_cli(env: dict[str, str], expected: str) -> None:
+    installed = subprocess.run(
+        [Path(env["UV_TOOL_BIN_DIR"]) / "linx.exe", "--version"],
+        cwd=Path(env["USERPROFILE"]).parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    assert installed.stdout.splitlines() == [expected]
+
+
+@pytest.mark.parametrize("skill", ["skip", "blocked", "missing"])
+def test_windows_doctor_failure(
+    powershell: str,
+    windows_install: dict[str, str],
+    wheel: Path,
+    tmp_path: Path,
+    skill: str,
+) -> None:
+    (tmp_path / "openlinx.toml").write_text("[store", encoding="utf-8")
+    env = windows_install
+    env["WHEEL"] = str(wheel)
+    agent = Path(env["USERPROFILE"]) / ".claude"
+    agent.mkdir()
+    parent = agent / "skills"
+    if skill == "blocked":
+        parent.write_bytes(b"keep")
+    options = "-Yes -NoSkill" if skill == "skip" else "-Yes"
+    result = _run_block(
+        powershell,
+        env,
+        f"{options} -NoModifyPath -Package $env:WHEEL",
+        before_script=(
+            "[Console]::OutputEncoding = [Text.Encoding]::ASCII; "
+            "$PSNativeCommandUseErrorActionPreference = $true; $ErrorActionPreference = 'Stop'"
+        ),
+        after_script=(
+            "if ([Console]::OutputEncoding.CodePage -ne 20127) { exit 91 }; "
+            "if (!$PSNativeCommandUseErrorActionPreference -or $ErrorActionPreference -ne 'Stop') "
+            "{ exit 92 }; Write-Output ('after ' + $LASTEXITCODE)"
+        ),
+        timeout=90,
+    )
+    expected_status = 1 if skill == "blocked" else 10
+    assert result.returncode == expected_status, (result.stdout, result.stderr)
+    assert result.stdout.splitlines()[-1] == f"after {expected_status}"
+    assert re.findall(r"^│\s*(\S+)\s*│\s*fail\s*│", result.stdout, re.M | re.I) == ["workspace"]
+    errors = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+    assert errors[0]["code"] == "doctor_checks_failed"
+    assert "workspace" in errors[0]["message"]
+    _check_installed_cli(env, "OpenLinx 0.1.0rc1")
+    if skill == "skip":
+        assert not parent.exists()
+    elif skill == "blocked":
+        assert parent.read_bytes() == b"keep"
+        assert errors[1]["code"] == "skill_install_incomplete"
+        assert errors[1]["details"]["targets"] == ["claude"]
+        assert re.search(
+            r"^error: .*Skill.*Claude Code.*\nhint: .+skills\\openlinx", result.stderr, re.M
+        )
+    else:
+        root = parent / "openlinx"
+        assert {
+            file.relative_to(root).as_posix() for file in root.rglob("*") if file.is_file()
+        } == {
+            "SKILL.md",
+            "references/columns.md",
+            "references/commands.md",
+            "references/recipes.md",
+            "references/rules.md",
+            "references/sql-schema.md",
+        }
+        assert 'version: "0.1.0rc1"' in (root / "SKILL.md").read_text(encoding="utf-8")
