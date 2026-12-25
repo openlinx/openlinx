@@ -25,7 +25,6 @@ def profile(tmp_path: Path, installer_env: dict[str, str]) -> dict[str, str]:
     env = {key: value.replace(original, str(home)) for key, value in installer_env.items()}
     for name in ("SystemRoot", "WINDIR", "PATHEXT", "ComSpec", "ProgramFiles"):
         env[name] = os.environ[name]
-    # Keep PowerShell's startup caches outside the profile checked for installer writes.
     env.update(
         APPDATA=str(tmp_path / "roaming"),
         LOCALAPPDATA=str(tmp_path / "local"),
@@ -50,6 +49,10 @@ def _run(executable: str, env: dict[str, str], *args: str) -> subprocess.Complet
         timeout=20,
         check=False,
     )
+
+
+def _profile_tree(home: Path) -> dict[Path, bytes | None]:
+    return {p.relative_to(home): p.read_bytes() if p.is_file() else None for p in home.rglob("*")}
 
 
 def _assert_usage_error(stderr: str) -> None:
@@ -84,10 +87,10 @@ def test_unknown_option_in_powershell(shell: str, version: str, profile: dict[st
     assert host.stdout.strip().startswith(version), host.stdout
 
     home = Path(profile["USERPROFILE"])
-    startup = [str(p.relative_to(home)) for p in home.rglob("*")]
+    # PowerShell itself initializes AppData during the host version check.
+    before = _profile_tree(home)
     result = _run(executable, profile, "-File", str(SCRIPT), "-Bogus")
     assert result.returncode == 2, (result.stdout, result.stderr)
     _assert_usage_error(result.stderr)
     assert result.stdout == ""
-    final = [str(p.relative_to(home)) for p in home.rglob("*")]
-    assert not final, (startup, final)
+    assert _profile_tree(home) == before
