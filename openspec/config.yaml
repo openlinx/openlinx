@@ -30,15 +30,16 @@ rules:
     - Test-driven, in vertical slices - each task names the scenario(s) it drives and the seam it is tested at, and is done red -> green (failing test first, then only enough code to pass).
     - Never plan a "write all the tests" task or a "tests at the end" task; docs updates are their own small tasks.
     - Mock only system boundaries (network outside the local fixture site, clock, randomness); never mock our own modules.
-    - End every task group with a review task - review the group's commits on the two axes of CONTRIBUTING.md (standards and spec), then refactor with the whole suite green.
+    - End every task group with a Standards and Spec review task for the group's commits. Refactor there with the checks green. Run the full project check on the clean commit after review and all fixes under CONTRIBUTING.md#checks.
     - Keep each task small enough for one agent session.
 
 operations:
   apply:
     guidance:
-      - Follow the loop of docs/testing.md - one slice at a time - write the failing test at the agreed seam, watch it fail for the right reason, write the minimal code to pass, run the full suite.
+      - Follow docs/testing.md one slice at a time. Write a failing test at the agreed seam, watch it fail for the right reason and write the minimum code to pass. Prove a guard that starts green with a failing mutation and restore green.
       - Tests assert observable behaviour through public interfaces with independent literal expected values; no tautological or implementation-coupled tests.
-      - Run ruff, the strict type checker and pytest (coverage gate 90% line+branch on src/) before marking a task done; refactor only in the review task.
+      - Run all quick checks and directly affected tests, including consumers of shared changes, before each commit. Follow CONTRIBUTING.md#checks for test scope.
+      - Review each task group for Standards and Spec. Refactor only during review. Run the full project check (90% line + branch coverage on src/) on the clean commit after group review and before a PR. Reuse the passing result for the same clean HEAD under CONTRIBUTING.md#checks.
       - Commit once per green slice (one task = one commit) with a message naming the scenario it implements.
   archive:
     guidance:
