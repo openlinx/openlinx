@@ -1123,15 +1123,17 @@ def test_windows_unreadable_receipt_blocks_default_replacement(
     preview = _run(powershell, env, *args, "-DryRun")
     assert preview.returncode == 0, (preview.stdout, preview.stderr)
     assert "uv tool install" not in preview.stdout
-    assert "error:" in preview.stdout
-    assert "hint:" in preview.stdout
+    reason = r"error: (?:cannot|could not) (?:verify|determine) the installed OpenLinx version"
+    advice = r"hint: (?:check|inspect) uv tool list or (?:explicitly )?reinstall with -Package"
+    assert re.search(reason, preview.stdout, re.I)
+    assert re.search(advice, preview.stdout, re.I)
     assert "linx --version" not in preview.stdout
     result = _run(powershell, env, *args)
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "==> Install OpenLinx" not in result.stdout
-    assert "error:" in result.stderr
-    assert "hint:" in result.stderr
-    assert "-Package" in result.stderr
+    error, hint = result.stderr.splitlines()[-2:]
+    assert re.fullmatch(reason + r"\.?", error, re.I)
+    assert re.fullmatch(advice + r"\.?", hint, re.I)
     assert receipt.read_bytes() == b"[tool"
     _check_installed_cli(env, "OpenLinx 0.0.1")
 

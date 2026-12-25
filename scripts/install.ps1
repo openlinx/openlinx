@@ -9,6 +9,7 @@ param(
 )
 
 $PythonVersion = '3.14'
+$MinimumUv = [version]'0.9.0'
 $OpenLinxVersion = '0.1.0rc1'
 $usage = 'usage: install.ps1 [-Yes] [-NoSkill] [-Package <spec>] [-NoModifyPath] [-DryRun] [-Help]'
 
@@ -21,6 +22,14 @@ function Find-Uv {
         $file = [IO.Path]::Combine($directory.Trim('"'), 'uv.exe')
         if ([IO.File]::Exists($file)) { return [IO.Path]::GetFullPath($file) }
     }
+}
+
+function Get-UvVersion([string]$UvPath) {
+    $info = & $UvPath --version
+    if ($LASTEXITCODE -ne 0 -or $info -notmatch '^uv (\d+\.\d+\.\d+)(?: |$)') {
+        throw 'cannot read uv version'
+    }
+    return [version]$Matches[1]
 }
 
 function Test-OnPath([string]$Directory) {
@@ -61,17 +70,65 @@ function Get-InstallHint([string]$Advice) {
     return $Advice
 }
 
-function Get-ToolDirectory([string]$UvPath) {
-    if ($UvPath) {
-        $tools = & $UvPath tool dir 2>$null
-        if ($LASTEXITCODE -ne 0 -or -not $tools) { throw 'cannot locate the uv tools directory' }
-    } elseif ($env:UV_TOOL_DIR) {
-        $tools = $env:UV_TOOL_DIR
-    } else {
-        $tools = "$env:APPDATA\uv\tools"
+function Test-ProfilePath([string]$Path) {
+    # A missing leaf can still be redirected by a junction higher up the tree.
+    try {
+        if (-not $env:USERPROFILE -or $Path -notmatch '^(?:[a-z]:[\\/]|\\\\)') { return $false }
+        $root = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')
+        $item = [IO.DirectoryInfo]::new($Path)
+        if (-not $item.FullName.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) {
+            return $false
+        }
+        while ($item -and $item.FullName -ne $root) {
+            $attributes = [int]$item.Attributes
+            if ($attributes -ne -1 -and ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                return $false
+            }
+            $item = $item.Parent
+        }
+        return $true
+    } catch {
+        return $false
     }
-    return [IO.Path]::Combine($tools, 'openlinx')
 }
+
+function Find-UnsafeDirectory {
+    foreach ($name in 'UV_INSTALL_DIR', 'UV_UNMANAGED_INSTALL', 'XDG_BIN_HOME',
+             'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR', 'UV_CACHE_DIR', 'UV_PYTHON_INSTALL_DIR',
+             'UV_PYTHON_BIN_DIR', 'APPDATA', 'LOCALAPPDATA') {
+        $path = [Environment]::GetEnvironmentVariable($name)
+        if ($path -and -not (Test-ProfilePath $path)) { return $name }
+    }
+}
+
+function Get-UvDirectory([string]$UvPath, [string[]]$Arguments) {
+    $directory = & $UvPath @Arguments 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $directory) { throw "cannot read uv $Arguments" }
+    if (-not (Test-ProfilePath $directory)) { throw "uv $Arguments must stay inside the user profile" }
+    return $directory
+}
+
+function Get-InstallLayout([string]$UvPath) {
+    if ($UvPath) {
+        $bin = Get-UvDirectory $UvPath @('tool', 'dir', '--bin')
+        $tools = Get-UvDirectory $UvPath @('tool', 'dir')
+        $null = Get-UvDirectory $UvPath @('cache', 'dir')
+        $null = Get-UvDirectory $UvPath @('python', 'dir')
+        $uvBin = [IO.Path]::GetDirectoryName($UvPath)
+    } else {
+        $userBin = if ($env:XDG_BIN_HOME) { $env:XDG_BIN_HOME } else { "$env:USERPROFILE\.local\bin" }
+        $uvBin = if ($env:UV_INSTALL_DIR) { $env:UV_INSTALL_DIR } else { $userBin }
+        $bin = if ($env:UV_TOOL_BIN_DIR) { $env:UV_TOOL_BIN_DIR } else { $userBin }
+        $tools = if ($env:UV_TOOL_DIR) { $env:UV_TOOL_DIR } else { "$env:APPDATA\uv\tools" }
+        if (-not (Test-ProfilePath "$uvBin\uv.exe")) { throw 'unsafe uv installation path' }
+    }
+    $tool = [IO.Path]::Combine($tools, 'openlinx')
+    if (-not (Test-ProfilePath $tool) -or -not (Test-ProfilePath "$bin\linx.exe")) {
+        throw 'OpenLinx must stay inside the user profile'
+    }
+    return [pscustomobject]@{ UvBin = $uvBin; Bin = $bin; Tool = $tool }
+}
+
 
 function Get-ToolVersion([string]$Tool, [string]$Target) {
     # Use the tool's own PEP 440 implementation without running site hooks or writing bytecode.
@@ -107,9 +164,8 @@ print('equal' if installed == target else 'newer' if installed > target else 'ol
     return [pscustomobject]@{ Version = $choice[0]; Order = $choice[1] }
 }
 
-function Get-ToolState([string]$UvPath) {
+function Get-ToolState([string]$UvPath, [string]$Tool) {
     if ($Package -and $DryRun) { return }
-    $tool = Get-ToolDirectory $UvPath
     if (-not [IO.Directory]::Exists($tool)) { return }
 
     # Even offline, listing the inventory can run Python startup hooks in other tools.
@@ -124,7 +180,11 @@ function Get-ToolState([string]$UvPath) {
         if ($Package) { return [pscustomobject]@{ Previous = $previous; Keep = $false } }
         if (-not $previous) { throw 'cannot determine the installed OpenLinx version' }
     }
-    $installed = Get-ToolVersion $tool $OpenLinxVersion
+    try {
+        $installed = Get-ToolVersion $Tool $OpenLinxVersion
+    } catch {
+        throw 'cannot verify the installed OpenLinx version'
+    }
     if ($previous -and $previous -cne $installed.Version) {
         throw 'cannot verify the installed OpenLinx version'
     }
@@ -195,9 +255,9 @@ $bootstrap = {
     } else {
         $request.SslProtocol = 'Tls12'
     };
-    $s = Invoke-RestMethod @request -ErrorAction Stop https://astral.sh/uv/install.ps1;
-    if ([string]::IsNullOrWhiteSpace($s)) { throw 'Empty uv installer' };
-    & ([scriptblock]::Create($s));
+    $installer = Invoke-RestMethod @request -ErrorAction Stop https://astral.sh/uv/install.ps1;
+    if ([string]::IsNullOrWhiteSpace($installer)) { throw 'Empty uv installer' };
+    & ([scriptblock]::Create($installer));
     exit $LASTEXITCODE
 }
 
@@ -217,7 +277,7 @@ if ($args.Count -gt 0) {
     [Console]::Out.WriteLine(@'
 Preview with -DryRun. To install a local wheel, use:
   .\install.ps1 -NoSkill -Package <path-to-openlinx-wheel>
-If uv is missing, the script downloads it from Astral. Existing uv must be 0.9.0 or later.
+If uv is missing, the script downloads it from Astral. Versions below 0.9.0 need uv self update.
 Omit -Package to keep an equal or newer CLI. Use -Package openlinx==<version> to reinstall.
 Use -NoModifyPath to leave the user PATH unchanged.
 Omit -NoSkill to choose missing Skills interactively. Enter accepts each offer.
@@ -235,49 +295,34 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
           -not (Test-OpenLinxPackage $Package)) {
     'would run: [Console]::Error.WriteLine("error: expected a local OpenLinx wheel or an exact OpenLinx version`nhint: use -Package <wheel> or -Package openlinx==<version>")'
     $status = 0
+} elseif (($unsafe = Find-UnsafeDirectory)) {
+    $reason = "$unsafe must stay inside the user profile"
+    $hint = "set $unsafe to a directory under %USERPROFILE%"
+    if ($DryRun) {
+        "would run: [Console]::Error.WriteLine('error: $reason')"
+        "would run: [Console]::Error.WriteLine('hint: $hint')"
+        $status = 0
+    } else {
+        [Console]::Error.WriteLine("error: $reason")
+        [Console]::Error.WriteLine("hint: $hint")
+        $status = 1
+    }
 } elseif ($DryRun) {
     $uv = Find-Uv
-    if (-not $uv) {
-        $body = $bootstrap.ToString().Trim() -replace '\r?\n\s*', ' '
-        'would run: & "$PSHOME\' + $child +
-            '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command { ' + $body + ' }'
-    }
-    # The child cannot put uv on the caller's PATH. Show how to reach it in this session.
-    $directory = if ($uv) {
-        [IO.Path]::GetDirectoryName($uv)
-    } elseif ($env:UV_INSTALL_DIR) {
-        $env:UV_INSTALL_DIR
-    } elseif ($env:XDG_BIN_HOME) {
-        $env:XDG_BIN_HOME
-    } else {
-        "$env:USERPROFILE\.local\bin"
-    }
-    if (-not (Test-OnPath $directory)) { Show-PathCommand $directory }
-
-    # uv and its tools can have separate bin directories.
-    if ($uv) {
-        $toolBin = & $uv tool dir --bin 2>$null
-        if ($LASTEXITCODE -ne 0) { $toolBin = $null }
-    } elseif ($env:UV_TOOL_BIN_DIR) {
-        $toolBin = $env:UV_TOOL_BIN_DIR
-    } elseif ($env:XDG_BIN_HOME) {
-        $toolBin = $env:XDG_BIN_HOME
-    } else {
-        $toolBin = "$env:USERPROFILE\.local\bin"
-    }
-    $blocked = $false
     try {
-        $state = Get-ToolState $uv
-    } catch {
-        $blocked = $true
-    }
-    if (-not $toolBin) {
-        "would run: [Console]::Error.WriteLine('error: cannot find the uv tool bin directory')"
-        "would run: [Console]::Error.WriteLine('hint: check uv tool dir --bin')"
-    } elseif ($blocked) {
-        "would run: [Console]::Error.WriteLine('error: cannot verify the installed OpenLinx version')"
-        "would run: [Console]::Error.WriteLine('hint: check uv tool list or reinstall with -Package')"
-    } else {
+        $hint = 'check the uv directories under %USERPROFILE%'
+        $paths = Get-InstallLayout $uv
+        if (-not $uv) {
+            $body = $bootstrap.ToString().Trim() -replace '\r?\n\s*', ' '
+            'would run: & "$PSHOME\' + $child +
+                '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command { ' + $body + ' }'
+        } elseif ((Get-UvVersion $uv) -lt $MinimumUv) {
+            $hint = 'update uv with your package manager and run the installer again'
+            if (-not (Test-ProfilePath $uv)) { throw 'cannot update uv outside the user profile' }
+            'would run: uv self update'
+        }
+        $hint = 'check uv tool list or reinstall with -Package'
+        $state = Get-ToolState $uv $paths.Tool
         $selection = if ($PSBoundParameters.ContainsKey('Package')) {
             '--reinstall ' + (Format-PackageArgument $Package)
         } else {
@@ -286,13 +331,20 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         if (-not ($state -and $state.Keep)) {
             "would run: uv tool install --python $PythonVersion $selection"
         }
-        if (-not (Test-OnPath $toolBin)) {
+        if ($paths.UvBin -ne $paths.Bin -and -not (Test-OnPath $paths.UvBin)) {
+            Show-PathCommand $paths.UvBin
+        }
+        if (-not (Test-OnPath $paths.Bin)) {
             if (-not $NoModifyPath) { 'would run: uv tool update-shell' }
-            if ($toolBin -ne $directory) { Show-PathCommand $toolBin }
+            Show-PathCommand $paths.Bin
         }
         'would run: linx --version'
         'would run: linx doctor --format table'
         Show-SkillPlan
+    } catch {
+        $reason = $_.Exception.Message
+        "would run: [Console]::Error.WriteLine('error: $reason')"
+        "would run: [Console]::Error.WriteLine('hint: $hint')"
     }
     $status = 0
 } elseif ($Package -and $Package -notlike '*.whl' -and -not (Test-OpenLinxPackage $Package)) {
@@ -321,6 +373,8 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         '==> Check uv'
         $uv = Find-Uv
         if (-not $uv) {
+            $hint = 'check the uv directories under %USERPROFILE%'
+            $null = Get-InstallLayout $uv
             '==> Install uv'
             $hint = Get-InstallHint 'install uv from https://astral.sh/uv and run the installer again'
             & "$PSHOME\$child" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $bootstrap
@@ -329,19 +383,19 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
             if (-not $uv) { throw 'cannot find uv after installation' }
         }
         $hint = 'install uv 0.9.0 or later and run the installer again'
-        $info = & $uv --version
-        if ($LASTEXITCODE -ne 0 -or $info -notmatch '^uv (\d+\.\d+\.\d+)(?: |$)') {
-            throw 'cannot read uv version'
+        if ((Get-UvVersion $uv) -lt $MinimumUv) {
+            $hint = Get-InstallHint 'update uv with your package manager and run the installer again'
+            if (-not (Test-ProfilePath $uv)) { throw 'cannot update uv outside the user profile' }
+            '==> Update uv'
+            & $uv self update
+            if ($LASTEXITCODE -ne 0) { throw 'uv self update failed' }
+            if ((Get-UvVersion $uv) -lt $MinimumUv) { throw 'uv is still too old after update' }
         }
-        if ([version]$Matches[1] -lt [version]'0.9.0') { throw 'uv is too old' }
-        $hint = 'check uv tool dir --bin'
-        $toolBin = & $uv tool dir --bin
-        if ($LASTEXITCODE -ne 0 -or -not $toolBin -or -not [IO.Path]::IsPathRooted($toolBin)) {
-            throw 'cannot find the uv tool bin directory'
-        }
-
+        $hint = 'check the uv directories under %USERPROFILE%'
+        $paths = Get-InstallLayout $uv
+        $toolBin = $paths.Bin
         $hint = 'check uv tool list or explicitly reinstall with -Package'
-        $state = Get-ToolState $uv
+        $state = Get-ToolState $uv $paths.Tool
         if ($state -and $state.Keep) {
             $expected = $state.Previous
         } else {
@@ -364,9 +418,8 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         }
 
         '==> Check PATH'
-        $directory = [IO.Path]::GetDirectoryName($uv)
-        if ($directory -ne $toolBin -and -not (Test-OnPath $directory)) {
-            Show-PathCommand $directory
+        if ($paths.UvBin -ne $toolBin -and -not (Test-OnPath $paths.UvBin)) {
+            Show-PathCommand $paths.UvBin
         }
         if (-not (Test-OnPath $toolBin)) {
             if (-not $NoModifyPath) {
