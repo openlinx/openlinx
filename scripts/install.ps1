@@ -33,7 +33,8 @@ function Test-OnPath([string]$Directory) {
 
 function Show-PathCommand([string]$Directory) {
     $quoted = $Directory.Replace('`', '``').Replace('$', '`$') -replace '(["\u201c-\u201e])', '`$1'
-    'would run: $env:Path = "' + $quoted + ';$env:Path"'
+    $prefix = if ($DryRun) { 'would run: ' } else { '' }
+    $prefix + '$env:Path = "' + $quoted + ';$env:Path"'
 }
 
 function Test-OpenLinxPackage([string]$Spec) {
@@ -120,7 +121,9 @@ if ($args.Count -gt 0) {
 } elseif ($Help) {
     [Console]::Out.WriteLine($usage)
     [Console]::Out.WriteLine(@'
-The Windows installer is under development. Only -Help and -DryRun are available.
+Preview with -DryRun. To install a local wheel with uv 0.9.0 or later, use:
+  .\install.ps1 -NoSkill -NoModifyPath -Package <path-to-openlinx-wheel>
+Other installation modes are still under development.
 
 To uninstall the CLI, run: uv tool uninstall openlinx
 Remove the Skill folders and any project copies:
@@ -183,10 +186,63 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         Show-SkillPlan
     }
     $status = 0
-} else {
-    [Console]::Error.WriteLine('error: Windows installation is not available in this build')
-    [Console]::Error.WriteLine('hint: run OpenLinx from a source checkout')
+} elseif (-not $NoSkill -or -not $NoModifyPath -or $Package -notlike '*.whl' -or
+          -not (Test-OpenLinxPackage $Package)) {
+    [Console]::Error.WriteLine('error: this build only installs local OpenLinx wheels')
+    [Console]::Error.WriteLine('hint: use -NoSkill -NoModifyPath -Package <path-to-openlinx-wheel>')
     $status = 1
+} else {
+    $status = 1
+    $savedEncoding = [Console]::OutputEncoding
+    try {
+        # uv reports paths and the CLI writes its tables in UTF-8, even with redirected output.
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $hint = 'check the wheel path supplied to -Package'
+        $wheel = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Package)
+        if (-not [IO.File]::Exists($wheel)) { throw "wheel not found: $Package" }
+        $expected = [IO.Path]::GetFileName($wheel).Split('-')[1]
+
+        '==> Check uv'
+        $hint = 'install uv 0.9.0 or later and run the installer again'
+        $uv = Find-Uv
+        if (-not $uv) { throw 'uv not found' }
+        $info = & $uv --version
+        if ($LASTEXITCODE -ne 0 -or $info -notmatch '^uv (\d+\.\d+\.\d+)(?: |$)') {
+            throw 'cannot read uv version'
+        }
+        if ([version]$Matches[1] -lt [version]'0.9.0') { throw 'uv is too old' }
+        $hint = 'check uv tool dir --bin'
+        $toolBin = & $uv tool dir --bin
+        if ($LASTEXITCODE -ne 0 -or -not $toolBin -or -not [IO.Path]::IsPathRooted($toolBin)) {
+            throw 'cannot find the uv tool bin directory'
+        }
+
+        '==> Install OpenLinx'
+        $hint = "check the package and Python $PythonVersion"
+        & $uv tool install --python $PythonVersion --reinstall $wheel
+        if ($LASTEXITCODE -ne 0) { throw 'OpenLinx installation failed' }
+
+        '==> Check PATH'
+        if (-not (Test-OnPath $toolBin)) { Show-PathCommand $toolBin }
+
+        '==> Verify the CLI'
+        $linx = [IO.Path]::Combine($toolBin, 'linx.exe')
+        $hint = "check $linx"
+        if (-not [IO.File]::Exists($linx)) { throw 'installed linx.exe not found' }
+        $version = & $linx --version
+        if ($LASTEXITCODE -ne 0) { throw 'linx --version failed' }
+        if ($version -cne "OpenLinx $expected") { throw "expected OpenLinx $expected, got $version" }
+        $version
+
+        '==> Run Doctor'
+        & $linx doctor --format table
+        $status = if ($LASTEXITCODE -eq 0) { 0 } else { 10 }
+    } catch {
+        [Console]::Error.WriteLine("error: $($_.Exception.Message)")
+        [Console]::Error.WriteLine("hint: $hint")
+    } finally {
+        [Console]::OutputEncoding = $savedEncoding
+    }
 }
 
 # A downloaded script block shares the caller's session.
