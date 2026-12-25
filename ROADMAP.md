@@ -21,7 +21,7 @@ Each milestone ships as a set of OpenSpec changes in `openspec/changes/`. Change
 ## Positioning
 
 A deep, local technical crawler for agents. Other tools already ship a crawler with a CLI, an MCP server and a Skill, and a SQLite store or no telemetry alone sets none apart; the open all-in-one SEO suites offer the audit as one capped module on top of a paid data API. The roadmap targets these capabilities.
-- **Your crawl is a database:** arbitrary read-only SQL over a public, versioned schema, with every Issue reproducible by a query. Each Crawl is a SQLite file with a documented schema ([ADR-0002](docs/adr/0002-sqlite-crawl-store-public-schema.md)). The planned `linx sql` Command will support reads while a background Crawl writes.
+- **Your crawl is a database:** arbitrary read-only SQL over a public, versioned schema, with every Issue reproducible by a query. Each Crawl is a SQLite file with a documented schema ([ADR-0002](docs/adr/0002-sqlite-crawl-store-public-schema.md)). The [`linx sql` Command](docs/querying.md) reads committed results while a background Crawl writes.
 - **A contract-tested CLI for agents:** one JSON result per Command, a registry of diagnostics and error codes, and cursor paging.
 - **Local diff and crawl continue:** The candidate can resume a stopped or interrupted Crawl from its saved state. Crawl Diff (v0.2) will compare two local crawl files.
 - **Built for large sites, with no page cap:** a full crawl of every URL in Scope, never a sample, at the scale target of about 500k URLs. Checking 50 pages is a commodity; a complete crawl of a large site, run in the background for hours and queried while it runs, is the job. The frontier lives in the crawl file. The post-release 026 soak test will measure memory at the scale target.
@@ -53,14 +53,14 @@ for the source revisions and checks. List and Sitemap modes belong to the
 | 030 | `030-add-page-data` | `page-data` | none (data only) | The candidate uses Links layout C. The Writer measurements are recorded. Final review and integration checks remain open. |
 | 040 | `040-add-rules` | `rules` | `rules` | All 42 Rules and saved and live Issue readers in main through [PR #83](https://github.com/openlinx/openlinx/pull/83). Health Score merged in [PR #84](https://github.com/openlinx/openlinx/pull/84). [Archived tasks](openspec/changes/archive/2026-11-28-040-add-rules/tasks.md) and [Rules specification](openspec/specs/rules/spec.md). |
 | 050 | `050-add-query-and-segments` | `querying` | `summary`, `pages`, `page`, `issues`, `sql` | The candidate adds filtering and sorting for Affected URLs. Cross-platform acceptance remains open. |
-| 026 | `026-add-parse-pool` | `crawl-performance` | none | The candidate prepares Pages in a process pool. The 10k HTTP results are recorded. D6 comparisons and shutdown checks remain open. |
+| 026 | `026-add-parse-pool` | `crawl-performance` | none | The candidate prepares Pages in a process pool. The 10k HTTP results are recorded. Physical Windows interrupts remain open. The D6 comparison is deferred. |
 | 060 | `060-add-crawl-control` | `crawl-control` | `crawl --detach` (Follow links mode), `status`, `stop`, `resume` | The candidate includes Detach, Stop, Resume and interrupted-run recovery. Concurrent control and native acceptance remain open. |
-| 080 | `080-add-agent-skill` | `agent-skill`, `diagnostics` | `skill install`, `doctor` | The candidate includes both Commands. Skill preservation, proxy handling and the Claude Code walkthrough remain open. |
-| 100 | [`100-add-installers`](openspec/changes/100-add-installers/tasks.md) | `installation` | `install.sh`, `install.ps1` | Planned for v0.1. Native installer checks are required before publication. |
+| 080 | `080-add-agent-skill` | `agent-skill`, `diagnostics` | `skill install`, `doctor` | The candidate includes both Commands. Doctor checks proxy settings. Final Skill preservation tests, tagged installer instructions and client walkthroughs remain open. |
+| 100 | [`100-add-installers`](openspec/changes/100-add-installers/tasks.md) | `installation` | `install.sh`, `install.ps1` | [Linux and macOS](docs/installation.md) support a local wheel from a checkout. PowerShell and native checks on the final wheel remain open. |
 | 085 | [`085-add-release`](openspec/changes/085-add-release/tasks.md) | tag, wheel, Skill and native smoke | none (release workflow) | Packaging and native smoke checks exist. The final revision, release settings, publication and verification remain open. |
 
-For v0.1, 100 will install OpenLinx in one command on Linux, macOS and Windows.
-085 will also publish the package to PyPI for installation with `uv tool install` or `pipx`.
+The release target is one command on Linux, macOS and Windows. After publication,
+`uv tool install` and `pipx` will also install the package from PyPI.
 
 ### Build order
 
@@ -257,9 +257,9 @@ If a change needs something another change owns, it depends on that change inste
   - To weigh at its re-grounding, not decided: a polished, terminal-style look with switchable dark palettes and a light one, a monospace and sans-serif pairing, block-character bars, terse copy, and charts richer than a minimal SVG builder; it meets the draft's no-web-fonts rule, its own SVG builder and its offline CSP (070 design, Open Questions).
   - The **end-to-end CI test** on all three OSes: `crawl --detach` → `status` → `issues` → `report`.
 - **080-add-agent-skill** (min in v0.1):
-  - **The Skill** (workflows, install instructions and one-liners), generated from `linx commands` by a developer script (`scripts/generate_skill.py`). In v0.1 it offers `uv tool install` and the scripts from 100. Agents ask before installing and skip installing the Skill again.
+  - **The Skill** (workflows, install instructions and one-liners), generated from `linx commands` by a developer script (`scripts/generate_skill.py`). The generated Skill currently offers `uv tool install`. Task 080.3.2 adds the tagged scripts from 100. Agents ask before installing and skip installing the Skill again.
   - `skill install`, and the outdated-Skill notice.
-  - Large Crawls in v0.1: the Skill starts a Crawl with `crawl --detach`, follows it with `status`, queries it with `issues` and `sql` while it runs, ends it with `stop`, and continues an interrupted one with `resume`. Whether it also passes `--max-urls` is decided when 080 is re-grounded.
+  - Large Crawls in v0.1: the Skill starts a Crawl with `crawl --detach`, follows it with `status`, queries it with `issues` and `sql` while it runs, ends it with `stop`, and continues an interrupted one with `resume`. It passes an explicit URL request budget as `--max-urls` and checks the [Workspace limit](docs/skill.md) for a whole-Scope request.
   - `doctor`, whose TLS check uses 022's TLS setup.
   - An **SQL cookbook** in the Skill: `sql` recipes over the public schema. **(v0.2)** Segment recipes.
   - **(v0.2)** the Full audit workflow (it needs 070's `report brief`); the dry run and the Hand-off rule (when the URL estimate is `null`, the Skill hands the command to the user), which need 060; Segments and their recipes; `doctor --proxy`; and the plugin marketplace, which ships with 090's `.mcp.json`.

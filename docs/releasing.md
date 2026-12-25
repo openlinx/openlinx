@@ -5,6 +5,12 @@ The [release workflow](../.github/workflows/release.yml) starts with a push of a
 Follow the [release acceptance tasks](../openspec/changes/085-add-release/tasks.md)
 for the required evidence.
 
+**Current limit.** The workflow below handles two distributions and three
+direct wheel checks. Before creating a production tag, complete the
+[installer and release tasks](../openspec/changes/100-add-installers/tasks.md)
+and update this procedure for five verified assets and four additional
+installer checks. See the [release checkpoint](development-state.md#release-checkpoint).
+
 ## Pin and rehearse the candidate
 
 - Record the approved full commit SHA as `SOURCE_SHA` and its Git tree SHA as
