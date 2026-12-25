@@ -541,6 +541,39 @@ def test_windows_exact_package_overrides_the_default(
     ]
 
 
+def test_windows_package_cannot_be_a_uv_option(powershell: str, profile: dict[str, str]) -> None:
+    wheel = "-build/openlinx-1-py3-none-any.whl"
+    result = _run_block(powershell, profile, f"-DryRun -Package '{wheel}'")
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    assert result.stdout == ""
+    assert "usage:" in result.stderr
+    assert "-Package" in result.stderr
+    explicit = _run_block(powershell, profile, f"-DryRun -Package './{wheel}'")
+    assert explicit.returncode == 0, (explicit.stdout, explicit.stderr)
+    assert explicit.stderr == ""
+    assert (
+        "would run: uv tool install --python 3.14 --reinstall ./-build/openlinx-1-py3-none-any.whl"
+        in explicit.stdout.splitlines()
+    )
+
+
+def test_windows_path_command_quotes_powershell_delimiters(
+    powershell: str, profile: dict[str, str]
+) -> None:
+    home = Path(profile["USERPROFILE"])
+    env = {**profile, "UV_TOOL_BIN_DIR": str(home / "tools\u201d$bin")}
+    result = _run_block(
+        powershell,
+        env,
+        "-DryRun -NoSkill",
+        before_script="[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)",
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    expected = f'would run: $env:Path = "{home}\\tools`\u201d`$bin;$env:Path"'
+    assert expected in result.stdout.splitlines()
+
+
 @pytest.mark.parametrize(
     "package",
     [
