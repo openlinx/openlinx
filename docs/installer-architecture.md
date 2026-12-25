@@ -2,7 +2,10 @@
 
 The [POSIX script](../scripts/install.sh) installs OpenLinx from a local
 wheel today. The [installation guide](installation.md) covers that route.
-The PowerShell script and release bundle below are targets for
+The [PowerShell script](../scripts/install.ps1) can show help and preview
+the first steps in a fresh profile. Running it without `-Help` or `-DryRun`
+returns a failure until installation is available. The complete Windows
+installation and release bundle below are targets for
 [change 100](../openspec/changes/100-add-installers/tasks.md).
 The [design](../openspec/changes/100-add-installers/design.md) and
 [scenarios](../openspec/changes/100-add-installers/specs/installation/spec.md)

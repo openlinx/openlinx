@@ -65,8 +65,26 @@ then in `~/.local/bin`.
 
 ## Windows PowerShell 5.1 and PowerShell 7
 
-The Windows installer is under development. Use the command below only
-after the v0.1.0rc1 release has been published and you trust its source.
+### Try the preview from a checkout
+
+Windows installation is still under development. In a fresh profile,
+you can inspect the help and the first steps of the default install plan.
+The preview looks for uv and shows how to obtain it if it is missing.
+It does not download or install software.
+
+```powershell
+.\scripts\install.ps1 -Help
+.\scripts\install.ps1 -DryRun
+```
+
+The other options shown in the usage line are reserved for later steps.
+Do not rely on this preview for package overrides, upgrades or Skill
+installation. A real install currently stops with exit code 1.
+
+### Download after publication
+
+Use the command below only after the v0.1.0rc1 release has been
+published and you trust its source.
 It downloads the whole script before running it in your current session.
 If the request fails or the response is empty, the command stops and
 leaves `$LASTEXITCODE` set to 1.
