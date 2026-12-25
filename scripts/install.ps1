@@ -23,16 +23,26 @@ function Find-Uv {
     }
 }
 
+function Test-AgentPresent([string]$Name) {
+    if ([IO.Directory]::Exists("$env:USERPROFILE\.$Name")) { return $true }
+    # Get-Command can stall on a missing command in a fresh Windows PowerShell profile.
+    $extensions = @('.ps1') + ($env:PATHEXT -split ';')
+    foreach ($directory in $env:PATH -split ';') {
+        if (-not $directory) { continue }
+        foreach ($extension in $extensions) {
+            if (-not $extension) { continue }
+            $file = [IO.Path]::Combine($directory.Trim('"'), "$Name$extension")
+            if ([IO.File]::Exists($file)) { return $true }
+        }
+    }
+    return $false
+}
+
 function Show-SkillPlan {
     if ($NoSkill) { return }
-    # Look only on PATH. Discovering modules in a fresh profile can build a cache.
-    $PSModuleAutoLoadingPreference = 'None'
     $detected = $false
     foreach ($target in 'claude', 'codex') {
-        if (-not [IO.Directory]::Exists("$env:USERPROFILE\.$target") -and
-            -not (Get-Command $target -CommandType Application,ExternalScript -ErrorAction SilentlyContinue)) {
-            continue
-        }
+        if (-not (Test-AgentPresent $target)) { continue }
         $detected = $true
         $agent = if ($target -eq 'claude') { 'Claude Code' } else { 'Codex' }
         $root = if ($target -eq 'claude') { '.claude' } else { '.agents' }
