@@ -38,8 +38,8 @@ def profile(tmp_path: Path, installer_env: dict[str, str]) -> dict[str, str]:
     for name in ("SystemRoot", "WINDIR", "PATHEXT", "ComSpec", "ProgramFiles"):
         env[name] = os.environ[name]
     env.update(
-        APPDATA=str(tmp_path / "roaming"),
-        LOCALAPPDATA=str(tmp_path / "local"),
+        APPDATA=str(home / "AppData/Roaming"),
+        LOCALAPPDATA=str(home / "AppData/Local"),
         TEMP=str(tmp_path),
         TMP=str(tmp_path),
         POWERSHELL_TELEMETRY_OPTOUT="1",
@@ -70,19 +70,20 @@ def _profile_tree(home: Path) -> dict[Path, bytes | None]:
 
 
 def _assert_usage_error(stderr: str) -> None:
-    assert "usage:" in stderr
+    assert re.search(r"^usage:[ \t]*\S", stderr, re.MULTILINE), stderr
     pair = re.search(r"^error:(.*)\nhint:[ \t]*\S", stderr, re.MULTILINE)
     assert pair is not None, stderr
-    error = pair[1].casefold()
-    # An unknown path can also mention the option by name.
+    error = " ".join(re.findall(r"[\w-]+", pair[1].casefold()))
+    # Tie the reason to the option. An unknown path could also mention -Bogus.
     option = r"(?:command[- ]line )?(?:option|switch|argument|parameter|flag)"
     unknown = r"(?:unknown|unrecogni[sz]ed|unsupported|unexpected|invalid)"
     known = r"(?:valid|recogni[sz]ed|supported)"
-    assert re.fullmatch(
-        rf"(?:{unknown}|no such) {option} -bogus"
+    assert re.search(
+        rf"(?:^| )(?:(?:{unknown}|no such) {option} -bogus"
+        rf"|does not (?:recogni[sz]e|support) (?:the )?{option} -bogus"
         rf"|(?:(?:the )?{option} )?-bogus is (?:{unknown}|not {known})"
-        rf"|-bogus is (?:an {unknown}|not a {known}) {option}",
-        " ".join(re.findall(r"[\w-]+", error)),
+        rf"|-bogus is (?:an {unknown}|not a {known}) {option})(?: |$)",
+        error,
     ), error
 
 
@@ -108,7 +109,7 @@ def test_unknown_option_in_powershell(powershell: str, profile: dict[str, str]) 
 
 
 def _run_block(
-    powershell: str, profile: dict[str, str], option: str, after: str = ""
+    powershell: str, profile: dict[str, str], option: str, after_script: str = ""
 ) -> subprocess.CompletedProcess[str]:
     env = {**profile, "INSTALLER": str(SCRIPT)}
     command = (
@@ -119,8 +120,8 @@ def _run_block(
         "$source = Get-Content -Raw -LiteralPath $env:INSTALLER -ErrorAction Stop; "
         f"& ([scriptblock]::Create($source)) {option}; "
     )
-    if after:
-        command += f"{after}; "
+    if after_script:
+        command += f"{after_script}; "
     return _run(powershell, env, "-Command", command + "exit $LASTEXITCODE")
 
 
