@@ -50,9 +50,14 @@ sh -s -- --dry-run --no-modify-path --package "./openlinx-0.1.0rc1-py3-none-any.
 | `--dry-run` | Print planned commands and questions. Leave the user profile and cache unchanged. |
 | `--yes`, `-y` | Install missing Skills for detected agents without asking. |
 | `--no-skill` | Skip all Skill actions, including with `--yes`. |
-| `--package` | Supply a local wheel path or a pinned package as the next argument. This requests a reinstall and can replace a newer version. |
+| `--package` | Supply a local OpenLinx wheel path or an exact pin such as `openlinx==0.1.0rc1`. This requests a reinstall and can replace a newer version. |
 | `--no-modify-path` | Keep startup files unchanged. Use the printed PATH command in the current terminal. |
 | `--help` | Show usage and removal instructions. |
+
+The preview checks that the package names OpenLinx. For another package,
+it shows the refusal and stops before planning any download. You can preview
+a wheel path before building the wheel. The actual installation requires
+the file to exist.
 
 A default run keeps an equal or newer version of OpenLinx installed by uv.
 The plan checks for uv on PATH, in `UV_INSTALL_DIR` and `XDG_BIN_HOME`,

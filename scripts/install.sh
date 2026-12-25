@@ -85,7 +85,7 @@ install_failed() {
 }
 
 invalid_package() {
-    fail 'expected a local OpenLinx wheel or an exact OpenLinx version' \
+    report_blocker 'expected a local OpenLinx wheel or an exact OpenLinx version' \
         'use --package <wheel> or --package openlinx==<version>'
 }
 
@@ -603,19 +603,21 @@ else
     uv=
     prepare_bootstrap
 fi
-if [ "$dry_run" = yes ]; then print_plan; fi
 
 pin=
 case "$package" in
     '') selected=$OPENLINX_VERSION ;;
     *.whl)
-        [ -f "$package" ] ||
-            install_failed "wheel not found: $package" 'check the path supplied to --package'
+        # A preview can describe a wheel that has yet to be built.
+        if [ "$dry_run" = no ]; then
+            [ -f "$package" ] ||
+                install_failed "wheel not found: $package" 'check the path supplied to --package'
+            package=$(absolute_path "$package")
+        fi
         filename=${package##*/}
         case "$filename" in openlinx-*-*.whl) ;; *) invalid_package ;; esac
         release=${filename#openlinx-}
-        selected=${release%%-*}
-        package=$(absolute_path "$package") ;;
+        selected=${release%%-*} ;;
     *)
         # Restrict the input to one exact OpenLinx requirement. uv validates the version.
         LC_ALL=C PIN="$package" awk 'BEGIN {
@@ -625,6 +627,7 @@ case "$package" in
         }' || invalid_package
         pin=${package#*==} ;;
 esac
+if [ "$dry_run" = yes ]; then print_plan; fi
 if [ -z "$uv" ]; then bootstrap_uv; fi
 uv_supported || update_uv
 

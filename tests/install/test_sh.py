@@ -744,6 +744,27 @@ def test_package_spec(with_uv: dict[str, str], wheel: Path) -> None:
     assert "openlinx==" not in result.stdout
 
 
+@pytest.mark.parametrize("package", ["other==1", "other-1-py3-none-any.whl"])
+def test_plan_rejects_another_package_before_bootstrap(
+    installer_env: dict[str, str], tmp_path: Path, package: str
+) -> None:
+    if package.endswith(".whl"):
+        (tmp_path / package).touch()
+    before = profile_tree(tmp_path)
+    args = ("--package", package)
+    actual = run_sh(installer_env, *args)
+    assert actual.returncode == 1, (actual.stdout, actual.stderr)
+    assert actual.stdout == ""
+    error, hint = actual.stderr.splitlines()
+    assert "openlinx" in error.lower()
+    assert "wheel" in error.lower()
+    assert re.search(r"\b(?:exact|pinned)\b", error, re.I)
+    assert "--package" in hint
+    assert profile_tree(tmp_path) == before
+
+    assert bootstrap_blocker(installer_env, *args) == (error, hint)
+
+
 def test_uv_tool_bin_query_failure_stops_the_plan(
     with_uv: dict[str, str], isolated_home: Path
 ) -> None:

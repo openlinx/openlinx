@@ -35,9 +35,10 @@ and run startup hooks. The POSIX preview reads the uv receipt and package
 metadata with `-I -B -S`. A populated profile with a startup hook and an
 empty profile with no cache both need before-and-after checks.
 
-Validate the package name and pin or wheel form before showing a command.
-A preview can quote a future wheel path containing spaces. Only execution
-needs the file to exist. Keep one decision about installing, retaining or
+Check the OpenLinx name and basic argument form before showing a command.
+The preview can quote a future wheel path containing spaces. During
+execution the file must exist, and uv validates the version or wheel.
+Keep one decision about installing, retaining or
 explicitly reinstalling within each script. Rendering a command and passing
 an argument vector to uv are separate operations.
 
