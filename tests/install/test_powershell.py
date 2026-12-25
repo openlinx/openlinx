@@ -83,8 +83,11 @@ def test_unknown_option_in_powershell(shell: str, version: str, profile: dict[st
     assert host.returncode == 0, host.stderr
     assert host.stdout.strip().startswith(version), host.stdout
 
+    home = Path(profile["USERPROFILE"])
+    startup = [str(p.relative_to(home)) for p in home.rglob("*")]
     result = _run(executable, profile, "-File", str(SCRIPT), "-Bogus")
     assert result.returncode == 2, (result.stdout, result.stderr)
     _assert_usage_error(result.stderr)
     assert result.stdout == ""
-    assert not any(Path(profile["USERPROFILE"]).iterdir())
+    final = [str(p.relative_to(home)) for p in home.rglob("*")]
+    assert not final, (startup, final)
