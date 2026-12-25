@@ -727,6 +727,20 @@ def _check_installed_cli(env: dict[str, str], expected: str) -> None:
     assert installed.stdout.splitlines() == [expected]
 
 
+def _assert_skill_failure(stderr: str, destination: Path) -> None:
+    error, hint = stderr.splitlines()[-2:]
+    assert re.fullmatch(
+        r"error: (?i:(?:Skill installation failed|could not install the Skill) for Claude Code)\.?",
+        error,
+    ), error
+    assert re.fullmatch(
+        r"hint: (?i:(?:check|verify) (?:the path and )?permissions (?:for|on|at)) "
+        + re.escape(str(destination))
+        + r"\.?",
+        hint,
+    ), hint
+
+
 @pytest.mark.parametrize("skill", ["skip", "blocked", "missing"])
 def test_windows_doctor_failure(
     powershell: str,
@@ -750,12 +764,17 @@ def test_windows_doctor_failure(
         f"{options} -NoModifyPath -Package $env:WHEEL",
         before_script=(
             "[Console]::OutputEncoding = [Text.Encoding]::ASCII; "
+            "$processPath = $env:Path; "
+            "$userPath = [Environment]::GetEnvironmentVariable('Path', 'User'); "
             "$PSNativeCommandUseErrorActionPreference = $true; $ErrorActionPreference = 'Stop'"
         ),
         after_script=(
             "if ([Console]::OutputEncoding.CodePage -ne 20127) { exit 91 }; "
             "if (!$PSNativeCommandUseErrorActionPreference -or $ErrorActionPreference -ne 'Stop') "
-            "{ exit 92 }; Write-Output ('after ' + $LASTEXITCODE)"
+            "{ exit 92 }; "
+            "if ($processPath -cne $env:Path) { exit 93 }; "
+            "if ($userPath -cne [Environment]::GetEnvironmentVariable('Path', 'User')) "
+            "{ exit 94 }; Write-Output ('after ' + $LASTEXITCODE)"
         ),
         timeout=90,
     )
@@ -773,9 +792,7 @@ def test_windows_doctor_failure(
         assert parent.read_bytes() == b"keep"
         assert errors[1]["code"] == "skill_install_incomplete"
         assert errors[1]["details"]["targets"] == ["claude"]
-        assert re.search(
-            r"^error: .*Skill.*Claude Code.*\nhint: .+skills\\openlinx", result.stderr, re.M
-        )
+        _assert_skill_failure(result.stderr, parent / "openlinx")
     else:
         root = parent / "openlinx"
         assert {
