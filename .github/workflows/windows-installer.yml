@@ -15,12 +15,13 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
         with:
           python-version: "3.14"
-          version: "0.13.4"
+          version: "0.12.24"
           enable-cache: false
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Exercise Windows PowerShell 5.1 and PowerShell 7
         run: |
+          uv --version
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short --durations=8

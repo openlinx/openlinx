@@ -50,6 +50,11 @@ def profile(tmp_path: Path, installer_env: dict[str, str]) -> dict[str, str]:
     return env
 
 
+@pytest.fixture
+def profile_with_uv(profile: dict[str, str], uv_bin: Path) -> dict[str, str]:
+    return {**profile, "PATH": os.pathsep.join((str(uv_bin), profile["PATH"]))}
+
+
 def _run(executable: str, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     flags = ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
     return subprocess.run(
@@ -338,3 +343,75 @@ def test_uv_bootstrap_reports_child_status(
     assert [(r.method, r.path) for r in server.requests] == [("GET", "/uv.ps1")], run
     assert marker.read_bytes() == b"ran"
     assert run.returncode == 23, (run.stdout, run.stderr)
+
+
+def test_profile_path_with_a_space(
+    powershell: str, profile_with_uv: dict[str, str], tmp_path: Path
+) -> None:
+    home = Path(profile_with_uv["USERPROFILE"])
+    assert home.name == "Test User"
+    (home / ".claude").mkdir()
+    # HOME may point elsewhere when launched from a Unix-style shell on Windows.
+    other = tmp_path / "other"
+    (other / ".codex").mkdir(parents=True)
+    env = {**profile_with_uv, "HOME": str(other)}
+    before = _profile_tree(home)
+    result = _run(powershell, env, "-File", str(SCRIPT), "-DryRun", "-Yes")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert "https://astral.sh/uv/install.ps1" not in result.stdout
+    assert [line for line in result.stdout.splitlines() if "skill" in line.lower()] == [
+        "would run: linx skill install --target claude --require-missing"
+    ]
+    assert _profile_tree(home) == before
+
+
+def test_dry_run_shows_questions_without_reading_input(
+    powershell: str, profile_with_uv: dict[str, str]
+) -> None:
+    home = Path(profile_with_uv["USERPROFILE"])
+    (home / ".claude").mkdir()
+    (home / ".codex").mkdir()
+    before = _profile_tree(home)
+    result = _run_block(powershell, profile_with_uv, "-DryRun")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert [line for line in result.stdout.splitlines() if "skill" in line.lower()] == [
+        "would ask: Install the OpenLinx Skill for Claude Code? [Y/n]",
+        "would ask: Install the OpenLinx Skill for Codex? [Y/n]",
+    ]
+    assert _profile_tree(home) == before
+
+
+def test_plan_skips_present_skills_and_respects_no_skill(
+    powershell: str, profile_with_uv: dict[str, str]
+) -> None:
+    home = Path(profile_with_uv["USERPROFILE"])
+    existing = home / ".claude/skills/openlinx"
+    existing.mkdir(parents=True)
+    (existing / "SKILL.md").write_bytes(b"edited")
+    (home / ".codex").mkdir()
+    before = _profile_tree(home)
+    args = ("-File", str(SCRIPT), "-DryRun", "-Yes")
+    missing = _run(powershell, profile_with_uv, *args)
+    assert missing.returncode == 0, (missing.stdout, missing.stderr)
+    assert missing.stderr == ""
+    assert [line for line in missing.stdout.splitlines() if "skill" in line.lower()] == [
+        "would run: linx skill install --target codex --require-missing"
+    ]
+    disabled = _run(powershell, profile_with_uv, *args, "-NoSkill")
+    assert disabled.returncode == 0, (disabled.stdout, disabled.stderr)
+    assert disabled.stderr == ""
+    assert "skill" not in disabled.stdout.lower()
+    assert _profile_tree(home) == before
+
+
+def test_plan_with_no_agents_shows_the_command_for_later(
+    powershell: str, profile_with_uv: dict[str, str]
+) -> None:
+    result = _run(powershell, profile_with_uv, "-File", str(SCRIPT), "-DryRun", "-Yes")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    (hint,) = (line for line in result.stdout.splitlines() if "skill" in line.lower())
+    assert hint.startswith("would run: Write-Output ")
+    assert "linx skill install --require-missing" in hint
