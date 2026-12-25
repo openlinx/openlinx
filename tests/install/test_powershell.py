@@ -791,7 +791,8 @@ def _startup_files(env: dict[str, str]) -> dict[Path, bytes | None]:
             env,
             "-Command",
             "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
-            "$PROFILE.CurrentUserAllHosts; $PROFILE.CurrentUserCurrentHost",
+            "[IO.Path]::GetFullPath($PROFILE.CurrentUserAllHosts); "
+            "[IO.Path]::GetFullPath($PROFILE.CurrentUserCurrentHost)",
         )
         assert result.returncode == 0, (result.stdout, result.stderr)
         shared, current = result.stdout.splitlines()
@@ -821,6 +822,7 @@ def test_windows_bootstrap_respects_the_path_option(
     assert not (directory / "uv.exe").exists()
     assert not (home / ".local/bin/uv.exe").exists()
     assert "XDG_BIN_HOME" not in env
+    (home / "Documents").mkdir()
     (home / ".profile").write_bytes(b"# existing profile\r\n")
     before = _startup_files(env)
     result = _run_block(
@@ -1108,13 +1110,15 @@ def test_windows_preserves_an_existing_skill(
 
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert _profile_tree(home / ".agents") == before
-    assert _skill_lines(result.stdout) == []
+    if no_skill:
+        assert _profile_tree(claude) == {}
+    # Doctor includes Skill commands in its own table even when offers are disabled.
+    messages = [line for line in result.stdout.splitlines() if not line.lstrip().startswith("│")]
+    assert _skill_lines("\n".join(messages)) == []
     assert not any(
         line.startswith(("==> Install the OpenLinx Skill", "Install the OpenLinx Skill"))
         for line in result.stdout.splitlines()
     ), result.stdout
-    if no_skill:
-        assert _profile_tree(claude) == {}
     _check_installed_cli(env, "OpenLinx 0.1.0rc1")
 
 
