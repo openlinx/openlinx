@@ -7,8 +7,11 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
+from packaging.metadata import Metadata
+from packaging.utils import canonicalize_name
 
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Responses, Site, Status
@@ -609,12 +612,10 @@ def test_windows_plan_rejects_another_package_before_bootstrap(
 
 
 @pytest.fixture
-def windows_install(profile_with_uv: dict[str, str]) -> dict[str, str]:
+def windows_offline(profile_with_uv: dict[str, str]) -> dict[str, str]:
     wheels = os.environ.get("OPENLINX_TEST_WHEELHOUSE")
     if wheels is None:
         pytest.skip("prepare the locked Python 3.14 wheels as described in docs/testing.md")
-    if os.environ.get("OPENLINX_TEST_LIVE_DOCTOR") != "1":
-        pytest.skip("set OPENLINX_TEST_LIVE_DOCTOR=1 for the live Windows Doctor check")
     assert sys.version_info[:2] == (3, 14)
     python = Path(sys.base_prefix) / "python.exe"
     assert python.is_file()
@@ -625,6 +626,13 @@ def windows_install(profile_with_uv: dict[str, str]) -> dict[str, str]:
         "UV_NO_INDEX": "1",
         "UV_PYTHON_DOWNLOADS": "never",
     }
+
+
+@pytest.fixture
+def windows_install(windows_offline: dict[str, str]) -> dict[str, str]:
+    if os.environ.get("OPENLINX_TEST_LIVE_DOCTOR") != "1":
+        pytest.skip("set OPENLINX_TEST_LIVE_DOCTOR=1 for the live Windows Doctor check")
+    return windows_offline
 
 
 @pytest.mark.parametrize("invocation", ["file", "block"])
@@ -686,7 +694,24 @@ def test_successful_windows_install(
     _check_installed_cli(env, expected)
 
 
-def _assert_missing_wheel(stderr: str, wheel: Path) -> None:
+def _check_download_hint(hint: str, disabled: str) -> str:
+    if disabled != "1":
+        assert "network_access" not in hint
+        assert "network access" not in hint.lower()
+        return hint
+    original, _, advice = hint.partition(". ")
+    assert "network_access = true" in advice, hint
+    assert re.fullmatch(
+        r"(?:(?:for downloads|to download packages), )?"
+        r"(?:(?:approve|allow) network access in Codex or )?"
+        r"(?:set|enable) network_access = true\.?",
+        advice,
+        re.I,
+    ), advice
+    return original
+
+
+def _assert_missing_wheel(stderr: str, wheel: Path, disabled: str) -> None:
     pair = re.search(r"^error: (.+)\nhint: (.+)$", stderr, re.MULTILINE)
     assert pair, stderr
     reason, _, path = pair[1].partition(": ")
@@ -694,14 +719,17 @@ def _assert_missing_wheel(stderr: str, wheel: Path) -> None:
     assert path == str(wheel)
     assert re.fullmatch(
         r"(?:check|verify) the (?:wheel )?path (?:supplied to|given to|in) -Package\.?",
-        pair[2],
+        _check_download_hint(pair[2], disabled),
         re.I,
     )
 
 
+@pytest.mark.parametrize("disabled", ["", "1"], ids=["default", "codex-blocked"])
 def test_windows_install_fails_for_a_missing_wheel(
-    powershell: str, profile_with_uv: dict[str, str], tmp_path: Path
+    powershell: str, profile_with_uv: dict[str, str], tmp_path: Path, disabled: str
 ) -> None:
+    if disabled:
+        profile_with_uv["CODEX_SANDBOX_NETWORK_DISABLED"] = disabled
     missing = tmp_path / "missing.whl"
     assert not missing.exists()
     home = Path(profile_with_uv["USERPROFILE"])
@@ -710,8 +738,45 @@ def test_windows_install_fails_for_a_missing_wheel(
         powershell, profile_with_uv, "-File", str(SCRIPT), "-NoSkill", "-Package", str(missing)
     )
     assert result.returncode == 1, (result.stdout, result.stderr)
-    _assert_missing_wheel(result.stderr, missing)
+    _assert_missing_wheel(result.stderr, missing, disabled)
     assert _profile_tree(home) == before
+
+
+@pytest.mark.parametrize("disabled", ["0", "1"])
+def test_windows_codex_hint_when_uv_cannot_resolve_dependencies(
+    powershell: str, windows_offline: dict[str, str], wheel: Path, tmp_path: Path, disabled: str
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    env = windows_offline
+    env.update(UV_FIND_LINKS=str(empty), CODEX_SANDBOX_NETWORK_DISABLED=disabled)
+    env["WHEEL"] = str(wheel)
+    result = _run_block(powershell, env, "-NoSkill -NoModifyPath -Package $env:WHEEL", timeout=45)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert not (Path(env["UV_TOOL_BIN_DIR"]) / "linx.exe").exists(follow_symlinks=False)
+    *uv_lines, error, hint = result.stderr.splitlines()
+    unavailable = re.search(
+        r"\b([\w.-]+) (?:was not found in|is missing from|is absent from) the cache\b",
+        "\n".join(uv_lines),
+        re.I,
+    )
+    assert unavailable, result.stderr
+    with ZipFile(wheel) as archive:
+        (path,) = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+        metadata = Metadata.from_email(archive.read(path))
+    assert canonicalize_name(unavailable[1]) in {
+        canonicalize_name(dep.name)
+        for dep in metadata.requires_dist or ()
+        if dep.marker is None or dep.marker.evaluate()
+    }
+    assert re.fullmatch(
+        r"error: (?:OpenLinx installation failed|failed to install OpenLinx)\.?", error, re.I
+    )
+    assert re.fullmatch(
+        r"hint: (?:check|verify) the package and Python 3\.14\.?",
+        _check_download_hint(hint, disabled),
+        re.I,
+    )
 
 
 def _check_installed_cli(env: dict[str, str], expected: str) -> None:
@@ -757,6 +822,7 @@ def test_windows_doctor_failure(
     parent = agent / "skills"
     if skill == "blocked":
         parent.write_bytes(b"keep")
+        env["CODEX_SANDBOX_NETWORK_DISABLED"] = "1"
     options = "-Yes -NoSkill" if skill == "skip" else "-Yes"
     result = _run_block(
         powershell,
