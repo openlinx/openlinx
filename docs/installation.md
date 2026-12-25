@@ -63,6 +63,18 @@ A default run keeps an equal or newer version of OpenLinx installed by uv.
 The plan checks for uv on PATH, in `UV_INSTALL_DIR` and `XDG_BIN_HOME`,
 then in `~/.local/bin`.
 
+## Windows PowerShell 5.1 and PowerShell 7
+
+The Windows installer is under development. Use the command below only
+after the v0.1.0rc1 release has been published and you trust its source.
+It downloads the whole script before running it in your current session.
+If the request fails or the response is empty, the command stops and
+leaves `$LASTEXITCODE` set to 1.
+
+```powershell
+& { $global:LASTEXITCODE = 1; $s = Invoke-RestMethod -ErrorAction Stop https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.ps1; if ([string]::IsNullOrWhiteSpace($s)) { throw 'Empty installer' }; & ([scriptblock]::Create($s)) }
+```
+
 ## What the installer changes on your machine
 
 Run the installer as your regular user. It needs no administrator rights.

@@ -9,7 +9,12 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts/install.ps1"
+from tests.fixture_site.plugin import StartSite
+from tests.fixture_site.routes import Page, Responses, Site, Status
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/install.ps1"
+GUIDE = ROOT / "docs/installation.md"
 
 pytestmark = [
     pytest.mark.slow,
@@ -103,7 +108,7 @@ def test_unknown_option_in_powershell(powershell: str, profile: dict[str, str]) 
 
 
 def _run_block(
-    powershell: str, profile: dict[str, str], option: str, after: str
+    powershell: str, profile: dict[str, str], option: str, after: str = ""
 ) -> subprocess.CompletedProcess[str]:
     env = {**profile, "INSTALLER": str(SCRIPT)}
     command = (
@@ -113,9 +118,10 @@ def _run_block(
         "$global:LASTEXITCODE = 37; "
         "$source = Get-Content -Raw -LiteralPath $env:INSTALLER -ErrorAction Stop; "
         f"& ([scriptblock]::Create($source)) {option}; "
-        f"{after}; exit $LASTEXITCODE"
     )
-    return _run(powershell, env, "-Command", command)
+    if after:
+        command += f"{after}; "
+    return _run(powershell, env, "-Command", command + "exit $LASTEXITCODE")
 
 
 def test_session_survives_a_dry_run(powershell: str, profile: dict[str, str]) -> None:
@@ -139,3 +145,90 @@ def test_session_survives_an_invalid_option(powershell: str, profile: dict[str, 
     assert result.stdout.splitlines()[-1:] == ["after 2"]
     _assert_usage_error(result.stderr)
     assert _profile_tree(home) == before
+
+
+def test_child_status_in_powershell(powershell: str, profile: dict[str, str]) -> None:
+    # Propagate the status immediately, without a successful command in between.
+    home = Path(profile["USERPROFILE"])
+    before = _profile_tree(home)
+    result = _run_block(powershell, profile, "-Bogus")
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    _assert_usage_error(result.stderr)
+    assert _profile_tree(home) == before
+
+
+def _local_download_command(url: str) -> str:
+    release = "https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.ps1"
+    expected = (
+        "& { $global:LASTEXITCODE = 1; $s = Invoke-RestMethod -ErrorAction Stop "
+        f"{release}; if ([string]::IsNullOrWhiteSpace($s)) {{ throw 'Empty installer' }}; "
+        "& ([scriptblock]::Create($s)) }"
+    )
+    # The Python network guard does not cover a child process. Only run the specified line.
+    lines = GUIDE.read_text(encoding="utf-8").splitlines()
+    assert lines.count(expected) == 1, "Missing or ambiguous PowerShell download command"
+    return expected.replace(release, url)
+
+
+_PROBE = "[IO.File]::WriteAllText($env:PROBE_FILE, 'ran'); $global:LASTEXITCODE = 0"
+_SCRIPT_TYPE = "text/plain; charset=utf-8"
+
+
+def _assert_rejected_download(
+    powershell: str,
+    profile: dict[str, str],
+    fixture_site: StartSite,
+    tmp_path: Path,
+    response: Page | Status,
+    reason: str,
+) -> None:
+    marker = tmp_path / "installer-ran"
+    home = Path(profile["USERPROFILE"])
+    before = _profile_tree(home)
+    env = {**profile, "PROBE_FILE": str(marker)}
+    responses = Responses((response, Page(body=_PROBE, content_type=_SCRIPT_TYPE)))
+    server = fixture_site(Site(routes={"/install.ps1": responses}))
+    download = _local_download_command(server.url("/install.ps1"))
+    # Report the actual exception without overwriting the status set by the guide command.
+    command = (
+        "Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop; "
+        "if ($PSVersionTable.PSVersion.Major -eq 5) { [Net.WebRequest]::DefaultWebProxy = $null } "
+        "else { $PSDefaultParameterValues['Invoke-RestMethod:NoProxy'] = $true }; "
+        "$global:LASTEXITCODE = 37; "
+        f"try {{ {download} }} "
+        "catch { if ($null -ne $_.Exception.Response) { "
+        "Write-Output ('http ' + [int]$_.Exception.Response.StatusCode) "
+        "} else { Write-Output ('error ' + $_.Exception.Message) } }; "
+        "Write-Output ('after ' + $LASTEXITCODE); exit $LASTEXITCODE"
+    )
+    failed = _run(powershell, env, "-Command", command)
+    assert [(r.method, r.path) for r in server.requests] == [("GET", "/install.ps1")]
+    assert not marker.exists()
+    assert failed.stdout.splitlines() == [reason, "after 1"], failed
+    assert failed.returncode == 1, (failed.stdout, failed.stderr)
+    assert _profile_tree(home) == before
+
+    # The same command must execute a nonempty HTTP 200 response at this URL.
+    control = _run(powershell, env, "-Command", command)
+    assert [(r.method, r.path) for r in server.requests] == [("GET", "/install.ps1")] * 2
+    assert control.returncode == 0, (control.stdout, control.stderr)
+    assert control.stdout.splitlines()[-1:] == ["after 0"], control
+    assert marker.read_bytes() == b"ran"
+
+
+def test_failed_download_in_powershell(
+    powershell: str, profile: dict[str, str], fixture_site: StartSite, tmp_path: Path
+) -> None:
+    missing = Status(404, body=_PROBE, content_type=_SCRIPT_TYPE)
+    _assert_rejected_download(powershell, profile, fixture_site, tmp_path, missing, "http 404")
+
+
+def test_an_empty_download_is_an_error_in_powershell(
+    powershell: str, profile: dict[str, str], fixture_site: StartSite, tmp_path: Path
+) -> None:
+    # An empty script leaves no marker even if run. The exact guide command throws this
+    # error before its only script invocation, so an unrelated failure cannot satisfy the test.
+    empty = Page(body="", content_type=_SCRIPT_TYPE)
+    _assert_rejected_download(
+        powershell, profile, fixture_site, tmp_path, empty, "error Empty installer"
+    )
