@@ -14,6 +14,13 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts/install.ps1"
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell hosts required"),
+    pytest.mark.parametrize(
+        ("shell", "version"),
+        [
+            pytest.param("powershell.exe", "5.1.", id="windows-5.1"),
+            pytest.param("pwsh.exe", "7.", id="windows-7"),
+        ],
+    ),
 ]
 
 
@@ -74,25 +81,51 @@ def _assert_usage_error(stderr: str) -> None:
     ), error
 
 
-@pytest.mark.parametrize(
-    ("shell", "version"),
-    [
-        pytest.param("powershell.exe", "5.1.", id="windows-5.1"),
-        pytest.param("pwsh.exe", "7.", id="windows-7"),
-    ],
-)
-def test_unknown_option_in_powershell(shell: str, version: str, profile: dict[str, str]) -> None:
+@pytest.fixture
+def powershell(shell: str, version: str, profile: dict[str, str]) -> str:
     executable = shutil.which(shell)
     assert executable is not None, f"{shell} is required on Windows"
     host = _run(executable, profile, "-Command", "$PSVersionTable.PSVersion.ToString()")
     assert host.returncode == 0, host.stderr
     assert host.stdout.strip().startswith(version), host.stdout
+    return executable
 
+
+def test_unknown_option_in_powershell(powershell: str, profile: dict[str, str]) -> None:
     home = Path(profile["USERPROFILE"])
     # PowerShell itself initializes AppData during the host version check.
     before = _profile_tree(home)
-    result = _run(executable, profile, "-File", str(SCRIPT), "-Bogus")
+    result = _run(powershell, profile, "-File", str(SCRIPT), "-Bogus")
     assert result.returncode == 2, (result.stdout, result.stderr)
     _assert_usage_error(result.stderr)
     assert result.stdout == ""
+    assert _profile_tree(home) == before
+
+
+def _run_block(
+    powershell: str, profile: dict[str, str], option: str, after: str
+) -> subprocess.CompletedProcess[str]:
+    env = {**profile, "INSTALLER": str(SCRIPT)}
+    command = (
+        # A fresh Windows PowerShell profile can spend a minute discovering Get-Content.
+        "Import-Module Microsoft.PowerShell.Management,Microsoft.PowerShell.Utility "
+        "-ErrorAction Stop; "
+        "$global:LASTEXITCODE = 37; "
+        "$source = Get-Content -Raw -LiteralPath $env:INSTALLER -ErrorAction Stop; "
+        f"& ([scriptblock]::Create($source)) {option}; "
+        f"{after}; exit $LASTEXITCODE"
+    )
+    return _run(powershell, env, "-Command", command)
+
+
+def test_session_survives_a_dry_run(powershell: str, profile: dict[str, str]) -> None:
+    home = Path(profile["USERPROFILE"])
+    before = _profile_tree(home)
+    after = "if ($null -eq $LASTEXITCODE -or $LASTEXITCODE -ne 0) { exit 1 }; Write-Output 'after'"
+    result = _run_block(powershell, profile, "-DryRun", after)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    lines = result.stdout.splitlines()
+    assert "would run: uv tool install --python 3.14 openlinx==0.1.0rc1" in lines
+    assert lines[-1] == "after"
     assert _profile_tree(home) == before
