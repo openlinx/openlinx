@@ -23,6 +23,19 @@ function Find-Uv {
     }
 }
 
+function Test-OnPath([string]$Directory) {
+    $wanted = $Directory.Replace('/', '\').TrimEnd('\')
+    foreach ($entry in $env:PATH -split ';') {
+        if ($entry.Trim('"').Replace('/', '\').TrimEnd('\') -eq $wanted) { return $true }
+    }
+    return $false
+}
+
+function Show-PathCommand([string]$Directory) {
+    $quoted = $Directory.Replace('`', '``').Replace('$', '`$').Replace('"', '`"')
+    'would run: $env:Path = "' + $quoted + ';$env:Path"'
+}
+
 function Test-AgentPresent([string]$Name) {
     if ([IO.Directory]::Exists("$env:USERPROFILE\.$Name")) { return $true }
     # Get-Command can stall on a missing command in a fresh Windows PowerShell profile.
@@ -111,12 +124,32 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
     } else {
         "$env:USERPROFILE\.local\bin"
     }
-    if (($env:PATH -split ';') -notcontains $directory) {
-        $quoted = $directory.Replace('`', '``').Replace('$', '`$').Replace('"', '`"')
-        'would run: $env:Path = "' + $quoted + ';$env:Path"'
+    if (-not (Test-OnPath $directory)) { Show-PathCommand $directory }
+
+    # uv and its tools can have separate bin directories.
+    if ($uv) {
+        $toolBin = & $uv tool dir --bin 2>$null
+        if ($LASTEXITCODE -ne 0) { $toolBin = $null }
+    } elseif ($env:UV_TOOL_BIN_DIR) {
+        $toolBin = $env:UV_TOOL_BIN_DIR
+    } elseif ($env:XDG_BIN_HOME) {
+        $toolBin = $env:XDG_BIN_HOME
+    } else {
+        $toolBin = "$env:USERPROFILE\.local\bin"
     }
-    "would run: uv tool install --python $PythonVersion openlinx==$OpenLinxVersion"
-    Show-SkillPlan
+    if (-not $toolBin) {
+        "would run: [Console]::Error.WriteLine('error: cannot find the uv tool bin directory')"
+        "would run: [Console]::Error.WriteLine('hint: check uv tool dir --bin')"
+    } else {
+        "would run: uv tool install --python $PythonVersion openlinx==$OpenLinxVersion"
+        if (-not (Test-OnPath $toolBin)) {
+            if (-not $NoModifyPath) { 'would run: uv tool update-shell' }
+            if ($toolBin -ne $directory) { Show-PathCommand $toolBin }
+        }
+        'would run: linx --version'
+        'would run: linx doctor --format table'
+        Show-SkillPlan
+    }
     $status = 0
 } else {
     [Console]::Error.WriteLine('error: Windows installation is not available in this build')
