@@ -55,7 +55,9 @@ def profile_with_uv(profile: dict[str, str], uv_bin: Path) -> dict[str, str]:
     return {**profile, "PATH": os.pathsep.join((str(uv_bin), profile["PATH"]))}
 
 
-def _run(executable: str, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+def _run(
+    executable: str, env: dict[str, str], *args: str, timeout: int = 20
+) -> subprocess.CompletedProcess[str]:
     flags = ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
     return subprocess.run(
         [executable, *flags, *args],
@@ -65,7 +67,7 @@ def _run(executable: str, env: dict[str, str], *args: str) -> subprocess.Complet
         capture_output=True,
         encoding="utf-8",
         errors="replace",
-        timeout=20,
+        timeout=timeout,
         check=False,
     )
 
@@ -121,6 +123,7 @@ def _run_block(
     after_script: str = "",
     *,
     before_script: str = "",
+    timeout: int = 20,
 ) -> subprocess.CompletedProcess[str]:
     env = {**profile, "INSTALLER": str(SCRIPT)}
     command = (
@@ -135,7 +138,7 @@ def _run_block(
     command += f"& ([scriptblock]::Create($source)) {option}; "
     if after_script:
         command += f"{after_script}; "
-    return _run(powershell, env, "-Command", command + "exit $LASTEXITCODE")
+    return _run(powershell, env, "-Command", command + "exit $LASTEXITCODE", timeout=timeout)
 
 
 def test_session_survives_a_dry_run(powershell: str, profile: dict[str, str]) -> None:
@@ -602,3 +605,90 @@ def test_windows_plan_rejects_another_package_before_bootstrap(
     assert "https://" not in blocker
     assert "uv tool install" not in blocker
     assert _profile_tree(home) == before
+
+
+@pytest.fixture
+def windows_install(profile_with_uv: dict[str, str]) -> dict[str, str]:
+    wheels = os.environ.get("OPENLINX_TEST_WHEELHOUSE")
+    if wheels is None:
+        pytest.skip("prepare the locked Python 3.14 wheels as described in docs/testing.md")
+    assert sys.version_info[:2] == (3, 14)
+    python = Path(sys.base_prefix) / "python.exe"
+    assert python.is_file()
+    return {
+        **profile_with_uv,
+        "PATH": os.pathsep.join((profile_with_uv["PATH"], str(python.parent))),
+        "UV_FIND_LINKS": str(Path(wheels).resolve(strict=True)),
+        "UV_NO_INDEX": "1",
+        "UV_PYTHON_DOWNLOADS": "never",
+    }
+
+
+@pytest.mark.parametrize("invocation", ["file", "block"])
+def test_successful_windows_install(
+    powershell: str,
+    windows_install: dict[str, str],
+    wheel: Path,
+    old_wheel: Path,
+    tmp_path: Path,
+    invocation: str,
+) -> None:
+    if os.environ.get("OPENLINX_TEST_LIVE_DOCTOR") != "1":
+        pytest.skip("set OPENLINX_TEST_LIVE_DOCTOR=1 for the live Windows Doctor check")
+    (tmp_path / "openlinx.toml").write_text("[crawl]\n", encoding="utf-8")
+    env = windows_install
+    tools = Path(env["USERPROFILE"]) / "Custom tools"
+    env["UV_TOOL_BIN_DIR"] = str(tools)
+    assert not tools.exists()
+    assert shutil.which("linx", path=env["PATH"]) is None
+    if invocation == "file":
+        expected = "OpenLinx 0.1.0rc1"
+        result = _run(
+            powershell,
+            env,
+            "-File",
+            str(SCRIPT),
+            "-NoSkill",
+            "-NoModifyPath",
+            "-Package",
+            str(wheel),
+            timeout=90,
+        )
+    else:
+        # A non-default wheel proves the installed version is checked against the selected file.
+        expected = "OpenLinx 0.0.1"
+        env["WHEEL"] = str(old_wheel)
+        result = _run_block(
+            powershell,
+            env,
+            "-NoSkill -NoModifyPath -Package $env:WHEEL",
+            before_script=(
+                "[Console]::OutputEncoding = [Text.Encoding]::ASCII; "
+                "$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')"
+            ),
+            after_script=(
+                "if ([Console]::OutputEncoding.CodePage -ne 20127) { exit 91 }; "
+                "if ($userPath -cne [Environment]::GetEnvironmentVariable('Path', 'User')) "
+                "{ exit 92 }; Write-Output ('after ' + $LASTEXITCODE)"
+            ),
+            timeout=90,
+        )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    lines = result.stdout.splitlines()
+    if invocation == "block":
+        assert lines[-1] == "after 0"
+    assert expected in lines
+    assert len([line for line in lines if line.startswith("==> ") and line[4:].strip()]) >= 4
+    assert f'$env:Path = "{tools};$env:Path"' in lines
+    for check in ("workspace", "network", "tls"):
+        assert re.search(rf"\b{check}\s*│\s*ok\b", result.stdout), result.stdout
+    installed = subprocess.run(
+        [tools / "linx.exe", "--version"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    assert installed.stdout.splitlines() == [expected]
