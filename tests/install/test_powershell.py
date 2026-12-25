@@ -413,5 +413,6 @@ def test_plan_with_no_agents_shows_the_command_for_later(
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert result.stderr == ""
     (hint,) = (line for line in result.stdout.splitlines() if "skill" in line.lower())
-    assert hint.startswith("would run: Write-Output ")
-    assert "linx skill install --require-missing" in hint
+    assert re.fullmatch(
+        r"would run: Write-Output '[^']*linx skill install --require-missing'", hint
+    )

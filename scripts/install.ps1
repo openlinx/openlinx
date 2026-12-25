@@ -25,6 +25,8 @@ function Find-Uv {
 
 function Show-SkillPlan {
     if ($NoSkill) { return }
+    # Look only on PATH. Discovering modules in a fresh profile can build a cache.
+    $PSModuleAutoLoadingPreference = 'None'
     $detected = $false
     foreach ($target in 'claude', 'codex') {
         if (-not [IO.Directory]::Exists("$env:USERPROFILE\.$target") -and
