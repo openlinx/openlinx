@@ -24,32 +24,3 @@ jobs:
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short --durations=8
-      - name: Run the printed uv bootstrap command against a local probe
-        shell: bash
-        run: |
-          cat >> tests/install/test_powershell.py <<'PY'
-
-
-          def test_planned_bootstrap_local(powershell, profile, fixture_site, tmp_path):
-              marker = tmp_path / "ran"
-              env = {**profile, "PROBE_FILE": str(marker)}
-              result = _run(powershell, env, "-File", str(SCRIPT), "-DryRun")
-              assert result.returncode == 0, (result.stdout, result.stderr)
-              command = result.stdout.splitlines()[0].removeprefix("would run: ")
-              url = "https://astral.sh/uv/install.ps1"
-              assert command.count("https://") == 1 and command.count(url) == 1
-              probe = (
-                  "if ($env:UV_NO_MODIFY_PATH -ne '1') { throw 'Incorrect PATH setting' }; "
-                  "if ($PSVersionTable.PSVersion.Major -eq 5 -and "
-                  "[Net.ServicePointManager]::SecurityProtocol -ne 'Tls12') { throw 'Unexpected TLS' }; "
-                  + _PROBE
-              )
-              server = fixture_site(Site(routes={"/uv.ps1": Page(body=probe, content_type=_SCRIPT_TYPE)}))
-              local = command.replace(url, server.url("/uv.ps1"))
-              run = _run(powershell, env, "-Command", local + "; exit $LASTEXITCODE")
-              assert run.returncode == 0, (run.stdout, run.stderr)
-              assert [(r.method, r.path) for r in server.requests] == [("GET", "/uv.ps1")], run
-              assert marker.read_bytes() == b"ran"
-          PY
-          uv run --locked pytest tests/install/test_powershell.py -k planned_bootstrap_local --no-cov -vv --tb=short
-          git restore -- tests/install/test_powershell.py

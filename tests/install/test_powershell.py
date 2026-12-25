@@ -275,10 +275,18 @@ def test_uv_missing_on_windows(powershell: str, profile: dict[str, str]) -> None
     lines = result.stdout.splitlines()
     (bootstrap,) = (line for line in lines if "https://astral.sh/uv/install.ps1" in line)
     assert bootstrap.startswith("would run: ")
-    assert lines.index(bootstrap) < lines.index(
-        "would run: uv tool install --python 3.14 openlinx==0.1.0rc1"
+    directory = home / ".local/bin"
+    path_step = f'would run: $env:Path = "{directory};$env:Path"'
+    assert (
+        lines.index(bootstrap)
+        < lines.index(path_step)
+        < lines.index("would run: uv tool install --python 3.14 openlinx==0.1.0rc1")
     )
-    assert "Tls12" in bootstrap
+    assert (
+        "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12"
+        in bootstrap
+    )
+    assert "$request.SslProtocol = 'Tls12'" in bootstrap
     assert "-ErrorAction Stop" in bootstrap
     assert "[string]::IsNullOrWhiteSpace" in bootstrap
     assert "UV_NO_MODIFY_PATH" in bootstrap
@@ -297,7 +305,34 @@ def test_uv_in_user_bin_needs_no_download(
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert result.stderr == ""
     assert "https://astral.sh/uv/install.ps1" not in result.stdout
-    assert (
-        "would run: uv tool install --python 3.14 openlinx==0.1.0rc1" in result.stdout.splitlines()
+    lines = result.stdout.splitlines()
+    path_step = f'would run: $env:Path = "{directory};$env:Path"'
+    assert lines.index(path_step) < lines.index(
+        "would run: uv tool install --python 3.14 openlinx==0.1.0rc1"
     )
     assert _profile_tree(home) == before
+
+
+def test_uv_bootstrap_reports_child_status(
+    powershell: str, profile: dict[str, str], fixture_site: StartSite, tmp_path: Path
+) -> None:
+    marker = tmp_path / "ran"
+    env = {**profile, "PROBE_FILE": str(marker)}
+    result = _run(powershell, env, "-File", str(SCRIPT), "-DryRun")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    command = result.stdout.splitlines()[0].removeprefix("would run: ")
+    url = "https://astral.sh/uv/install.ps1"
+    assert command.count("https://") == 1 and command.count(url) == 1
+    # Return a distinctive status without exiting the script block or installing uv.
+    probe = (
+        "if ($env:UV_NO_MODIFY_PATH -ne '1') { throw 'Incorrect PATH setting' }; "
+        "if ($PSVersionTable.PSVersion.Major -eq 5 -and "
+        "[Net.ServicePointManager]::SecurityProtocol -ne 'Tls12') { throw 'Unexpected TLS' }; "
+        "[IO.File]::WriteAllText($env:PROBE_FILE, 'ran'); $global:LASTEXITCODE = 23"
+    )
+    server = fixture_site(Site(routes={"/uv.ps1": Page(body=probe, content_type=_SCRIPT_TYPE)}))
+    local = command.replace(url, server.url("/uv.ps1"))
+    run = _run(powershell, env, "-Command", local + "; exit $LASTEXITCODE")
+    assert [(r.method, r.path) for r in server.requests] == [("GET", "/uv.ps1")], run
+    assert marker.read_bytes() == b"ran"
+    assert run.returncode == 23, (run.stdout, run.stderr)
