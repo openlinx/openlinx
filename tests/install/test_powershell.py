@@ -879,6 +879,46 @@ def test_windows_keeps_a_later_candidate(
     _check_installed_cli(env, expected)
 
 
+@pytest.mark.parametrize(
+    ("previous", "message"),
+    [
+        ("0.0.1", "linx 0.0.1 -> 0.1.0rc1"),
+        ("0.1.0rc1", "linx is already up to date"),
+    ],
+)
+def test_windows_explicit_reinstall_reports_the_version_change(
+    powershell: str,
+    windows_install: dict[str, str],
+    uv_bin: Path,
+    old_wheel: Path,
+    wheel: Path,
+    previous: str,
+    message: str,
+) -> None:
+    env = windows_install
+    initial = old_wheel if previous == "0.0.1" else wheel
+    tool = _seed_cli(env, uv_bin, initial, f"OpenLinx {previous}")
+    # An explicit request must reinstall even if both versions are identical.
+    receipt = tool / "uv-receipt.toml"
+    os.utime(receipt, (1_000_000_000, 1_000_000_000))
+    before = receipt.stat().st_mtime_ns
+    result = _run(
+        powershell,
+        env,
+        "-File",
+        str(SCRIPT),
+        "-NoSkill",
+        "-NoModifyPath",
+        "-Package",
+        str(wheel),
+        timeout=90,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert receipt.stat().st_mtime_ns != before
+    assert message in result.stdout.splitlines()
+    _check_installed_cli(env, "OpenLinx 0.1.0rc1")
+
+
 def _assert_skill_failure(stderr: str, destination: Path) -> None:
     error, hint = stderr.splitlines()[-2:]
     assert re.fullmatch(
