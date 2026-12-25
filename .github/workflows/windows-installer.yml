@@ -7,6 +7,10 @@ permissions:
 jobs:
   powershell:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        uv: ["0.12.24", "0.13.4"]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -15,7 +19,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
         with:
           python-version: "3.14"
-          version: "0.12.24"
+          version: ${{ matrix.uv }}
           enable-cache: false
       - name: Install locked dependencies
         run: uv sync --locked

@@ -36,6 +36,23 @@ function Show-PathCommand([string]$Directory) {
     'would run: $env:Path = "' + $quoted + ';$env:Path"'
 }
 
+function Test-OpenLinxPackage([string]$Spec) {
+    # uv validates the version and wheel contents when the file is actually installed.
+    if ($Spec -match '\A[ \t]*openlinx[ \t]*==[ \t]*v?[0-9][a-z0-9.!+_-]*[ \t]*\z') {
+        return $true
+    }
+    $path = $Spec -replace '^[a-z]:', ''
+    if ($path -match '[:*?"<>|\x00-\x1f]') { return $false }
+    return [IO.Path]::GetFileName($Spec) -match '^openlinx-[^-]+-.+\.whl$'
+}
+
+function Format-PackageArgument([string]$Spec) {
+    if ($Spec -match '\A[a-z0-9_./=+-]+\z') { return $Spec }
+    # PowerShell also treats typographic apostrophes as string delimiters.
+    $literal = $Spec -replace '([\x27\u2018-\u201b])', '$1$1'
+    return "'$literal'"
+}
+
 function Test-AgentPresent([string]$Name) {
     if ([IO.Directory]::Exists("$env:USERPROFILE\.$Name")) { return $true }
     # Get-Command can stall on a missing command in a fresh Windows PowerShell profile.
@@ -107,6 +124,10 @@ Crawl data in %USERPROFILE%\.openlinx and project .openlinx folders stays until 
 To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninstallation
 '@)
     $status = 0
+} elseif ($DryRun -and $PSBoundParameters.ContainsKey('Package') -and
+          -not (Test-OpenLinxPackage $Package)) {
+    'would run: [Console]::Error.WriteLine("error: expected a local OpenLinx wheel or an exact OpenLinx version`nhint: use -Package <wheel> or -Package openlinx==<version>")'
+    $status = 0
 } elseif ($DryRun) {
     $uv = Find-Uv
     if (-not $uv) {
@@ -141,7 +162,12 @@ To remove uv, see https://docs.astral.sh/uv/getting-started/installation/#uninst
         "would run: [Console]::Error.WriteLine('error: cannot find the uv tool bin directory')"
         "would run: [Console]::Error.WriteLine('hint: check uv tool dir --bin')"
     } else {
-        "would run: uv tool install --python $PythonVersion openlinx==$OpenLinxVersion"
+        $selection = if ($PSBoundParameters.ContainsKey('Package')) {
+            '--reinstall ' + (Format-PackageArgument $Package)
+        } else {
+            "openlinx==$OpenLinxVersion"
+        }
+        "would run: uv tool install --python $PythonVersion $selection"
         if (-not (Test-OnPath $toolBin)) {
             if (-not $NoModifyPath) { 'would run: uv tool update-shell' }
             if ($toolBin -ne $directory) { Show-PathCommand $toolBin }
