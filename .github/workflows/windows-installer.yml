@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        uv: ["0.13.4"]
+        uv: ["0.12.24", "0.13.4"]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -31,11 +31,57 @@ jobs:
           uv --version
           powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-          # Mutate only this disposable checkout to prove the negative tests.
-          $path = (Resolve-Path scripts/install.ps1).Path
-          $script = [IO.File]::ReadAllText($path)
-          $script = $script.Replace('$env:CODEX_SANDBOX_NETWORK_DISABLED -eq ''1''', '$true')
-          $script = $script.Replace('$hint = "check the path and permissions', '$hint = Get-InstallHint "check the path and permissions')
-          $script = $script.Replace('if ($doctorFailed) { 10 }', 'if ($doctorFailed) { 0 }')
-          [IO.File]::WriteAllText($path, $script)
-          uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short -k "(missing_wheel and default) or (windows_codex_hint and 0-windows) or (windows_doctor_failure and (blocked or skip))"
+          uv run --locked pytest tests/install/test_powershell.py --no-cov -vv --tb=short --durations=8 --junitxml=windows.xml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$tests = Get-Content -Raw windows.xml
+          $real = @($tests.testsuites.testsuite.testcase | Where-Object { $_.name -like 'test_successful_windows_install*' -and !$_.skipped })
+          if ($real.Count -ne 4) { throw 'Expected both real install forms in both PowerShell hosts' }
+          $failures = @($tests.testsuites.testsuite.testcase | Where-Object { $_.name -like 'test_windows_doctor_failure*' -and !$_.skipped })
+          if ($failures.Count -ne 6) { throw 'Expected three Doctor failure cases in each host' }
+          $installErrors = @($tests.testsuites.testsuite.testcase | Where-Object { ($_.name -like 'test_windows_install_fails_for_a_missing_wheel*' -or $_.name -like 'test_windows_codex_hint*') -and !$_.skipped })
+          if ($installErrors.Count -ne 8) { throw 'Expected both network settings for the missing wheel and the offline resolver in each host' }
+  archive:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shell: powershell
+            uv: "0.12.24"
+          - shell: pwsh
+            uv: "0.13.4"
+    timeout-minutes: 10
+    steps:
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+        with:
+          python-version: "3.14"
+          version: ${{ matrix.uv }}
+          enable-cache: false
+      - name: Install the pinned GitHub archive without a checkout
+        env:
+          CHECK_SHELL: ${{ matrix.shell }}
+          VERIFY_ARCHIVE: |
+            $ErrorActionPreference = 'Stop'
+            $profileDir = Join-Path $env:RUNNER_TEMP 'Test User'
+            New-Item -ItemType Directory -Path $profileDir | Out-Null
+            $env:USERPROFILE = $profileDir
+            $env:HOME = $profileDir
+            $env:APPDATA = Join-Path $profileDir 'AppData/Roaming'
+            $env:LOCALAPPDATA = Join-Path $profileDir 'AppData/Local'
+            $env:UV_CACHE_DIR = Join-Path $profileDir '.cache/uv'
+            $env:UV_TOOL_DIR = Join-Path $profileDir '.local/share/uv/tools'
+            $env:UV_TOOL_BIN_DIR = Join-Path $profileDir '.local/bin'
+            Set-Location $profileDir
+            $PSVersionTable.PSVersion.ToString()
+            uv --version
+            uv tool install --python 3.14 'openlinx @ https://github.com/openlinx/openlinx/archive/4e319a93ecf6a53b10bc1899c9293a25faddfb01.tar.gz'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $exe = Join-Path $env:UV_TOOL_BIN_DIR 'linx.exe'
+            $version = & $exe --version
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Write-Output $version
+            if ($version -cne 'OpenLinx 0.1.0rc1') { throw 'Installed version mismatch' }
+        shell: pwsh
+        run: |
+          & "$env:CHECK_SHELL.exe" -NoProfile -NonInteractive -Command $env:VERIFY_ARCHIVE
+          exit $LASTEXITCODE
