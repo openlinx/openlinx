@@ -323,7 +323,8 @@ def test_uv_bootstrap_reports_child_status(
     assert result.returncode == 0, (result.stdout, result.stderr)
     command = result.stdout.splitlines()[0].removeprefix("would run: ")
     url = "https://astral.sh/uv/install.ps1"
-    assert command.count("https://") == 1 and command.count(url) == 1
+    assert command.count("https://") == 1
+    assert command.count(url) == 1
     # Return a distinctive status without exiting the script block or installing uv.
     probe = (
         "if ($env:UV_NO_MODIFY_PATH -ne '1') { throw 'Incorrect PATH setting' }; "
