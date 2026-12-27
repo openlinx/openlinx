@@ -85,7 +85,8 @@ LIMIT 100
 
 ## URLs a Rule affects during a Crawl
 
-Read the recorded Rule with
-`linx sql "SELECT reproduce_sql FROM rules WHERE id = '<rule-id>'" --crawl <id>`
-and review the returned query.
+Look up the enabled Rule recorded for this Crawl.
+`linx sql "SELECT reproduce_sql FROM rules WHERE id = '<rule-id>' AND enabled = 1" --crawl <id>`
+If no row is returned, stop. A disabled Rule's SQL can match URLs that Issues omits.
+Review the returned query before running it.
 Run that query with `linx sql <reviewed-sql> --crawl <id>` using the running Crawl's id.

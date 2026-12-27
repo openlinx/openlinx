@@ -18,7 +18,7 @@ An analysed Page has no canonical declaration and no noindex directive.
 
 ## canonical-relative
 
-An analysed Page declares a canonical using a relative URL.
+A canonical element in the analysed Page's <head> uses a relative href.
 
 - Issue Type `warning`, Priority `low`.
 - Why it matters. A relative canonical can resolve to the wrong URL if the Page's base changes.
