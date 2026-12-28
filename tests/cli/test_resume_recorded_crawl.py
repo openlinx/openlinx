@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from tests.fixture_site.server import ServerHandle
 from tests.support.cli import run_cli, run_cli_process
 from tests.support.crawl_barriers import await_end
 from tests.support.crawls import crawl_row, create_any_crawl, query
-from tests.support.filesystem import file_symlink
+from tests.support.filesystem import file_symlink, windows_share
 from tests.support.proxy import StartProxy
 from tests.support.rules import copy_rules_preview
 from tests.support.workspace import TempWorkspace
@@ -249,7 +250,9 @@ def test_resume_points_to_the_local_workspace_for_its_own_crawl(
     )
 
 
-@pytest.mark.parametrize("selection", ["data", "symlink", "hardlink"])
+@pytest.mark.parametrize(
+    "selection", ["data", "symlink", "hardlink"] + (["unc"] if sys.platform == "win32" else [])
+)
 def test_resume_never_recommends_global_settings_as_a_local_workspace(
     temp_workspace: TempWorkspace,
     selection: str,
@@ -259,7 +262,9 @@ def test_resume_never_recommends_global_settings_as_a_local_workspace(
     shared.mkdir(exist_ok=True)
     target = shared / "openlinx.toml"
     root = shared
-    if selection != "data":
+    if selection == "unc":
+        root = windows_share(shared)
+    elif selection != "data":
         target.touch()
         root = temp_workspace.root
         if selection == "symlink":

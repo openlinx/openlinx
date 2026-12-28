@@ -33,6 +33,13 @@ def supplied_name(name: str, flag: str) -> str:
     return name
 
 
+def _ipv6_text(address: IPv6Address) -> str:
+    # Some Python 3.12 releases render a mapped IPv4 address as two hex groups.
+    # Use one spelling when creating and reopening the same Workspace.
+    mapped = address.ipv4_mapped
+    return f"::ffff:{mapped}" if mapped is not None else address.compressed
+
+
 def storage_label(name: str) -> bool:
     if _GENERATED.fullmatch(name) is None:
         return _portable_name(name)
@@ -40,9 +47,17 @@ def storage_label(name: str) -> bool:
         return True
     address = name.removeprefix("ipv6~").replace("-", ":")
     try:
-        return str(IPv6Address(address)) == address
+        parsed = IPv6Address(address)
     except ValueError:
         return False
+    if _ipv6_text(parsed) == address:
+        return True
+    # Keep Crawls written with the older two-group spelling visible by id and latest.
+    mapped = parsed.ipv4_mapped
+    if mapped is None:
+        return False
+    value = int(mapped)
+    return address == f"::ffff:{value >> 16:x}:{value & 0xFFFF:x}"
 
 
 def seed_label(seed: str) -> str:
@@ -57,7 +72,7 @@ def seed_label(seed: str) -> str:
         return host
     # Reserve ~ for generated labels so a literal hostname can never alias one.
     if ":" in host and "%" not in host:
-        return "ipv6~" + host.replace(":", "-")
+        return "ipv6~" + _ipv6_text(IPv6Address(host)).replace(":", "-")
     readable = re.sub(r"[^a-z0-9._-]", "-", host[:40])
     digest = sha256(host.encode()).hexdigest()[:16]
     return f"host~{readable}-{digest}"

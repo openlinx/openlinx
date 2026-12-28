@@ -7,7 +7,7 @@ import sys
 from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import replace
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 import pytest
 from sqlalchemy import Connection
@@ -29,6 +29,7 @@ from tests.support.clock import FakeClock
 from tests.support.crawling import crawl_result
 from tests.support.crawls import STARTED_AT, crawl_row, query
 from tests.support.fetcher import FakeFetcher, FakePage
+from tests.support.filesystem import windows_share
 from tests.support.settings import ExampleSettings
 from tests.support.workspace import TempWorkspace
 
@@ -112,9 +113,7 @@ def test_a_journal_warning_reaches_the_result_and_the_crawl_file(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
     server = fixture_site(HOME_PAGE)
-    local = PureWindowsPath(temp_workspace.root)
-    # The machine's own administrative share: a real UNC path to the same folder.
-    share = PureWindowsPath(f"//localhost/{local.drive[0]}$/", *local.parts[1:])
+    share = windows_share(temp_workspace.root)
 
     result = run_cli("crawl", server.url("/"), "--workspace", str(share)).json()
     stored = json.loads(crawl_row(Path(result["crawl_file"]))["warnings"])

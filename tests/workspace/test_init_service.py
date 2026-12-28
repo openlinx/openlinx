@@ -1,13 +1,19 @@
 """Verify Workspace initialization through the service API without the CLI."""
 
+import sys
+
+import pytest
+
 from openlinx.output.reporter import Collected
 from openlinx.services.workspace import InitRequest, init_workspace
-from tests.support.filesystem import file_symlink
+from tests.support.filesystem import file_symlink, windows_share
 from tests.support.workspace import TempWorkspace
 
 
-def test_initialising_without_the_cli(temp_workspace: TempWorkspace) -> None:
-    shop = temp_workspace.root / "shop"
+@pytest.mark.parametrize("unc", [False, True] if sys.platform == "win32" else [False])
+def test_initialising_without_the_cli(temp_workspace: TempWorkspace, unc: bool) -> None:
+    root = windows_share(temp_workspace.root) if unc else temp_workspace.root
+    shop = root / "shop"
     (shop / ".openlinx").mkdir(parents=True)
     blog = shop / "blog"
     data = blog / ".openlinx"

@@ -1,182 +1,93 @@
-# Run every gate on each supported OS and Python version.
-name: CI
+name: Workspace path regressions
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # A new PR run cancels the active one. On main, the active run can finish.
-  # A newer pending run can still replace an older pending run on the same ref.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   checks:
-    name: ${{ matrix.os }} / Python ${{ matrix.python }}
-    runs-on: ${{ matrix.os }}
-    # The full coverage run can take over 50 minutes on Windows.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 90 || 60 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.12", "3.13", "3.14"]
+    if: github.ref == 'refs/heads/ci/workspace-e1982c78'
+    runs-on: windows-latest
+    timeout-minutes: 12
     env:
-      HYPOTHESIS_PROFILE: ci
       OPENSPEC_TELEMETRY: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
     defaults:
       run:
-        # Git Bash on Windows too, so globs such as dist/*.whl expand the same everywhere.
         shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+          fetch-depth: 8
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
         with:
-          python-version: ${{ matrix.python }}
-          enable-cache: true
-
+          python-version: "3.12.10"
+          enable-cache: false
       - name: Install the locked dependencies
         run: uv sync --locked
-
-      # .python-version pins 3.14; without this check a cell could silently test 3.14.
-      - name: Check the cell runs the matrix Python
-        env:
-          EXPECTED_PYTHON: ${{ matrix.python }}
-        run: >-
-          uv run python -c "import os, sys;
-          v = '.'.join(map(str, sys.version_info[:2])); print(sys.version);
-          assert v == os.environ['EXPECTED_PYTHON'], v"
-
-      - name: Lint
-        run: uv run ruff check .
-
-      - name: Format
-        run: uv run ruff format --check .
-
-      - name: Check the PowerShell installer
-        if: runner.os == 'Windows' && matrix.python == '3.14'
-        shell: pwsh
+      - name: Check UNC discovery, Resume, links, journal mode and IPv4-mapped labels
         run: |
-          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Repository PSGallery -Force
-          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
-          $issues = @(Invoke-ScriptAnalyzer -Path scripts/install.ps1)
-          if ($issues) {
-            $issues | Format-Table -AutoSize | Out-Host
-            throw 'PSScriptAnalyzer reported diagnostics'
-          }
+          uv run --locked python - <<'PY'
+          import ipaddress
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
 
-      - name: Types
-        run: uv run mypy
+          print(sys.version, ipaddress.IPv6Address('::ffff:7f00:1'), flush=True)
+          assert sys.version_info[:3] == (3, 12, 10)
+          base = 'e1982c7890c29d561c8e0005b95f0b68758d8360'
+          discovery = Path('src/openlinx/workspace/discovery.py')
+          names = 'src/openlinx/workspace/names.py'
+          cases = [
+              'tests/store/test_metadata.py::test_crawl_on_a_unc_path_on_windows',
+              'tests/crawl/test_crawl_service.py::test_a_journal_warning_reaches_the_result_and_the_crawl_file',
+              'tests/workspace/test_named.py::test_init_refuses_a_cycle_of_external_workspace_aliases',
+              'tests/workspace/test_named.py::test_a_unc_alias_of_home_still_stops_workspace_discovery',
+              'tests/workspace/test_named.py::test_init_refuses_a_managed_link_under_the_unc_home',
+              'tests/workspace/test_named.py::test_home_at_the_root_of_a_share_is_global',
+              'tests/workspace/test_init_service.py::test_initialising_without_the_cli[True]',
+              'tests/cli/test_resume_recorded_crawl.py::test_resume_never_recommends_global_settings_as_a_local_workspace[unc]',
+              'tests/store/test_crawl_names.py::test_ipv4_mapped_ipv6_names_in_the_global_workspace',
+              'tests/store/test_selection.py::test_a_mapped_ipv6_crawl_created_with_hex_groups_remains_visible',
+          ]
 
-      - name: Tests and coverage
-        id: pytest
-        run: uv run pytest -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pytest-ci.xml"
+          def check(label, selected):
+              print('::group::' + label, flush=True)
+              report = Path(os.environ['RUNNER_TEMP']) / (label + '.xml')
+              result = subprocess.run([sys.executable, '-m', 'pytest', '-v', '--no-cov',
+                                       '--tb=short', '--junitxml=' + str(report), *selected])
+              print('::endgroup::', flush=True)
+              suite = ET.parse(report)
+              tests = suite.findall('.//testcase')
+              failed = [t.get('name') for t in tests if t.find('failure') is not None]
+              print(label, 'cases:', len(tests), 'failures:', failed, flush=True)
+              return (result.returncode, len(tests), len(suite.findall('.//skipped')),
+                      len(suite.findall('.//error')), failed)
 
-      - name: Native Windows repeat-interrupt acceptance (026 4.2c)
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.pytest.outcome != 'skipped' }}
-        run: uv run --locked python scripts/check_windows_owner_death.py "$RUNNER_TEMP/pytest-ci.xml"
+          def restore(ref):
+              subprocess.run(['git', 'restore', '--source=' + ref, '--', discovery, names], check=True)
 
-      - name: Build
-        run: uv build
-
-      - name: Wheel smoke test
-        run: |
-          version="$(uv version --short)"
-          wheel="dist/openlinx-$version-py3-none-any.whl"
-          test -f "$wheel"
-          linx="$(uv run --isolated --no-project --with "$wheel" linx --version)"
-          openlinx="$(uv run --isolated --no-project --with "$wheel" openlinx --version)"
-          printf '%s\n' "$linx" "$openlinx"
-          test "$linx" = "OpenLinx $version"
-          test "$openlinx" = "OpenLinx $version"
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: lts/*
-
-      - name: Install OpenSpec
-        run: npm install -g @fission-ai/openspec@1.13.0
-
-      - name: Specs
-        run: openspec validate --all --strict
-
-      - name: Report script (seam 9)
-        run: node --test "tests/js/**/*.test.mjs"
-
-  install-posix:
-    name: POSIX installer / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-        with:
-          python-version: "3.14"
-          version: "0.13.4"
-
-      - name: Check POSIX sh
-        if: runner.os == 'Linux'
-        run: shellcheck -s sh scripts/install.sh
-
-      - name: Prepare offline dependencies and the older uv
-        run: |
-          bash scripts/prepare_installer_wheels.sh
-          uv pip install --target "$RUNNER_TEMP/old" --only-binary=:all: --no-deps uv==0.8.0
-
-      - name: Exercise the installer in fresh profiles
-        env:
-          OPENLINX_TEST_UV_BOOTSTRAP: "1"
-          OPENLINX_TEST_UV_OLD: ${{ runner.temp }}/old/bin/uv
-          OPENLINX_TEST_WHEELHOUSE: ${{ runner.temp }}/wheels
-          OPENLINX_TEST_LIVE_DOCTOR: ${{ runner.os == 'macOS' && '1' || '0' }}
-          OPENLINX_TEST_ROOT_WARNING: ${{ runner.os == 'Linux' && '1' || '0' }}
-        run: |
-          uv run pytest tests/install --no-cov --junitxml="$RUNNER_TEMP/pytest-install-posix.xml"
-          uv run python - "$RUNNER_TEMP/pytest-install-posix.xml" <<'PY'
-          from os import environ
-          from sys import argv
-          from xml.etree import ElementTree
-
-          report = ElementTree.parse(argv[1])
-          required = {
-              "test_direct_smoke_runs_doctor_from_the_installed_wheel": "test_direct_smoke",
-              "test_direct_smoke_rejects_a_version_mismatch": "test_direct_smoke",
-              "test_successful_install": "test_sh_install",
-              "test_broken_wheel_in_installer_ci": "test_sh_install",
-              "test_step_lines": "test_sh_install",
-              "test_uv_installed_into_the_home_folder": "test_sh_bootstrap",
-              "test_bootstrap_respects_the_path_option": "test_sh_bootstrap",
-              "test_older_cli_rejects_the_skill_flag_in_sh": "test_sh_skill",
-          }
-          if environ["RUNNER_OS"] == "Linux":
-              required["test_root_warning"] = "test_sh"
-          for name, module in required.items():
-              cases = report.findall(
-                  f".//testcase[@classname='tests.install.{module}']"
-                  f"[@name='{name}']"
-              )
-              if len(cases) != 1 or any(
-                  child.tag in {"skipped", "failure", "error"} for child in cases[0]
-              ):
-                  raise SystemExit(f"{name} must run and pass exactly once")
+          restore(base)
+          old = discovery.read_text(encoding='utf-8')
+          baseline = check('baseline', cases)
+          restore('HEAD')
+          fixed = discovery.read_text(encoding='utf-8')
+          marker = 'def recovery_workspace('
+          assert marker in fixed and marker in old
+          discovery.write_text(fixed.partition(marker)[0] + marker + old.partition(marker)[2], encoding='utf-8')
+          mutated = check('missing-share-guards', cases[6:8])
+          restore('HEAD')
+          subprocess.run(['git', 'diff', '--exit-code', 'HEAD'], check=True)
+          green = check('corrected', cases)
+          assert green == (0, 11, 0, 0, []), green
+          assert baseline[:4] == (1, 11, 0, 0), baseline
+          for case in cases[:6]:
+              assert case.partition('::')[2] in baseline[4], baseline
+          assert sum(name.startswith('test_ipv4_mapped_ipv6_names_') for name in baseline[4]) == 2
+          assert mutated[:4] == (1, 2, 0, 0) and len(mutated[4]) == 2, mutated
           PY

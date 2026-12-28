@@ -1,4 +1,4 @@
-"""Schedule changes to real files immediately before a filesystem open."""
+"""Exercise real filesystem paths and schedule changes before an open."""
 
 import sys
 from collections.abc import Callable, Iterator
@@ -6,6 +6,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+
+
+def windows_share(folder: Path) -> Path:
+    """Reach a local folder through the machine's own administrative share."""
+    return Path(rf"\\localhost\{folder.drive[0]}$") / folder.relative_to(folder.anchor)
 
 
 def file_symlink(link: Path, target: str, *, directory: bool = False) -> None:

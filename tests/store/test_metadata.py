@@ -19,6 +19,7 @@ from openlinx.workspace.discovery import resolve_workspace
 from tests.support.cli import run_cli
 from tests.support.clock import FakeClock
 from tests.support.crawls import STARTED_AT, crawl_row, create_any_crawl, new_crawl, query
+from tests.support.filesystem import windows_share
 from tests.support.project import project_version
 from tests.support.randomness import scripted_choice
 from tests.support.workspace import TempWorkspace
@@ -175,8 +176,7 @@ def test_local_disk(temp_workspace: TempWorkspace) -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the admin share is a Windows UNC path")
 def test_crawl_on_a_unc_path_on_windows(temp_workspace: TempWorkspace) -> None:
-    root = temp_workspace.root
-    unc_root = Path(rf"\\localhost\{root.drive[0]}$") / root.relative_to(root.anchor)
+    unc_root = windows_share(temp_workspace.root)
     if not unc_root.is_dir():
         pytest.skip(f"the admin share {unc_root.anchor} is not reachable")
     workspace = resolve_workspace(cwd=unc_root, flag=Path(), home=temp_workspace.home)
@@ -187,6 +187,7 @@ def test_crawl_on_a_unc_path_on_windows(temp_workspace: TempWorkspace) -> None:
         pass
 
     assert (
+        workspace.root,
         crawl_row(crawl.path)["journal_mode"],
         [(warning.code, warning.details["path"]) for warning in reporter.warnings],
-    ) == ("delete", [("store_wal_unavailable", str(workspace.data_dir))])
+    ) == (unc_root, "delete", [("store_wal_unavailable", str(unc_root / ".openlinx"))])

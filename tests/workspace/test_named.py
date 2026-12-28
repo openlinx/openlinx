@@ -13,7 +13,7 @@ from openlinx.services.workspace import InitRequest, init_workspace
 from openlinx.workspace.creation import create_data_folder
 from openlinx.workspace.discovery import crawl_folders, named_workspace, resolve_workspace
 from openlinx.workspace.settings import load_settings
-from tests.support.filesystem import before_open, file_symlink
+from tests.support.filesystem import before_open, file_symlink, windows_share
 from tests.support.workspace import TempWorkspace
 
 
@@ -249,6 +249,46 @@ def test_external_aliases_can_select_a_real_named_workspace(temp_workspace: Temp
 
     assert workspace.root == workspace.data_dir == shop
     assert workspace.global_data_dir == home / ".openlinx"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="UNC paths are Windows paths")
+def test_home_at_the_root_of_a_share_is_global(temp_workspace: TempWorkspace) -> None:
+    drive = Path(temp_workspace.home.anchor)
+    share = windows_share(drive)
+
+    workspace = resolve_workspace(cwd=temp_workspace.root, flag=share, home=drive)
+
+    assert workspace.is_global
+    assert workspace.root == share
+
+
+@pytest.mark.skipif(os.name != "nt", reason="UNC paths are Windows paths")
+def test_a_unc_alias_of_home_still_stops_workspace_discovery(temp_workspace: TempWorkspace) -> None:
+    home = temp_workspace.home
+    (home / "openlinx.toml").touch()
+    share = windows_share(home)
+
+    workspace = resolve_workspace(cwd=share / "work", flag=None, home=home)
+
+    assert workspace.is_global
+    assert workspace.root == share
+    assert workspace.settings_file == share / ".openlinx" / "openlinx.toml"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="UNC paths are Windows paths")
+def test_init_refuses_a_managed_link_under_the_unc_home(temp_workspace: TempWorkspace) -> None:
+    home = temp_workspace.home
+    shop = home / ".openlinx" / "workspaces" / "shop"
+    shop.parent.mkdir(parents=True)
+    file_symlink(shop, str(temp_workspace.root), directory=True)
+    request = InitRequest(cwd=temp_workspace.root, home=home, workspace=windows_share(shop))
+
+    with pytest.raises(OpenLinxError) as raised:
+        init_workspace(request, Collected())
+
+    assert raised.value.code == "workspace_not_writable"
+    assert raised.value.diagnostic.details["path"] == str(windows_share(shop))
+    assert list(temp_workspace.root.iterdir()) == []
 
 
 def test_init_refuses_a_cycle_of_external_workspace_aliases(temp_workspace: TempWorkspace) -> None:

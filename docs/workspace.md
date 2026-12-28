@@ -41,7 +41,9 @@ Commands that use a Workspace choose it in this order.
 
 Your home folder always selects the global Workspace, even with `--workspace`.
 OpenLinx ignores `~/openlinx.toml`. On Windows, paths can use `/` or `\` and
-home folders can have non-ASCII names.
+home folders can have non-ASCII names. If a UNC path reaches your home
+folder through a Windows share, OpenLinx keeps the network path when
+choosing the [journal mode](crawl-store.md#the-journal-mode).
 
 For a **new Crawl**, a global choice selects a named Workspace from the first
 Seed's [host label](crawl-store.md#crawl-files) before loading settings.
