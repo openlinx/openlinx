@@ -289,13 +289,21 @@ Each Page row SHALL store these size columns, repeating the values that `022-add
 - **THEN** its row has `size_bytes` 1234, `transferred_bytes` 1234 and `content_encoding` NULL
 
 ### Requirement: Redirect columns
+**In short:** A 304 has no redirect type or destination.
+
 A Page SHALL have `redirect_url` and `redirect_type` set in these cases:
 
-- **HTTP redirect.** A Page with a 3xx status code has `redirect_type` `http_redirect`. Its `redirect_url` is the URL that `urls.redirect_url_id` (`022-add-fetch-policy`) points to, or NULL when that is null.
+- **HTTP redirect.** A Page with a 3xx status code other than 304 has `redirect_type` `http_redirect`. Its `redirect_url` is the URL that `urls.redirect_url_id` (`022-add-fetch-policy`) points to, or NULL when that is null.
 - **HTTP Refresh.** A Page with a 2xx status code whose `Refresh` header names a URL different from its own URL, the target of the `http_refresh` Link that `020-add-crawl-core` discovers, has `redirect_type` `http_refresh` and `redirect_url` set to that URL.
 - **Meta refresh.** An analysed Page without an HTTP Refresh redirect has `redirect_type` `meta_refresh` and `redirect_url` set to the target selected by "Meta refresh" below, when that target differs from the Page's own URL.
 
 In every other case both columns SHALL be NULL. `redirect_type` also lists `javascript_redirect`, which JavaScript rendering fills from v1.1.
+
+On Resume, a Crawl with a recognised RC1 or pre-Health preview snapshot SHALL
+retain its original classification for newly recorded Pages. A 304 then has
+`redirect_type` `http_redirect` and follows the original Indexability order.
+[HTTP evidence across Crawl States](../../../109-qualify-http-page-evidence/specs/rules/spec.md#requirement-http-evidence-across-crawl-states)
+defines which snapshots qualify.
 
 #### Scenario: HTTP redirect with an HTML body
 - **WHEN** `{site}/old` responds 301 with `Content-Type: text/html` and `Location: /new`
@@ -304,6 +312,14 @@ In every other case both columns SHALL be NULL. `redirect_type` also lists `java
 #### Scenario: HTTP Refresh header is a redirect
 - **WHEN** the Page `https://example.test/old` responds 200 with `Content-Type: text/html` and the header `Refresh: 0; url=/new`
 - **THEN** its row has `redirect_type` `http_refresh` and `redirect_url` `https://example.test/new`
+
+#### Scenario: Not Modified with a stray Location
+- **WHEN** an Internal Page responds 304 with `Content-Type: text/html` and `Location: /wrong`
+- **THEN** its recorded tuple `(urls.status_code, urls.redirect_location, urls.redirect_url_id, pages.redirect_type, pages.redirect_url)` is `(304, '/wrong', NULL, NULL, NULL)` and the server receives zero requests for `/wrong`
+
+#### Scenario: Page JSON on Windows
+- **WHEN** `linx page {site}/cached` runs in a temporary Windows Workspace with the path component `Café X` containing a single Crawl of an HTML 304 without directives
+- **THEN** stdout decodes as UTF-8 JSON with `columns.status_code` 304, `columns.redirect_type` null, `columns.indexability_status` null and `redirect_chain` `[]`
 
 ### Requirement: Cookies from Set-Cookie headers
 **In short:** one `cookies` row per `Set-Cookie` header of a Page, with the cookie's name and attributes, never its value.
@@ -588,17 +604,19 @@ These columns SHALL each hold the target URL of a Link that `020-add-crawl-core`
 - **THEN** `mobile_alternate_link` is `https://m.example.test/a` and `amphtml_link_element` is `https://example.test/a.amp`
 
 ### Requirement: Indexability
+**In short:** A 304 alone supplies no reason to classify a Page as Non-Indexable.
+
 Every Page SHALL have `indexability` set to `indexable` or `non_indexable`. When it is `non_indexable`, `indexability_status` SHALL be the first reason that applies, checked in this order:
 
 1. `blocked_by_robots_txt`: `urls.blocked_by_robots_txt` is 1. This applies to a Page fetched under `--ignore-robots`.
-2. `redirected`: the status code is 3xx.
+2. `redirected`: the status code is 3xx other than 304.
 3. `client_error`: the status code is 400-499, or 600 or more. A bot-block code such as 999 means the Page is withheld from crawlers.
 4. `server_error`: the status code is 500-599.
 5. `noindex`: `meta_robots_noindex` or `x_robots_tag_noindex` is 1.
 6. `redirected`: `redirect_type` is `meta_refresh` or `http_refresh`.
 7. `canonicalised`: `canonical_url` is not NULL and differs from the Page's URL after normalisation.
 
-When no reason applies, `indexability` SHALL be `indexable` and `indexability_status` NULL. Indexability SHALL NOT be stored for URLs that are not Pages.
+When no reason applies, `indexability` SHALL be `indexable` and `indexability_status` NULL. A 204, 205, 206 or 304 by itself SHALL supply no exclusion. Other recorded reasons keep their priority. On Resume with a recognised RC1 or pre-Health preview snapshot, step 2 SHALL still include 304. Indexability SHALL NOT be stored for URLs that are not Pages.
 
 #### Scenario: Plain 200 Page is indexable
 - **WHEN** a Page responds 200, is allowed by robots.txt, has no noindex directive, no meta refresh and no canonical declaration
@@ -631,6 +649,35 @@ When no reason applies, `indexability` SHALL be `indexable` and `indexability_st
 #### Scenario: HTTP Refresh redirect is not indexable
 - **WHEN** a 200 Page has `redirect_type` `http_refresh`
 - **THEN** `indexability_status` is `redirected`
+
+#### Scenario: No independent exclusion
+- **WHEN** three robots.txt-allowed HTML Pages receive 204, 206 and 304 respectively, without directives, refresh or canonical declarations
+- **THEN** each has `(indexability, indexability_status)` equal to `('indexable', NULL)`
+
+#### Scenario: Reset Content preserves an independent header exclusion
+- **WHEN** two robots.txt-allowed HTML Pages receive 205 without content or refresh, only the second with `X-Robots-Tag: noindex`
+- **THEN** their recorded `(indexability, indexability_status)` pairs are `('indexable', NULL)` and `('non_indexable', 'noindex')` respectively
+
+#### Scenario: Header still excludes the cached Page
+- **WHEN** a robots.txt-allowed HTML Page responds 304 with `X-Robots-Tag: noindex`
+- **THEN** its `(indexability, indexability_status)` is `('non_indexable', 'noindex')`
+
+#### Scenario: Moved permanently remains a redirect
+- **WHEN** a robots.txt-allowed HTML Page responds 301 with `Location: /new`
+- **THEN** its `(indexability, indexability_status)` is `('non_indexable', 'redirected')`
+
+### Requirement: Interpreting Page evidence
+**In short:** The public schema explains how to interpret the status alongside Indexability.
+
+`linx schema pages` SHALL explain the three limitations in the `indexability` description. The description for `redirect_type` SHALL state the 304 exception. `linx page` SHALL retain `columns.status_code` even when a separate exclusion applies. Where response headers were stored, `--headers` SHALL preserve the reported range. The same limitations apply if the range header is absent.
+
+#### Scenario: Evidence guidance is discoverable
+- **WHEN** `linx schema pages` runs
+- **THEN** the `indexability` description explains that Indexable means no exclusion was observed, 204 and 205 carry no content, 206 does not establish a complete document and 304 supplies no body. The `redirect_type` description excludes 304 from HTTP redirects.
+
+#### Scenario: Range is visible on the Page
+- **WHEN** `linx page {site}/part --headers` reads an HTML 206 with stored `Content-Range: bytes 0-26/1362` and no exclusion
+- **THEN** the JSON contains `columns.status_code` 206, `columns.indexability` `"indexable"` and the `headers` entry `{"name":"Content-Range","value":"bytes 0-26/1362"}`
 
 ### Requirement: Content Area
 The Content Area of an analysed Page SHALL be found from the `[content_area]` settings in `openlinx.toml`, which take two lists of CSS selectors:
