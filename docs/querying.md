@@ -381,6 +381,36 @@ Both have `other_status`. No removal is confirmed. An unfinished Crawl
 takes precedence over coverage and gives `incomplete_crawl`, even when
 it has saved hits.
 
+### Check how the Pages were measured
+
+If a required input is missing, malformed or ambiguous, the measurement
+is `unknown` with reason `missing_method`. Otherwise `method_changed` gives
+the first difference in this order.
+
+1. Crawl Mode (the earlier `spider` spelling means `links`).
+2. Resolved Scope, including hosts, folder and include and exclude lists.
+3. `strip_params`, `ignore_robots` and `robots_user_agent`.
+4. Effective User-Agent for Internal URLs, as selected by the saved policy.
+5. Effective Host and Accept-Language for this URL (`request_headers`).
+6. Content Area include and exclude lists for text and Exact Duplicate
+   membership only.
+
+A generated Host includes a non-default port. An omitted Accept-Language,
+an empty field and two values in a different order are distinct even
+without a `Vary` header. The comparison does not expose header values or
+verify credentials, proxy behaviour or what the server actually received.
+
+A version-dependent User-Agent default needs evidence of a single run
+with a known creating version. A missing run history or Resume can leave
+that default unknown. A recorded explicit choice can still be compared.
+Resume can also retain earlier skips and Pages after robots.txt changes.
+For example, two Crawls can finish with the same robots.txt and all 42
+Rule totals equal while only two of six expected URLs were measured twice.
+
+Changing the Content Area to include a header can change both Page hashes
+in a two-Page Crawl. Both get reason `content_area`. An added `noindex`
+on one of them can still be confirmed and its canonical can still be `same`.
+
 ## Read-only SQL
 
 Use `linx sql` to read one snapshot of a Crawl. Run `linx schema` to list tables

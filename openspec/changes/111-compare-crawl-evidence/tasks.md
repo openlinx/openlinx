@@ -28,18 +28,18 @@ for each commit and affected consumers. CI runs the full suite on PRs.
 - [x] 2.6 Drive "The measured origin switches between Crawls" at seams 3+6 and 2. Verify the two ports and undiscovered leaves, then the four coverage values and five counts.
 - [x] 2.7 Drive "One committed view throughout a read" at seam 2. Interleave a Writer commit between batches in WAL as in [D6](design.md#d6-exercise-real-saved-crawls-through-existing-seams). Verify the three pending URLs and the next call's 103 measurements.
 - [x] 2.8 Add the moved directive and media type examples to `docs/querying.md`. Check each outcome against the seam 2 tests and update the test map.
-- [ ] 2.9 Review this group's commits for Standards and Spec. Check real inputs, pass evidence, snapshot boundaries and counts. Refactor with green checks.
+- [x] 2.9 Review this group's commits for Standards and Spec. Check real inputs, pass evidence, snapshot boundaries and counts. Refactor with green checks.
 
 ## 3. Check how each measurement was made
 
-- [ ] 3.1 Drive "Robots policy changes on a fixed list", "Link normalisation changed", and "Method order and missing evidence" at seam 2. Compare the resolved Scope and relevant settings. Verify the first reason for each measurement while preserving HTTP and coverage.
-- [ ] 3.2 Drive "Different effective User-Agent headers", "The dedicated User-Agent wins", and "Missing request policy" at seam 2. Check both User-Agent choices against request logs at seams 3+6. Verify that concurrency alone is immaterial.
-- [ ] 3.3 Drive "Different virtual hosts at the same URLs" and "Different language requests" at seams 3+6 and 2. Check the effective fields at the server, both responses with and without Vary, and the unresolved counts.
-- [ ] 3.4 Drive "Equivalent field spelling and order", "Explicit Host matches the default", "Empty language field versus omission", and "Reordered language occurrences" at seam 2. Verify Host generation per URL and ordered language values, including an explicit empty value.
-- [ ] 3.5 Drive "Historical header list unavailable", "Unidentified default on Resume", and "A preview file cannot establish its request default" at seam 2. Check missing or ambiguous header evidence, an actual second run and a completed copy of the preview fixture without a run table.
-- [ ] 3.6 Drive "An updated robots file and a retained skip after Resume" at seams 3+6 and 2. Use an explicit User-Agent. Verify the retained skip, the changed robots file and the two independent measurements despite equal Rule counts.
-- [ ] 3.7 Drive "A different Content Area preserves the robots observation" at seams 3+6 and 2. Keep the two HTML bodies fixed apart from the directive and verify both hash observations and the independent addition.
-- [ ] 3.8 Document the method fields and remaining uncertainty in `docs/querying.md`. Check the examples for a changed Content Area and Resume against seam 2. Update the test map.
+- [x] 3.1 Drive "Robots policy changes on a fixed list", "Link normalisation changed", and "Method order and missing evidence" at seam 2. Compare the resolved Scope and relevant settings. Verify the first reason for each measurement while preserving HTTP and coverage.
+- [x] 3.2 Drive "Different effective User-Agent headers", "The dedicated User-Agent wins", and "Missing request policy" at seam 2. Check both User-Agent choices against request logs at seams 3+6. Verify that concurrency alone is immaterial.
+- [x] 3.3 Drive "Different virtual hosts at the same URLs" and "Different language requests" at seams 3+6 and 2. Check the effective fields at the server, both responses with and without Vary, and the unresolved counts.
+- [x] 3.4 Drive "Equivalent field spelling and order", "Explicit Host matches the default", "Empty language field versus omission", and "Reordered language occurrences" at seam 2. Verify Host generation per URL and ordered language values, including an explicit empty value.
+- [x] 3.5 Drive "Historical header list unavailable", "Unidentified default on Resume", and "A preview file cannot establish its request default" at seam 2. Check missing or ambiguous header evidence, an actual second run and a completed copy of the preview fixture without a run table.
+- [x] 3.6 Drive "An updated robots file and a retained skip after Resume" at seams 3+6 and 2. Use an explicit User-Agent. Verify the retained skip, the changed robots file and the two independent measurements despite equal Rule counts.
+- [x] 3.7 Drive "A different Content Area preserves the robots observation" at seams 3+6 and 2. Keep the two HTML bodies fixed apart from the directive and verify both hash observations and the independent addition.
+- [x] 3.8 Document the method fields and remaining uncertainty in `docs/querying.md`. Check the examples for a changed Content Area and Resume against seam 2. Update the test map.
 - [ ] 3.9 Review this group's commits for Standards and Spec. Check effective settings, missing defaults, preview handling and disclosure of values. Refactor with green checks.
 
 ## 4. Compare Exact Duplicate groups and their direct peers

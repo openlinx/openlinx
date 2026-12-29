@@ -7,11 +7,12 @@ import trustme
 
 from openlinx.crawl.pages.preparation import InProcessExecutor
 from openlinx.services.crawl_diff import CrawlDiffRequest, crawl_diff
+from openlinx.services.crawling import CrawlOverrides
 from tests.fixture_site.hosts import FixtureResolver
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Responses, Robots, Site, Status
 from tests.query.diff_support import counts
-from tests.support.crawling import crawl_result
+from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import query
 from tests.support.workspace import TempWorkspace
 
@@ -79,3 +80,92 @@ def test_the_measured_origin_switches_between_crawls(two_ports: CrawlDiffRequest
     decisions = [(r.noindex.result, r.noindex.reason) for r in result.rows]
     assert decisions == [("unknown", "coverage"), ("unknown", "coverage")]
     assert counts(result) == (2, 0, 0, 0, 2)
+
+
+@pytest.fixture
+def changed_robots(temp_workspace: TempWorkspace, fixture_site: StartSite) -> CrawlDiffRequest:
+    initial = "User-agent: *\nDisallow: /a-catalog\n"
+    final = "User-agent: *\nDisallow: /b-catalog\n"
+    noindex = '<meta name="robots" content="noindex">'
+    home = '<a href="/a-catalog">A</a><a href="/b-catalog">B</a><a href="/control">Control</a>'
+    site = fixture_site(
+        Site(
+            {
+                "/robots.txt": Responses((Robots(initial), Robots(final))),
+                "/": Page(body=home),
+                "/a-catalog": Page(body=noindex + '<a href="/a-leaf">Leaf</a>'),
+                "/b-catalog": Page(body=noindex + '<a href="/b-leaf">Leaf</a>'),
+                "/a-leaf": Page(body="Details"),
+                "/b-leaf": Page(body="Details"),
+                "/control": Page(body="Control"),
+            }
+        )
+    )
+    paths = ("/", "/a-catalog", "/a-leaf", "/b-catalog", "/b-leaf", "/control")
+    urls = tuple(site.url(path) for path in paths)
+    agent = "DiffBot/1"
+    stopped = crawl_result(
+        urls[0], concurrency=1, max_urls=3, user_agent=agent, rate=100, pages=InProcessExecutor
+    )
+    assert (stopped.summary.state, stopped.summary.stop_reason) == ("stopped", "max_urls")
+    robots = "SELECT robots_txt FROM origins"
+    skipped = "SELECT url, skip_reason, attempt_count FROM urls WHERE fetch_state = 'skipped'"
+    queued = "SELECT url FROM urls WHERE fetch_state = 'queued'"
+    assert query(stopped.crawl_file, robots) == [(initial,)]
+    assert query(stopped.crawl_file, skipped) == [
+        (site.url("/a-catalog"), "blocked_by_robots_txt", 0)
+    ]
+    assert query(stopped.crawl_file, queued) == [(site.url("/b-leaf"),)]
+
+    before = len(site.requests)
+    a = continued(stopped, CrawlOverrides(max_urls=4), pages=InProcessExecutor)
+    assert [r.path for r in site.requests[before:]] == ["/robots.txt", "/b-leaf"]
+    b = crawl_result(
+        urls[0], concurrency=1, max_urls=4, user_agent=agent, rate=100, pages=InProcessExecutor
+    )
+    assert (a.summary.state, b.summary.state) == ("completed", "completed")
+    assert a.crawl_id != b.crawl_id
+    assert {
+        (r.headers["User-Agent"], r.headers["Host"], r.headers.get("Accept-Language"))
+        for r in site.requests
+    } == {("DiffBot/1", site.base_url.removeprefix("http://"), None)}
+    pages = _OBSERVATIONS + " WHERE u.fetch_state != 'skipped' ORDER BY u.url"
+    for file, denied, hit, leaf in (
+        (a.crawl_file, "/a-catalog", "/b-catalog", "/b-leaf"),
+        (b.crawl_file, "/b-catalog", "/a-catalog", "/a-leaf"),
+    ):
+        assert query(file, robots) == [(final,)]
+        assert query(file, skipped) == [(site.url(denied), "blocked_by_robots_txt", 0)]
+        assert query(file, pages) == [
+            (site.url("/"), 200, 0, 0, None),
+            (site.url(hit), 200, 1, 0, "noindex"),
+            (site.url(leaf), 200, 0, 0, None),
+            (site.url("/control"), 200, 0, 0, None),
+        ]
+    totals = """
+        SELECT r.id, coalesce(i.affected_count, 0)
+        FROM rules AS r LEFT JOIN issues AS i ON i.rule_id = r.id ORDER BY r.id
+    """
+    baseline = query(a.crawl_file, totals)
+    assert len(baseline) == 42
+    assert baseline == query(b.crawl_file, totals)
+    return CrawlDiffRequest(a.crawl_file, b.crawl_file, urls)
+
+
+def test_an_updated_robots_file_and_a_retained_skip_after_resume(
+    changed_robots: CrawlDiffRequest,
+) -> None:
+    result = crawl_diff(changed_robots)
+    assert tuple(r.url for r in result.rows) == changed_robots.urls
+    assert [
+        (r.baseline.coverage, r.candidate.coverage, r.noindex.result, r.noindex.reason)
+        for r in result.rows
+    ] == [
+        ("measured", "measured", "same", None),
+        ("skipped", "measured", "unknown", "coverage"),
+        ("absent", "measured", "unknown", "coverage"),
+        ("measured", "skipped", "unknown", "coverage"),
+        ("measured", "absent", "unknown", "coverage"),
+        ("measured", "measured", "same", None),
+    ]
+    assert counts(result) == (6, 2, 0, 0, 4)

@@ -8,8 +8,13 @@ from typing import Any
 
 from openlinx.crawl.pages.preparation import InProcessExecutor
 from openlinx.services.crawl_diff import CrawlDiff, CrawlDiffRequest
+from openlinx.services.hooks import default_hooks
+from openlinx.services.settings import default_tables
+from openlinx.workspace.settings import load_settings
 from tests.fixture_site.server import ServerHandle
 from tests.support.crawling import crawl_result
+from tests.support.crawls import current_workspace
+from tests.support.workspace import TempWorkspace
 
 
 def pair(
@@ -40,3 +45,14 @@ def edited(path: Path, *changes: str) -> Path:
         for sql in changes:
             assert db.execute(sql).rowcount > 0
     return copy
+
+
+def including_header(workspace: TempWorkspace, seed: str) -> Path:
+    (workspace.root / "openlinx.toml").write_text(
+        '[content_area]\nexclude = ["nav", "footer"]\n', encoding="utf-8"
+    )
+    # The test helper's default hooks use the default Content Area.
+    settings = load_settings(current_workspace(workspace), default_tables())
+    result = crawl_result(seed, hooks=default_hooks(settings), pages=InProcessExecutor)
+    assert result.summary.state == "completed"
+    return result.crawl_file

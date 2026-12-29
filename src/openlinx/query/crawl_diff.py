@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from openlinx.query.diff_method import Method, differences
 from openlinx.rules.directives import NOINDEX
 from openlinx.store.crawl_diff import Observation, SavedRule
 
@@ -53,9 +54,29 @@ def _canonical(side: Observation) -> tuple[int, str | None] | None:
     return side.canonical_count, side.canonical_url
 
 
+def _unresolved[T](left: T | None, right: T | None, reason: str) -> Measurement[T]:
+    changed = reason in (
+        "crawl_mode",
+        "scope",
+        "strip_params",
+        "ignore_robots",
+        "robots_user_agent",
+        "user_agent",
+        "request_headers",
+        "content_area",
+        "rule_definition",
+    )
+    return Measurement(
+        baseline=left,
+        candidate=right,
+        result="method_changed" if changed else "unknown",
+        reason=reason,
+    )
+
+
 def _values[T](left: T | None, right: T | None, reason: str | None) -> Measurement[T]:
     if reason:
-        return Measurement(baseline=left, candidate=right, result="unknown", reason=reason)
+        return _unresolved(left, right, reason)
     if left is None or right is None:
         return Measurement(baseline=left, candidate=right, result="unknown", reason="unmeasured")
     return Measurement(
@@ -85,7 +106,7 @@ def _noindex(
     left = _membership(a, passes[0] == _NOINDEX)
     right = _membership(b, passes[1] == _NOINDEX)
     if reason:
-        return Measurement(baseline=left, candidate=right, result="unknown", reason=reason)
+        return _unresolved(left, right, reason)
     if not all(passes):
         reason = "rule_unavailable"
     elif passes[0] != passes[1]:
@@ -95,12 +116,7 @@ def _noindex(
     elif left is None or right is None:
         reason = "inconsistent"
     if reason:
-        return Measurement(
-            baseline=left,
-            candidate=right,
-            result="method_changed" if reason == "rule_definition" else "unknown",
-            reason=reason,
-        )
+        return _unresolved(left, right, reason)
     return Measurement(
         baseline=left,
         candidate=right,
@@ -113,14 +129,20 @@ def compare(
     a: Observation,
     b: Observation,
     passes: tuple[SavedRule | None, SavedRule | None],
+    methods: tuple[Method, Method],
     *,
     complete: bool,
 ) -> DiffRow:
-    reason = None
+    reason: str | None = None
+    hash_reason: str | None
     if not complete:
         reason = "incomplete_crawl"
     elif a.coverage != "measured" or b.coverage != "measured":
         reason = "coverage"
+    if reason:
+        hash_reason = reason
+    else:
+        reason, hash_reason = differences(url, *methods)
     http: Literal["same", "changed", "unknown"] = "unknown"
     if a.status_code is not None and b.status_code is not None:
         http = "same" if a.status_code == b.status_code else "changed"
@@ -131,5 +153,5 @@ def compare(
         http=http,
         noindex=_noindex(a, b, passes, reason),
         canonical=_values(_canonical(a), _canonical(b), reason),
-        content_hash=_values(a.content_hash, b.content_hash, reason),
+        content_hash=_values(a.content_hash, b.content_hash, hash_reason),
     )

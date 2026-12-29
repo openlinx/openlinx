@@ -2,6 +2,7 @@
 
 columns: unknown_column.
 crawl_diff: Counts, DiffRow, compare, counts.
+diff_method: method.
 page_cursor: PageAnchor, decode_page_cursor, encode_page_cursor.
 sort: SortKey.
 sql: DEFAULT_SQL_LIMIT, DEFAULT_SQL_TIMEOUT, MAX_SQL_LIMIT, SQL_LIMIT_HINT, SQL_TIMEOUT_HINT.

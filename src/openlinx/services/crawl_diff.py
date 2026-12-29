@@ -8,7 +8,9 @@ from openlinx.crawl.urls import InvalidUrl, normalize_url
 from openlinx.output.codes import INVALID_VALUE
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.query.crawl_diff import Counts, DiffRow, compare, counts
+from openlinx.query.diff_method import method
 from openlinx.store.crawl_diff import Observation, observations, saved_rule
+from openlinx.store.crawls import has_runs, last_run_id
 from openlinx.store.reading import metadata_in, reading_selected
 from openlinx.store.records import CrawlState
 from openlinx.store.selection import select_path
@@ -70,9 +72,18 @@ def crawl_diff(request: CrawlDiffRequest) -> CrawlDiff:
             saved_rule(b, "noindex") if right.get("health_calculated_at") is not None else None,
         )
         complete = left["state"] == right["state"] == "completed"
+        methods = (
+            method(left, single_run=has_runs(a) and last_run_id(a) == 1),
+            method(right, single_run=has_runs(b) and last_run_id(b) == 1),
+        )
         rows = tuple(
             compare(
-                url, first.get(url, missing), second.get(url, missing), passes, complete=complete
+                url,
+                first.get(url, missing),
+                second.get(url, missing),
+                passes,
+                methods,
+                complete=complete,
             )
             for url in keys
         )
