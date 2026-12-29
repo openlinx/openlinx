@@ -167,8 +167,9 @@ separate checkout. Start with the [repository instructions](../AGENTS.md),
 The [development Skill](skill.md#investigate-a-saved-crawl) adds three
 recipes for internal Links, robots.txt and XML sitemaps. Preview them in a
 temporary directory. Keep the six files in `skills/openlinx/` at RC1 until
-the next release commit. Track native Windows installation in
-[task 107.3.2](../openspec/changes/107-add-seo-audit-recipes/tasks.md#3-navigation-and-distribution).
+the next release commit. [CI on 9d6cb42a](https://github.com/openlinx/openlinx/actions/runs/52507220541)
+verified [project installation and wheel contents](../openspec/changes/107-add-seo-audit-recipes/tasks.md#3-navigation-and-distribution)
+on Windows, macOS and Linux for Python 3.12–3.14.
 
 The development CLI also includes [HTTP rechecks](querying.md#find-http-responses-to-recheck).
 To try both views offline, use `uv run linx http-rechecks --crawl ./shop.sqlite`
@@ -176,6 +177,22 @@ and then pass an exact URL from the list as the final argument. RC1 predates
 this Command. The [108 checklist](../openspec/changes/108-explain-temporary-http-failures/tasks.md)
 tracks the native Windows console run in task 3.7. On Windows, run
 `uv run pytest tests/cli/test_http_recheck_offline.py::test_windows_path_and_console --no-cov`.
+
+New Crawls also [qualify document checks by the HTTP response](rules.md#which-responses-can-support-a-page-check).
+A 304 alone gives no redirect Issue. A recorded robots.txt block or noindex
+header still affects a canonical target. [Resume](rules.md#comparing-crawls-across-versions)
+preserves recognised 0.1.0rc1 and pre-Health results.
+
+Two more native cases accompany the HTTP recheck case above.
+[109 task 2.4](../openspec/changes/109-qualify-http-page-evidence/tasks.md)
+reads a saved RC1 Crawl from a path with spaces.
+[030 task 4.23](../openspec/changes/030-add-page-data/tasks.md)
+checks Page JSON in a non-ASCII Workspace. Both passed on Linux.
+Verify their execution on Windows in the next CI run.
+
+```sh
+uv run pytest --no-cov tests/rules/test_http_evidence_rc1.py::test_previous_final_pass_stays_readable tests/cli/test_encoding.py::test_page_json_on_windows
+```
 
 ## Historical checkpoints
 
