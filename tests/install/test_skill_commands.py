@@ -1,14 +1,12 @@
 """Compare the release commands installed by the CLI with the human-facing examples."""
 
-import os
 import re
 from pathlib import Path
-from zipfile import ZipFile
 
 import pytest
 
-from tests.support.cli import run_cli, run_cli_process
-from tests.support.skill import installed_instructions
+from tests.support.cli import run_cli
+from tests.support.skill import install_project_skill_from_wheel, installed_instructions
 from tests.support.workspace import TempWorkspace
 
 
@@ -51,19 +49,7 @@ def test_stamp_selects_another_candidate(
     temp_workspace: TempWorkspace, newer_wheel: tuple[Path, str]
 ) -> None:
     wheel, version = newer_wheel
-    # Use this wheel's package and distribution metadata with the locked dependencies.
-    packages = temp_workspace.home / "packages"
-    with ZipFile(wheel) as archive:
-        archive.extractall(packages)
-    result = run_cli_process(
-        "skill",
-        "install",
-        "--target",
-        "codex",
-        "--project",
-        env={**os.environ, "PYTHONPATH": str(packages)},
-    )
-    assert result.exit_code == 0, result.stderr
+    install_project_skill_from_wheel(wheel, temp_workspace.home / "packages", "codex")
     section = installed_instructions(temp_workspace.root, version)
     _check_downloads(section, version)
     assert "0.1.0rc1" not in section
