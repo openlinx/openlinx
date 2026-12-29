@@ -142,11 +142,17 @@ def test_cli_limit_exposes_incomplete_results(
         )
     )
     crawl_id = _crawl(site, "--max-urls", "120")
+    assert "`LIMIT -1 OFFSET 100`" in installed_recipes.partition("\n## ")[0]
     for heading, remaining in zip(AUDIT_RECIPE_HEADINGS, (3, 1, 4), strict=True):
         result = _run_recipe(installed_recipes, heading, crawl_id).json()
         assert result["row_count"] == 100, heading
         assert result["truncated"] is True, heading
-        assert "`LIMIT -1 OFFSET 100`" in installed_recipes.partition("\n## ")[0]
+        if heading == "XML sitemap coverage":
+            assert result["rows"][:3] == [
+                [site.url("/"), 200, 1, None],
+                [site.url("/a%2Fb"), 200, 1, None],
+                [site.url("/a/b"), 200, 1, None],
+            ]
         tail = _run_recipe(installed_recipes, heading, crawl_id, "\nLIMIT -1 OFFSET 100").json()
         assert tail["row_count"] == remaining, heading
         assert tail["truncated"] is False, heading

@@ -192,9 +192,9 @@ WHERE u.is_internal = 1
 ORDER BY u.url
 ```
 
-Check `has_page` first. A skipped `/closed` has no Page. A 301 for `/old`
-can have a Page when the response contains HTML. Neither observation tells
-you whether a search engine indexed the URL.
+Check `has_page` first. A skipped `/closed` has no Page (`0`). A 301 for
+`/old` can have a Page (`1`) when the response contains HTML. Neither
+observation tells you whether a search engine indexed the URL.
 
 Compare the owner's dated list with the supplied XML files in both directions.
 Count direct `urlset/url/loc` entries separately from child maps, images and
