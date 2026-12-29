@@ -5,8 +5,10 @@ Crawl file. [Install the CLI](../README.md#install) first.
 
 Each agent target gets one `openlinx` Skill. Its `SKILL.md` points to the
 bundled references the agent can read as needed. New SEO topics follow
-[the same design](adr/0007-one-openlinx-skill.md). The
-[planned recipes](../ROADMAP.md#seo-guidance-in-the-skill) are future work.
+[the same design](adr/0007-one-openlinx-skill.md). The Skill generated
+from this checkout can [investigate a saved Crawl](#investigate-a-saved-crawl).
+These three [audit recipes](../ROADMAP.md#seo-guidance-in-the-skill) are
+unreleased. The pinned archive and the release candidate predate them.
 
 ## Install in a new project
 
@@ -137,6 +139,45 @@ Expect a foreground Crawl followed by Summary and Issues. Both Commands use
 the `crawl_id` returned by that Crawl and run in the same Workspace. The
 recap should say whether the Crawl completed or stopped at the budget. The
 URL request budget can be reached before that many Pages are stored.
+
+## Investigate a saved Crawl
+
+Give your agent the Workspace, Crawl ID, entrance URL, a dated list of
+expected URLs and the XML sitemap files you have. For example, suppose a
+shop lists `/boots` and `/new` as its two product URLs. Ask your agent
+from the project directory.
+
+> Why can't I find both products in Crawl `CRAWL_ID`? Start at `/`.
+> Use the OpenLinx Skill, the saved Crawl and the files I supplied.
+> Check the Links, robots.txt and sitemap coverage. Work offline.
+> Tell me what you can establish, what is missing and how to retest.
+
+The three links under **Recipes** in `SKILL.md` name headings in the same
+`references/recipes.md`. Each has one read-only query. To follow along,
+save one query as `recipe.sql` and run it from the selected Workspace.
+
+```sh
+linx sql --crawl CRAWL_ID --file recipe.sql --limit 100
+```
+
+Check the Seed, Scope, Crawl State and limits first. If `truncated` is true,
+follow the recipe's paging instructions before drawing conclusions about
+missing URLs. Here is how to read the example.
+
+- **Internal Links from an entrance.** Two Links from `/` to `/old` share
+  one source. A redirect to `/boots` puts it one click from the entrance.
+  After replacing the old Links, check the direct path from `/`.
+- **Access under robots.txt.** A robots.txt skip for `/closed` leaves its
+  response unknown. If access changes, check again with the same crawler
+  settings. A search engine's index needs separate evidence.
+- **XML sitemap coverage.** One child map lists `/boots` and `/old`.
+  If a second child map is unavailable, you cannot conclude that `/new` is
+  missing. If the second lists only `/boots`, the complete set lacks `/new`
+  and includes an extra `/old`. Compare both maps again after a correction.
+  Without a Crawl observation, the HTTP status of `/new` remains unknown.
+
+The [source inventory](skill-sources.md) records the guides behind these
+examples. The installed Skill contains all three recipes.
 
 ## Run the Commands yourself
 

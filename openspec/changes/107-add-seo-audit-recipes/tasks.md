@@ -17,5 +17,5 @@
 
 - [x] 3.1 Drive "Project navigation" at seam 1. Fail on missing directions, add the three titles beside the recipes link and verify every heading resolves once, the line budget and valid Commands.
 - [ ] 3.2 Drive "Windows project installation" and "Wheel and generator agree" at seams 1 and 8. Compare all six files in both installed trees against a fresh temporary render. Prove green guards with a missing heading and a stale temporary file. Use the existing native checks when due and record outstanding platforms.
-- [ ] 3.3 Document "Project navigation" in [the Skill guide](../../../docs/skill.md). Check a sample question against an installed project at seam 1 and run the documentation link test.
+- [x] 3.3 Document "Project navigation" in [the Skill guide](../../../docs/skill.md). Check a sample question against an installed project at seam 1 and run the documentation link test.
 - [ ] 3.4 Review the group's commits for Standards and Spec at seams 1 and 8. Verify the six-file layout, keep the repository copy for the release commit and refactor only with green tests. Run `OPENSPEC_TELEMETRY=0 openspec validate 107-add-seo-audit-recipes --strict` and follow [the check schedule](../../../CONTRIBUTING.md#checks).
