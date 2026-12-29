@@ -447,7 +447,8 @@ that duplicate it.
 ### Recheck temporary HTTP failures
 
 [108-explain-temporary-http-failures](openspec/changes/108-explain-temporary-http-failures/proposal.md)
-uses one saved Crawl to explain 429 and 503 responses. The planned
-`http-rechecks` Command lists affected targets and the source Pages that
-use them. Four existing Rules give guidance on when to recheck a target.
-The Crawl still uses the same retry policy. No release has been assigned.
+adds [`linx http-rechecks`](docs/querying.md#find-http-responses-to-recheck)
+to the development CLI. It reads a saved Crawl offline and lists Internal
+URLs that returned 429 or 503, with their direct source Pages. Four Rules
+explain [when to retest](docs/rules.md#retest-a-429-or-503-before-editing-a-page).
+The Crawl keeps the same retry policy. No release has been assigned.

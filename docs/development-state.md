@@ -170,6 +170,13 @@ temporary directory. Keep the six files in `skills/openlinx/` at RC1 until
 the next release commit. Track native Windows installation in
 [task 107.3.2](../openspec/changes/107-add-seo-audit-recipes/tasks.md#3-navigation-and-distribution).
 
+The development CLI also includes [HTTP rechecks](querying.md#find-http-responses-to-recheck).
+To try both views offline, use `uv run linx http-rechecks --crawl ./shop.sqlite`
+and then pass an exact URL from the list as the final argument. RC1 predates
+this Command. The [108 checklist](../openspec/changes/108-explain-temporary-http-failures/tasks.md)
+tracks the native Windows console run in task 3.7. On Windows, run
+`uv run pytest tests/cli/test_http_recheck_offline.py::test_windows_path_and_console --no-cov`.
+
 ## Historical checkpoints
 
 ### Integration review on 28 December 2026
