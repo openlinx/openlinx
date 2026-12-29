@@ -28,7 +28,7 @@ group's commits and refactor only with green checks.
 - [x] 2.5 Drive "Resume adds roles without a new target request" and "A 503 is older than its new canonical source" at seams 3, 6 and 2. Compare request counts, original request time, latest run times and the independent 200 control. Use SystemClock and stored timestamps without assuming strict clock order.
 - [x] 2.6 Drive "No run history in a readable file" and "A run has only a recorded start" at seam 2. Verify the exact optional projections against both older layouts.
 - [x] 2.7 Document time boundaries and the saved Rule lookup in `docs/querying.md`. Verify the lookup on the disabled and enabled controls and compare the Resume example with the stored rows.
-- [ ] 2.8 Review the group's commits for Standards and Spec. Check missing evidence, the final pass after Resume and unchanged request scheduling. Recheck affected cases after any fix.
+- [x] 2.8 Review the group's commits for Standards and Spec. Check missing evidence, the final pass after Resume and unchanged request scheduling. Recheck affected cases after any fix.
 
 ## 3. Expose both forms through the CLI
 

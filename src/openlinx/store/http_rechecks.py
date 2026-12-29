@@ -144,6 +144,12 @@ def rechecks_in(
     return state, total, items
 
 
+def _canonical_count(enabled: bool | None, matches: int | None) -> int | None:
+    if enabled is None:
+        return None
+    return (matches or 0) if enabled else 0
+
+
 def _targets_in(
     connection: Connection, enabled: dict[str, bool], *, limit: int, fields: tuple[str, ...]
 ) -> tuple[int, list[dict[str, Any]]]:
@@ -170,9 +176,7 @@ def _targets_in(
             else "check_service_and_recheck",
             "http_rule_id": row.rule_id if enabled.get(row.rule_id) else None,
             "image_broken": image and row.image is not None,
-            "canonical_issue_count": (row.canonicals or 0)
-            if canonical
-            else (0 if canonical is False else None),
+            "canonical_issue_count": _canonical_count(canonical, row.canonicals),
             "source_count": row.sources or 0,
             "fetched_at": row._mapping.get("fetched_at"),
             **timing,
