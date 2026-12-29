@@ -193,3 +193,12 @@ def test_source_and_retest(installed_recipes: str) -> None:
         assert retest.strip(" —\n"), heading
         for term in (guide, "v1.0.0-rc.5", path, "MIT"):
             assert term in source, heading
+
+
+def test_project_navigation(temp_workspace: TempWorkspace) -> None:
+    folder = install_project_skill(temp_workspace.root)
+    skill = (folder / "SKILL.md").read_text(encoding="utf-8")
+    recipes = (folder / "references/recipes.md").read_text(encoding="utf-8")
+    for heading in AUDIT_RECIPE_HEADINGS:
+        assert f"[{heading}](references/recipes.md)" in skill, heading
+        assert recipes.splitlines().count(f"## {heading}") == 1, heading

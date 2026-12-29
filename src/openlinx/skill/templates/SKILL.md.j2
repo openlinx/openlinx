@@ -191,3 +191,8 @@ Run `{{ command }} crawl <section-url> --scope subfolder --max-urls <requests>`,
 - [Rules](references/rules.md) for Issue Types, priorities and configurable thresholds.
 - [SQL schema](references/sql-schema.md) for tables, indexes, and joins.
 - [Recipes](references/recipes.md) for worked examples of common audit questions.
+{% if "sql" in options %}
+  - [Internal Links from an entrance](references/recipes.md) for paths and repeated Links.
+  - [Access under robots.txt](references/recipes.md) for skipped URLs and recorded overrides.
+  - [XML sitemap coverage](references/recipes.md) for missing entries and extra URLs.
+{% endif %}
