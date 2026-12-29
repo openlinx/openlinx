@@ -2,13 +2,14 @@
 
 The [recipe template](../src/openlinx/skill/templates/references/recipes.md.j2)
 contains the reviewed adaptations of these English guides. Both guides carry
-the same MIT licence, copyright (c) 2026 bogzak. The complete notice appears
-once in the installed `references/recipes.md`.
+the same MIT licence, copyright (c) 2026 bogzak. The [notice](../licenses/seo-guides-MIT.txt) ships
+with the distribution. It also appears once in the installed
+`references/recipes.md`, so a copied Skill retains the licence.
 
 | Guide at the reviewed commit | Release | SHA-256 of the release ZIP |
 |---|---|---|
-| [seo-internal-links](https://github.com/bogzak/seo-internal-links/tree/a17f1dea8922c64b73e527b806c06405442693be) | v1.0.0-rc.4 | `2f3df798f138d2ba3464a2c1d9f90bec511b61180290ae42351d8845f05bf5ea` |
-| [seo-indexability](https://github.com/bogzak/seo-indexability/tree/c92b43c31da5b1c043290e22e84284bc09b4f23d) | v1.0.0-rc.4 | `e205ba94a76429cd4a81eee493ac5a60408d11278101cf46e03e648b95576a0d` |
+| [seo-internal-links](https://github.com/bogzak/seo-internal-links/tree/215f8caae208ea8947848a642dabe1d5f51b371b) | [v1.0.0-rc.5](https://github.com/bogzak/seo-internal-links/releases/tag/v1.0.0-rc.5) | `beeafd70dd8ba84212bbd43051b3ed6582729ac198341aaacfb3ca224243c864` |
+| [seo-indexability](https://github.com/bogzak/seo-indexability/tree/388c974cbb2587ca4227abefeadf7d447dbe4170) | [v1.0.0-rc.5](https://github.com/bogzak/seo-indexability/releases/tag/v1.0.0-rc.5) | `032e78429e2857c211147f409564fb96d08b72996bb659253f10e5080d967a03` |
 
 | Guide | File | SHA-256 of the original bytes |
 |---|---|---|

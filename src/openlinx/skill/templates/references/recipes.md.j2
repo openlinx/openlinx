@@ -148,7 +148,7 @@ concluding that a route is missing.
 that `/a` takes one click and `/b` takes two. Confirm the route to `/boots`
 still takes one click.
 
-**Source** — `seo-internal-links` v1.0.0-rc.4, `references/reachability.md` (MIT).
+**Source** — `seo-internal-links` v1.0.0-rc.5, `references/reachability.md` (MIT).
 
 ## Access under robots.txt
 
@@ -172,6 +172,12 @@ Keep both observations. A skipped URL gives no evidence of search engine indexin
 Check a permitted response for `noindex`. Use a dated report from the search
 engine to check whether it indexed the URL.
 
+**Retest** — After an intended robots.txt change, repeat the Crawl on the same
+origin with the same settings and user-agent token. Check both the changed URL
+and one URL that must remain disallowed.
+
+**Source** — `seo-indexability` v1.0.0-rc.5, `references/robots.md` (MIT).
+
 ## XML sitemap coverage
 
 Which Internal URLs in the Crawl have a Page? Keep skipped URLs and non-HTML
@@ -185,6 +191,34 @@ LEFT JOIN pages AS p ON p.url_id = u.id
 WHERE u.is_internal = 1
 ORDER BY u.url
 ```
+
+Check `has_page` first. A skipped `/closed` has no Page. A 301 for `/old`
+can have a Page when the response contains HTML. Neither observation tells
+you whether a search engine indexed the URL.
+
+Compare the owner's dated list with the supplied XML files in both directions.
+Count direct `urlset/url/loc` entries separately from child maps, images and
+language alternatives. Keep duplicates. Do not fetch URLs from the XML.
+
+Keep the original entries and read XML character data once.
+`<loc>https://site.test/a%2Fb?x=1&amp;y=2</loc>` gives
+`https://site.test/a%2Fb?x=1&y=2`. Keep /a%2Fb and /a/b distinct.
+Compare the resulting URL strings exactly. Preserve unmatched entries.
+When joining to `urls.url`, report matches that rely on Crawl normalisation
+or parameter removal separately.
+
+- `wanted = /boots, /new`
+- `child 1 = /boots, /old`
+- `child 2 unavailable → missing unknown`
+- `child 2 = /boots → missing /new, extra /old` across both complete files.
+  There are three entries, two distinct URLs and one repeat.
+- `/new absent from Crawl → response unknown`
+
+**Retest** — After regenerating the sitemap, compare every child map with the
+same list. Check that `/new` is present and an intentional exclusion stays out.
+Verify processing in the search engine's report separately.
+
+**Source** — `seo-indexability` v1.0.0-rc.5, `references/sitemap.md` (MIT).
 
 <!-- Licence for the adapted audit recipes
 MIT License

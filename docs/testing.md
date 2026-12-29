@@ -147,6 +147,8 @@ The [installed Skill tests](../tests/cli/test_skill_content.py) account for ever
 SQL block in the recipes. The [audit recipes](../tests/cli/test_skill_audit_recipes.py)
 use a separate local site with repeated Links, a redirect and a robots.txt skip.
 Check the [source inventory](skill-sources.md) when updating these examples.
+The [distribution tests](../tests/install/test_skill_distribution.py) compare
+the MIT notice in the wheel with the one in the installed recipes.
 
 The [URL Rule tests](../tests/rules/test_urls.py) rerun the saved queries in plain SQLite.
 The [image Rule tests](../tests/rules/test_images.py) exercise Link measurement, Resource

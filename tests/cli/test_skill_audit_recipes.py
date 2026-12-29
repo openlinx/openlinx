@@ -150,3 +150,40 @@ def test_cli_limit_exposes_incomplete_results(
         tail = _run_recipe(installed_recipes, heading, crawl_id, "\nLIMIT -1 OFFSET 100").json()
         assert tail["row_count"] == remaining, heading
         assert tail["truncated"] is False, heading
+
+
+def test_missing_child_and_complete_comparison(installed_recipes: str) -> None:
+    section = skill_section(installed_recipes, "XML sitemap coverage")
+    for step in (
+        "wanted = /boots, /new",
+        "child 1 = /boots, /old",
+        "child 2 unavailable → missing unknown",
+        "child 2 = /boots → missing /new, extra /old",
+        "/new absent from Crawl → response unknown",
+    ):
+        assert step in section
+
+
+def test_distinct_escaped_paths(installed_recipes: str) -> None:
+    section = skill_section(installed_recipes, "XML sitemap coverage")
+    xml = "<loc>https://site.test/a%2Fb?x=1&amp;y=2</loc>"
+    url = "https://site.test/a%2Fb?x=1&y=2"
+    assert xml in section
+    assert url in section.partition(xml)[2]
+    assert "Keep /a%2Fb and /a/b distinct." in " ".join(section.split())
+
+
+def test_source_and_retest(installed_recipes: str) -> None:
+    sources = (
+        ("seo-internal-links", "references/reachability.md"),
+        ("seo-indexability", "references/robots.md"),
+        ("seo-indexability", "references/sitemap.md"),
+    )
+    for heading, (guide, path) in zip(AUDIT_RECIPE_HEADINGS, sources, strict=True):
+        section = skill_section(installed_recipes, heading).partition("<!--")[0]
+        assert len(re.findall(r"^```sql$", section, re.M)) == 1, heading
+        instructions, _, source = section.partition("**Source**")
+        retest = instructions.partition("**Retest**")[2]
+        assert retest.strip(" —\n"), heading
+        for term in (guide, "v1.0.0-rc.5", path, "MIT"):
+            assert term in source, heading
