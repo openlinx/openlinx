@@ -17,7 +17,7 @@ group's commits and refactor only with green checks.
 - [x] 1.6 Drive "Conflicting declarations do not identify a preferred URL" and "Only direct source Pages count" at seams 3 and 2. Verify empty source lists and the Checked URL beyond the selected folder.
 - [x] 1.7 Drive "Parameter removal changes source roles with an identical summary" at seams 3 and 2. Check both ordered role lists on the same site and the 200 variants without parameter removal.
 - [x] 1.8 Document the two views and their limits in `docs/querying.md`. Match the example to the service rows for the shared target and its sources.
-- [ ] 1.9 Review the group's commits for Standards and Spec. Check bounded reads, the shared source relation, and one snapshot under WAL and rollback journaling. Inspect the query plan for a popular target. Recheck affected cases after any fix.
+- [x] 1.9 Review the group's commits for Standards and Spec. Check bounded reads, the shared source relation, and one snapshot under WAL and rollback journaling. Inspect the query plan for a popular target. Recheck affected cases after any fix.
 
 ## 2. Distinguish the saved response from the current run
 

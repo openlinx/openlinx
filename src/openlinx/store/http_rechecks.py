@@ -18,24 +18,27 @@ _TARGETS = select(urls.c.id, urls.c.url, urls.c.status_code, urls.c.attempt_coun
 )
 _WINDOW = _TARGETS.order_by(urls.c.url).limit(bindparam("size")).cte("targets")
 
-# Links retain individual placements. Only the analysed Page can resolve several
-# canonical declarations into a single choice.
 _SOURCE = urls.alias("source")
 _CANONICAL = affected_urls.alias("canonical_issue")
 
 
 def _roles(targets: CTE) -> CTE:
+    """Deduplicate Link placements and use only each Page's resolved canonical."""
+    # IN lets SQLite seek by target and type. A join can scan every Link for a small window.
     return (
         select(
-            targets.c.id.label("target_id"),
+            links.c.target_url_id.label("target_id"),
             pages.c.url_id.label("source_id"),
             links.c.type.label("role"),
             null().label("canonical_rule"),
             null().label("target_reason"),
         )
-        .join_from(targets, links, links.c.target_url_id == targets.c.id)
-        .join(pages, pages.c.url_id == links.c.source_url_id)
-        .where(links.c.type.in_(("hyperlink", "image")), pages.c.url_id != targets.c.id)
+        .join_from(links, pages, pages.c.url_id == links.c.source_url_id)
+        .where(
+            links.c.target_url_id.in_(select(targets.c.id)),
+            links.c.type.in_(("hyperlink", "image")),
+            pages.c.url_id != links.c.target_url_id,
+        )
         .union(
             select(
                 targets.c.id,
