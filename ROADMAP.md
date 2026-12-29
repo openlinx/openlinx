@@ -416,11 +416,11 @@ The changes deferred by the 2026-10-05 scope cut come first, then the link-graph
 
 ### SEO guidance in the Skill
 
-The first Skill pilot after v0.1 covers three questions about a saved Crawl.
-It has no assigned release. Scope the recipes together in OpenSpec and check
-the boundary with [080](openspec/changes/080-add-agent-skill/design.md).
-The pilot uses the existing six files and `linx sql`. It needs no new
-Command, Rule or Crawl mode.
+[107-add-seo-audit-recipes](openspec/changes/107-add-seo-audit-recipes/proposal.md)
+covers three questions about a saved Crawl. This pilot follows v0.1 and has
+no assigned release. [080](openspec/changes/080-add-agent-skill/design.md)
+owns the generator and installation. The pilot uses the existing six files
+and `linx sql`. It needs no new Command, Rule or Crawl Mode.
 
 1. **Internal Links.** Select the Crawl explicitly and check its Seed, Scope,
    Crawl State and result limits. Show repeated Links and HTTP redirects.
