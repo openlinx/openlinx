@@ -10,7 +10,7 @@ The `linx` CLI saves each Crawl in one local SQLite file with a
 In the [two-Page example](docs/quickstart.md), `linx issues title-missing`
 flags `/sale.html`. Which Page linked to it, and with what text?
 Even after you stop the web server, a
-[read-only query with `linx sql`](docs/querying.md#read-only-sql)
+[read-only query with `linx sql`](docs/quickstart.md#find-the-link-with-the-server-offline)
 shows that `/` linked to `/sale.html` with the text `Sale`.
 
 OpenLinx runs [42 built-in Rules](docs/rules.md) by default and saves the SQL
@@ -107,7 +107,8 @@ OpenLinx also reads older `<id>.sqlite` files in place, including those in
 
 `linx commands` describes Commands, options, outputs and diagnostics as JSON.
 The [Skill guide](docs/skill.md) includes project-local installation steps and
-example prompts for Codex and Claude Code.
+example prompts for Codex and Claude Code. The [local MCP server](ROADMAP.md#v011-the-mcp-server)
+is planned for v0.1.1.
 
 With the local site running, try this request from the Workspace.
 

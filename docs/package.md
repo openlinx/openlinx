@@ -8,7 +8,8 @@ without sending another request to the site.
 
 In the [two-Page example](https://github.com/openlinx/openlinx/blob/main/docs/quickstart.md),
 `linx issues title-missing` flags `/sale.html`. Even after you stop the web server,
-you can use `linx sql` to see that `/` linked to `/sale.html` with the text `Sale`.
+you can [run `linx sql`](https://github.com/openlinx/openlinx/blob/main/docs/quickstart.md#find-the-link-with-the-server-offline)
+to see that `/` linked to `/sale.html` with the text `Sale`.
 
 OpenLinx runs [42 built-in Rules](https://github.com/openlinx/openlinx/blob/main/docs/rules.md)
 by default and saves the SQL you need to reproduce each Issue.
