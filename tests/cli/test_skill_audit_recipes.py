@@ -202,3 +202,15 @@ def test_project_navigation(temp_workspace: TempWorkspace) -> None:
     for heading in AUDIT_RECIPE_HEADINGS:
         assert f"[{heading}](references/recipes.md)" in skill, heading
         assert recipes.splitlines().count(f"## {heading}") == 1, heading
+
+
+def test_windows_project_installation(
+    temp_workspace: TempWorkspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = temp_workspace.root / "Site проверка"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    result = run_cli("skill", "install", "--target", "claude", "--project")
+    assert result.exit_code == 0, result.stderr
+    recipes = project / ".claude/skills/openlinx/references/recipes.md"
+    assert "## XML sitemap coverage" in recipes.read_text(encoding="utf-8").splitlines()

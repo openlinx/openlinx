@@ -148,7 +148,11 @@ SQL block in the recipes. The [audit recipes](../tests/cli/test_skill_audit_reci
 use a separate local site with repeated Links, a redirect and a robots.txt skip.
 Check the [source inventory](skill-sources.md) when updating these examples.
 The [distribution tests](../tests/install/test_skill_distribution.py) compare
-the MIT notice in the wheel with the one in the installed recipes.
+the MIT notice in the wheel with the one in the installed recipes. They
+also install the Skill from that wheel for Claude Code and Codex and compare
+all six files with a fresh run of the generator in a temporary directory.
+The project installation in `Site проверка` runs on every platform. Check its
+Windows result in the native run.
 
 The [URL Rule tests](../tests/rules/test_urls.py) rerun the saved queries in plain SQLite.
 The [image Rule tests](../tests/rules/test_images.py) exercise Link measurement, Resource
