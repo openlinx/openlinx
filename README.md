@@ -191,6 +191,7 @@ request. Agents also start with [AGENTS.md](AGENTS.md).
 - [docs/crawler.md](docs/crawler.md): the crawler as a site owner sees it, and how to limit or block it.
 - [docs/crawl-store.md](docs/crawl-store.md): how each Crawl is stored as one SQLite file, and how it is written and read.
 - [docs/schema.md](docs/schema.md): the public schema of a crawl file, for querying it with SQL.
+- [SEO Internal Links](https://github.com/bogzak/seo-internal-links/blob/main/references/openlinx.md) shows how to trace incoming Links to a URL in a saved Crawl using read-only SQL.
 - [docs/adr/](docs/adr/): the decisions behind them.
 - [docs/testing.md](docs/testing.md): how everything is tested.
 - [docs/benchmarks.md](docs/benchmarks.md): measured capacity, and the machine it was measured on.
