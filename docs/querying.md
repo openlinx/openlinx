@@ -140,10 +140,21 @@ Counts can change between pages if the filtered Rule IDs stay in the same order.
 
 `linx issues <rule-id>` returns the recorded Rule and the URLs it affects.
 The JSON header's `rule.reproduce_sql` holds the query saved at Crawl creation.
-Check `rule.enabled` before running it with [`linx sql`](#read-only-sql)
-against the same Crawl. If the Rule was disabled, Issues reports no Affected
-URLs even when the query would find matches.
-To inspect the current catalogue instead, use [`linx rules show <id>`](rules.md#read-one-rule).
+Before running it, check `enabled` in the Crawl's [`rules` table](schema.md#table-rules)
+with [`linx sql`](#read-only-sql). Replace the example ID in both Commands
+with your Crawl ID.
+
+```sh
+linx issues noindex --crawl 20260927-140312-k3f9
+linx sql --crawl 20260927-140312-k3f9 "SELECT id, enabled FROM rules WHERE id = 'noindex'"
+```
+
+If `enabled` is `0`, the Rule was disabled for that Crawl. Issues reports no
+Affected URLs even if the saved query finds matches. If it is `1`, run
+`rule.reproduce_sql` against the same Crawl to inspect the matches.
+[`linx rules show noindex`](rules.md#read-one-rule) shows the current settings,
+which may have changed since the Crawl started.
+
 Completed and stopped Crawls read the Affected URLs recorded by the Issues Pass.
 Running, failed and interrupted Crawls evaluate the Rule against the committed
 rows each time.
