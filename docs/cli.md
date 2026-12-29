@@ -23,8 +23,7 @@ running, try `linx doctor --url http://127.0.0.1:8000/`. See the [Doctor guide](
 
 ## Find a Command
 
-Run `linx` or `linx --help` in a terminal. The [pinned archive](../README.md#install)
-prints full help. This unpublished candidate shows a first Crawl guide
+Run `linx` or `linx --help` in a terminal to see a first Crawl guide
 with the version, three examples and all top-level Commands in four
 groups. The examples set a [budget of 10 URL requests](crawling.md#the-url-limit)
 and show how to read the Summary and Issues in the same Workspace.
@@ -91,7 +90,7 @@ Use `linx commands` or the Command's `--help` to see which formats it offers. CS
   ```
 - **`table`** is for people. Its layout can change, so agents should never parse it.
   The table fits the terminal width and uses 120 columns when redirected.
-  In this checkout, when the selected fields cannot fit side by side, each
+  When the selected fields cannot fit side by side, each
   item gets a key-value table in field order.
 
 ## Lists: paging, fields and cursors

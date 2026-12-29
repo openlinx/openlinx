@@ -1,8 +1,10 @@
 # Install OpenLinx
 
-OpenLinx 0.1.0rc1 is an unpublished release candidate. To install the CLI
-now, [use uv with the GitHub archive](../README.md#install). This installs
-only the CLI. You can [install the Skill](skill.md) separately.
+For a fresh install of OpenLinx 0.1.0rc1, use the [installer for your
+system](../README.md#install) or [install the CLI from PyPI](#pypi-after-publication).
+If you installed the GitHub archive, follow the
+[archive upgrade instructions](#switch-from-the-github-archive).
+You can [install the Skill](skill.md) separately.
 
 If you have the installer and wheel, [use the local bundle](#install-from-a-local-bundle).
 To build from source on Linux or macOS, [build a local wheel](../README.md#build-and-install-a-local-wheel).
@@ -34,7 +36,7 @@ See [Troubleshooting](#troubleshooting) if the command fails.
 
 ## After installation
 
-The sh and PowerShell scripts in this checkout finish a successful install
+The sh and PowerShell scripts finish a successful install
 with the version they verified and `Doctor  Passed`. If uv kept a newer
 version, that version appears here. Follow the printed PATH instruction
 first if you want to use the current terminal. If a different `linx` comes
@@ -70,7 +72,7 @@ the diagnostic and check the [exit code](#exit-codes).
 
 ### Download after publication
 
-After publication, run this in a POSIX shell as your regular user. It
+Run this in a POSIX shell as your regular user. It
 downloads the whole script for the selected tag before passing it to sh.
 Only run downloaded code you trust.
 
@@ -156,7 +158,7 @@ such as downloading uv and asking about Skills interactively.
 
 ### Install a local wheel in PowerShell
 
-For a first install without a checkout, [use the GitHub archive](../README.md#install).
+For a first install without a checkout, [use the PowerShell installer](#powershell-download-after-publication).
 To build a wheel from a checkout, use uv 0.9.0 or later. Run these
 commands as your regular user from the repository root. An explicit
 wheel replaces any existing OpenLinx installation managed by uv.
@@ -212,9 +214,8 @@ installed. If the requested Skill also fails to install, the script returns 1.
 
 Without `-Package`, the script keeps an equal or newer uv installation of
 OpenLinx. For example, the `0.1.0rc1` installer keeps `0.1.0rc2`. For an
-older or missing CLI it asks uv for exactly `openlinx==0.1.0rc1`. Until
-publication, supply that wheel locally or use the GitHub archive for a
-first install. If the version cannot be verified, the script stops.
+older or missing CLI it asks uv for exactly `openlinx==0.1.0rc1`.
+If the version cannot be verified, the script stops.
 Check `uv tool list` before deciding whether to replace the installation.
 
 An explicit `-Package` always reinstalls the requested wheel or exact
@@ -224,9 +225,8 @@ such as `linx 0.0.1 -> 0.1.0rc1` or prints `linx is already up to date`.
 
 ### PowerShell download after publication
 
-Use the command below only after the v0.1.0rc1 release has been
-published and you trust its source.
-It downloads the whole script before running it in your current session.
+Only run downloaded code you trust. This command downloads the entire
+v0.1.0rc1 installer before running it in your current session.
 If the request fails or the response is empty, the command stops and
 leaves `$LASTEXITCODE` set to 1.
 
@@ -253,7 +253,7 @@ use `exit $LASTEXITCODE` immediately afterward to pass the result to the parent.
 
 If you installed the GitHub archive with uv, follow the
 [steps to switch to PyPI](#switch-from-the-github-archive).
-For a fresh install once `0.1.0rc1` is available on PyPI, run
+For a fresh install with uv, run
 
 ```sh
 uv tool install --python 3.14 'openlinx==0.1.0rc1'
@@ -274,8 +274,9 @@ The GitHub archive at `4e319a93` and the release candidate both report
 `OpenLinx 0.1.0rc1`. By default, the installer keeps the archive. An
 explicit pin tells uv to reinstall and can replace a newer version.
 
-Once the package is on PyPI and the GitHub Release is public, save
-`install.sh` or `install.ps1` from the `v0.1.0rc1` release and review it.
+Save `install.sh` or `install.ps1` from the
+[v0.1.0rc1 release](https://github.com/openlinx/openlinx/releases/tag/v0.1.0rc1)
+and review it.
 Use the same uv tool directory and make sure uv uses PyPI. From the
 folder containing the script, preview the change for your platform.
 

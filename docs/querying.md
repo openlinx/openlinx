@@ -194,8 +194,7 @@ inlink sort values. A URL entering or leaving the Issue can change the
 results without invalidating the cursor.
 
 The default format is JSON. `--format jsonl` prints only the items as JSON Lines.
-The [pinned archive](../README.md#install) also prints only the items in table
-format. In this checkout, `--format table` shows the recorded Rule first, even
+`--format table` shows the recorded Rule first, even
 when no URL matches the filter. With `--limit 0`, both `jsonl` and `table`
 leave stdout empty and report the count on [stderr](cli.md#cursors).
 The `--type`, `--priority` and `--category`

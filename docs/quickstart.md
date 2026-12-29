@@ -7,10 +7,12 @@ missing title and inspect the affected Page. The web server only listens on
 ## Get the CLI
 
 [Install the CLI from GitHub](../README.md#install) and check that
-`linx --version` prints `OpenLinx 0.1.0rc1`. If it does, you can
+`linx --version` prints `OpenLinx 0.1.0rc1`. If you installed the GitHub
+archive, [upgrade it first](installation.md#switch-from-the-github-archive)
+even if the version matches. You can then
 [start the local site](#start-a-local-site) without activating an environment.
 
-To run the unpublished candidate from a checkout instead, start in the
+To run the CLI from a checkout instead, start in the
 repository root. With [uv](https://docs.astral.sh/uv/) installed, run
 
 ```sh
@@ -65,8 +67,8 @@ linx crawl http://127.0.0.1:8000/ --max-urls 10
 `init` creates `openlinx.toml` and `.openlinx/` in this Workspace. Save
 the `crawl_id` from the Crawl result and use it in place of `CRAWL_ID`
 throughout this example. The `crawl_file` field gives the full path to
-the SQLite file. The pinned archive uses `<id>.sqlite`. In this checkout,
-the same example creates `127.0.0.1-<id>.sqlite` under `.openlinx/crawls/`.
+the SQLite file. This example creates `127.0.0.1-<id>.sqlite` under
+`.openlinx/crawls/`.
 
 ```sh
 linx summary --crawl CRAWL_ID --top 3

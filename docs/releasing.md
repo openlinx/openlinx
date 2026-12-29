@@ -339,8 +339,8 @@ On one of these hosts, check the
 in a separate disposable profile. Run `linx` from the directory
 reported by `uv tool dir --bin`.
 
-1. Use the [release checkout's README](../README.md#install) to install
-   the `4e319a93` archive. Confirm that `linx --help` in a terminal has no
+1. Use the [tagged README](https://github.com/openlinx/openlinx/blob/v0.1.0rc1/README.md#install)
+   to install the `4e319a93` archive. Confirm that `linx --help` in a terminal has no
    `First Crawl` section. Run `linx skill install --target claude`, edit
    `SKILL.md` and save a copy of the user Skill for comparison.
 2. Preview the verified installer with `--dry-run` or `-DryRun`. The default

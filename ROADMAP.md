@@ -31,11 +31,13 @@ We deliberately do not claim these as unique: the MCP server, the Skill, the CI 
 
 ## v0.1: first public pre-release
 
-The [unpublished candidate](docs/releases/v0.1.0rc1.md) supports foreground
+[OpenLinx 0.1.0rc1](docs/releases/v0.1.0rc1.md) was published on
+29 December 2026. The [verified release](docs/development-state.md#acceptance-of-f37e832d)
+supports foreground
 and detached Crawls from a single URL Seed in Follow links mode.
 The table distinguishes implementation from acceptance. See the
-[development checkpoint](docs/development-state.md#release-checkpoint)
-for the source revisions and checks. List and Sitemap modes belong to the
+[release checklist](docs/releasing.md)
+for how to pin the source and verify the build. List and Sitemap modes belong to the
 [024 draft for v0.2](openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
 
 | # | Change | Capabilities (specs) | Commands | Status |
@@ -50,20 +52,20 @@ for the source revisions and checks. List and Sitemap modes belong to the
 | 022 | `022-add-fetch-policy` | `fetching` | `crawl` fetch flags | All 156 tasks complete and [archived](openspec/changes/archive/2026-11-18-022-add-fetch-policy/tasks.md) in [PR #42](https://github.com/openlinx/openlinx/pull/42). |
 | 023 | `023-fix-code-audit` | `workspace`, `cli-contract`, `crawl-store`, `crawling` (modified) | existing Commands | merged and archived |
 | | `rename-crawl-mode-links` | `crawling`, `crawl-store` (modified) | `crawl`, `status`, `summary`, `schema` | Follow links mode reports `links` and supports earlier crawl files. [Archived tasks](openspec/changes/archive/2026-12-06-rename-crawl-mode-links/tasks.md). |
-| 030 | `030-add-page-data` | `page-data` | none (data only) | The candidate uses Links layout C. The Writer measurements are recorded. The integrated review covered Page extraction and Inlink publication on `ea85c11e`. |
+| 030 | `030-add-page-data` | `page-data` | none (data only) | The candidate uses Links layout C. The Writer measurements are recorded. The integrated review covered Page extraction and Inlink publication on `f37e832d`. |
 | 040 | `040-add-rules` | `rules` | `rules` | All 42 Rules and saved and live Issue readers in main through [PR #83](https://github.com/openlinx/openlinx/pull/83). Health Score merged in [PR #84](https://github.com/openlinx/openlinx/pull/84). [Archived tasks](openspec/changes/archive/2026-11-28-040-add-rules/tasks.md) and [Rules specification](openspec/specs/rules/spec.md). |
-| 050 | `050-add-query-and-segments` | `querying` | `summary`, `pages`, `page`, `issues`, `sql` | The candidate adds filtering and sorting for Affected URLs. The v0.1 query checks passed on all three platforms at `ea85c11e`. |
+| 050 | `050-add-query-and-segments` | `querying` | `summary`, `pages`, `page`, `issues`, `sql` | The candidate adds filtering and sorting for Affected URLs. The v0.1 query checks passed on all three platforms at `f37e832d`. |
 | 026 | `026-add-parse-pool` | `crawl-performance` | none | The candidate prepares Pages in a process pool. The 10k HTTP results are recorded. Physical Windows interrupts remain open. The D6 comparison is deferred. |
-| 060 | `060-add-crawl-control` | `crawl-control` | `crawl --detach` (Follow links mode), `status`, `stop`, `resume` | The candidate includes Detach, Stop, Resume and interrupted-run recovery. All required v0.1 checks passed on `ea85c11e`. |
-| 080 | `080-add-agent-skill` | `agent-skill`, `diagnostics` | `skill install`, `doctor` | The candidate includes both Commands. Doctor checks proxy settings. The generated Skill includes tagged installer commands. Skill preservation passed on `ea85c11e`. The Claude Code walkthrough remains open. |
-| 100 | [`100-add-installers`](openspec/changes/100-add-installers/tasks.md) | `installation` | `install.sh`, `install.ps1` | Both [installers](docs/installation.md) support a local wheel. All four profiles passed on `ea85c11e`. Check the final wheel and complete the isolated rehearsal before tagging. |
-| 105 | [`105-add-first-run`](openspec/changes/105-add-first-run/tasks.md) | `first-run`, `cli-contract`, `workspace` | `linx`, `openlinx`, both installers | [Terminal help](docs/cli.md#find-a-command) and successful installs show how to start a small Crawl. Native console and installer checks passed on `ea85c11e`. |
-| 106 | [`106-name-crawl-files`](openspec/changes/106-name-crawl-files/tasks.md) | `workspace`, `crawl-store`, `cli-contract` | `crawl --crawl-name`, `--workspace-name`, `--crawl` | The candidate names files by site, groups global Crawls by host and keeps existing files readable. |
-| 085 | [`085-add-release`](openspec/changes/085-add-release/tasks.md) | tag, wheel, Skill and native smoke | none (release workflow) | Packaging and native smoke checks exist. Final candidate checks, release settings, publication and verification remain open. |
+| 060 | `060-add-crawl-control` | `crawl-control` | `crawl --detach` (Follow links mode), `status`, `stop`, `resume` | The candidate includes Detach, Stop, Resume and interrupted-run recovery. All required v0.1 checks passed on `f37e832d`. |
+| 080 | `080-add-agent-skill` | `agent-skill`, `diagnostics` | `skill install`, `doctor` | The candidate includes both Commands. Doctor checks proxy settings. The generated Skill includes tagged installer commands. Skill preservation passed on `f37e832d`. The Claude Code walkthrough remains open. |
+| 100 | [`100-add-installers`](openspec/changes/100-add-installers/tasks.md) | `installation` | `install.sh`, `install.ps1` | Both [installers](docs/installation.md) passed fresh installation checks with the release wheel and the [public downloads](docs/development-state.md#publication-and-public-installs). |
+| 105 | [`105-add-first-run`](openspec/changes/105-add-first-run/tasks.md) | `first-run`, `cli-contract`, `workspace` | `linx`, `openlinx`, both installers | [Terminal help](docs/cli.md#find-a-command) and successful installs show how to start a small Crawl. See the [installer scenarios](openspec/changes/105-add-first-run/tasks.md#2-final-message-in-both-installers). |
+| 106 | [`106-name-crawl-files`](openspec/changes/106-name-crawl-files/tasks.md) | `workspace`, `crawl-store`, `cli-contract` | `crawl --crawl-name`, `--workspace-name`, `--crawl` | New files use recognisable site names. OpenLinx groups global Crawls by host and reads older files in place. |
+| 085 | [`085-add-release`](openspec/changes/085-add-release/tasks.md) | tag, wheel, Skill and native smoke | none (release workflow) | Published [0.1.0rc1](https://github.com/openlinx/openlinx/releases/tag/v0.1.0rc1). The [PyPI files](https://pypi.org/project/openlinx/0.1.0rc1/#files) and GitHub assets matched the verified build. |
 
-With uv installed, one command [installs the CLI from a pinned GitHub archive](README.md#install)
-on Linux, macOS and Windows. After publication, the tagged installers will be
-available from GitHub Releases and `uv tool install` and `pipx` can use PyPI.
+One command [installs the CLI](README.md#install) on Linux, macOS and
+Windows. You can also use `uv tool install` or `pipx` with
+[PyPI](docs/installation.md#pypi-after-publication).
 
 ### Build order
 

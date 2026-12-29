@@ -15,19 +15,25 @@ from tests.fixture_site.routes import Page, Site
 
 GUIDE = Path(__file__).resolve().parents[2] / "docs/installation.md"
 POSIX_URL = "https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.sh"
+POSIX_COMMAND = f'(s=$(curl -fsSL {POSIX_URL}) && [ -n "$s" ] || exit 1; sh -c "$s" sh)'
+POWERSHELL_PREFIX = (
+    "& { $global:LASTEXITCODE = 1; $s = Invoke-RestMethod -ErrorAction Stop "
+    "https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.ps1; "
+    "if ([string]::IsNullOrWhiteSpace($s)) { throw 'Empty installer' }; "
+    "& ([scriptblock]::Create($s))"
+)
 
 
-def test_readme_installs_the_candidate_from_github_in_one_command() -> None:
+def test_readme_uses_the_tagged_installer_commands_for_each_shell() -> None:
     readme = (GUIDE.parents[1] / "README.md").read_text(encoding="utf-8")
     install = _guide_section(readme, "Install")
-    archive = (
-        "https://github.com/openlinx/openlinx/archive/"
-        "4e319a93ecf6a53b10bc1899c9293a25faddfb01.tar.gz"
-    )
-    assert re.findall(r"^```[^\n]*\n(.*?)\n```$", install, re.M | re.S) == [
-        f"uv tool install --python 3.14 'openlinx @ {archive}'"
+    assert re.findall(r"^```([^\n]*)\n(.*?)\n```$", install, re.M | re.S) == [
+        ("sh", POSIX_COMMAND),
+        ("powershell", POWERSHELL_PREFIX + " }"),
     ]
     assert "docs/installation.md#download-after-publication" in install
+    assert "docs/installation.md#powershell-download-after-publication" in install
+    assert "docs/installation.md#switch-from-the-github-archive" in install
 
 
 @pytest.mark.slow
@@ -96,9 +102,8 @@ def test_guide_explains_the_pipx_prerequisite_before_the_command() -> None:
 
 def test_posix_install_examples_use_the_candidate_and_document_the_options() -> None:
     guide = GUIDE.read_text(encoding="utf-8")
-    url = POSIX_URL
-    assert f'(s=$(curl -fsSL {url}) && [ -n "$s" ] || exit 1; sh -c "$s" sh)' in guide.splitlines()
-    assert f"curl -fsSL {url} -o install.sh" in guide.splitlines()
+    assert POSIX_COMMAND in guide.splitlines()
+    assert f"curl -fsSL {POSIX_URL} -o install.sh" in guide.splitlines()
     assert "sh -s -- <options>" in guide
     for option in (
         "--yes",
@@ -116,16 +121,10 @@ def test_powershell_examples_pass_options_to_the_pinned_script() -> None:
     guide = GUIDE.read_text(encoding="utf-8")
     windows = _guide_section(guide, "Windows PowerShell 5.1 and PowerShell 7")
     download = windows.split("### PowerShell download after publication\n", 1)[1]
-    url = "https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.ps1"
-    prefix = (
-        "& { $global:LASTEXITCODE = 1; $s = Invoke-RestMethod -ErrorAction Stop "
-        f"{url}; if ([string]::IsNullOrWhiteSpace($s)) {{ throw 'Empty installer' }}; "
-        "& ([scriptblock]::Create($s))"
-    )
     examples = re.findall(r"^```powershell\n(.*?)\n```$", download, re.M | re.S)
     assert [" ".join(example.split()) for example in examples] == [
-        prefix + " }",
-        prefix + " -DryRun -NoModifyPath }",
+        POWERSHELL_PREFIX + " }",
+        POWERSHELL_PREFIX + " -DryRun -NoModifyPath }",
     ]
 
 

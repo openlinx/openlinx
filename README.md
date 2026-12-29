@@ -15,40 +15,40 @@ the same CLI through its own shell.
 
 ## Install
 
-To try the CLI before publication, use
-[uv](https://docs.astral.sh/uv/getting-started/installation/) to install it
-from the pinned GitHub archive at `4e319a93`. Run this in a Linux or macOS terminal
-or in PowerShell on Windows. You don't need Git.
+For a fresh install, run the command for your system as your regular user.
+It downloads and runs the installer for `v0.1.0rc1`. Only run code you trust.
+The installer uses uv and Python 3.14 for the CLI. It can install uv,
+update your PATH and offer the [Skill](docs/skill.md) for detected agents.
+
+If you installed the GitHub archive at `4e319a93`, follow the
+[archive upgrade instructions](docs/installation.md#switch-from-the-github-archive).
+The installer keeps the archive by default because it reports the same
+version as the release.
+
+**[Linux and macOS with curl](docs/installation.md#download-after-publication)**
 
 ```sh
-uv tool install --python 3.14 'openlinx @ https://github.com/openlinx/openlinx/archive/4e319a93ecf6a53b10bc1899c9293a25faddfb01.tar.gz'
+(s=$(curl -fsSL https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.sh) && [ -n "$s" ] || exit 1; sh -c "$s" sh)
 ```
 
-Check that `linx --version` prints `OpenLinx 0.1.0rc1`. The archive and the
-newer unpublished candidate in this checkout report the same version.
-When the release is available, follow the
-[archive upgrade instructions](docs/installation.md#switch-from-the-github-archive)
-to replace the archive even if the version number matches.
-If your shell cannot find `linx`, run `uv tool update-shell` and open a new terminal.
-You can then [try a two-Page Crawl](docs/quickstart.md#start-a-local-site)
-or [install the Skill](docs/skill.md) for your agent.
+**[Windows PowerShell 5.1 or PowerShell 7](docs/installation.md#powershell-download-after-publication)**
 
-If you already have the installer and wheel, you can
-[install from a local bundle](docs/installation.md#install-from-a-local-bundle).
-On success, the scripts in this checkout show the verified version, Doctor
-and Skill results and [commands for a first Crawl](docs/installation.md#after-installation).
-You decide when to start it.
+```powershell
+& { $global:LASTEXITCODE = 1; $s = Invoke-RestMethod -ErrorAction Stop https://github.com/openlinx/openlinx/releases/download/v0.1.0rc1/install.ps1; if ([string]::IsNullOrWhiteSpace($s)) { throw 'Empty installer' }; & ([scriptblock]::Create($s)) }
+```
 
-After publication, you can also install from GitHub Releases with
-[curl](docs/installation.md#download-after-publication) or
-[PowerShell](docs/installation.md#powershell-download-after-publication),
-or use [PyPI](docs/installation.md#pypi-after-publication).
+Follow any printed PATH instructions and check that `linx --version`
+prints `OpenLinx 0.1.0rc1`. You can then
+[check the Doctor and Skill results](docs/installation.md#after-installation)
+or [try a two-Page Crawl](docs/quickstart.md#start-a-local-site).
+
+You can also install from [PyPI](docs/installation.md#pypi-after-publication)
+or [a local bundle](docs/installation.md#install-from-a-local-bundle).
 
 ## Using OpenLinx
 
-Run `linx` or `linx --help` in a terminal to see the Commands. The pinned
-archive prints full help. This checkout groups the Commands on one screen
-with examples for a first Crawl.
+Run `linx` or `linx --help` in a terminal to see the Commands and examples
+for a first Crawl.
 Use `linx crawl --help` for all options of that Command.
 
 [Start the two-Page site](docs/quickstart.md#start-a-local-site) and leave it running.
@@ -80,17 +80,17 @@ Review [how requests are counted](docs/crawling.md#the-url-limit) and
 ### Where the Crawl is saved
 
 Each Crawl has its own SQLite file. The result gives you the exact path in
-`crawl_file`. In the local Workspace above, this checkout saves the file as
+`crawl_file`. In the local Workspace above, OpenLinx saves the file as
 `.openlinx/crawls/127.0.0.1-<id>.sqlite`.
 
-Without a local Workspace, this checkout groups new Crawls by the Seed host.
+Without a local Workspace, OpenLinx groups new Crawls by the Seed host.
 For example, a Crawl of `https://shop.example.org/` goes to
 `~/.openlinx/workspaces/shop.example.org/crawls/shop.example.org-<id>.sqlite`.
 Use `--workspace-name` to group related sites and `--crawl-name` to choose
 the filename prefix. Each new Crawl still gets its own ID.
 
-The pinned GitHub archive above uses `<id>.sqlite` and keeps global Crawls in
-`~/.openlinx/crawls/`. This checkout reads both layouts in place.
+OpenLinx also reads older `<id>.sqlite` files in place, including those in
+`~/.openlinx/crawls/`.
 [Workspaces and settings](docs/workspace.md) · [Selecting a Crawl](docs/cli.md#selecting-a-crawl)
 
 ## Work with an agent
@@ -109,7 +109,7 @@ With the local site running, try this request from the Workspace.
 
 ## Status
 
-This checkout is an **unpublished v0.1.0rc1 candidate**. See the
+**v0.1.0rc1** is a release candidate. See the
 [changes](CHANGELOG.md) and [known limitations](docs/releases/v0.1.0rc1.md).
 
 - `linx crawl <url>` follows Links from one Seed and prepares Pages in a process pool. Use `--detach` to run a Crawl in the background. `linx status`, `linx stop` and `linx resume` work with the same crawl file. [Crawl control](docs/crawl-control.md)
