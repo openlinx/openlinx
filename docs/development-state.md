@@ -24,10 +24,6 @@ if you installed it.
 
 ### Work remaining for v0.1
 
-- For the next build, use a backend that writes
-  [pax archives](https://docs.pypi.org/archives/#source-distributions-must-be-in-pax-format).
-  PyPI accepted the GNU tar headers in the RC1 source distribution and
-  notified the owner. Keep the published files intact.
 - Protect the next exact version tag and allow it in the `pypi` environment
   before starting another [release](releasing.md). The RC1 controls are
   specific to `v0.1.0rc1`.
@@ -104,6 +100,12 @@ It published the same draft with the generated notes unchanged. The tag
 still resolved to the source above. All five GitHub downloads and both
 PyPI downloads matched the filenames and SHA-256 values in the table.
 Neither destination included the internal build record.
+
+PyPI accepted the RC1 source distribution with a warning about GNU tar
+headers. The [build instructions](releasing.md#pin-and-rehearse-the-candidate)
+now pin `uv_build==0.13.4` for future
+[pax archives](https://docs.pypi.org/archives/#source-distributions-must-be-in-pax-format).
+The published RC1 files remain unchanged.
 
 | Fresh profile | Public script and options | Exit | Installed CLI |
 |---|---|---|---|

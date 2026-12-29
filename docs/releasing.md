@@ -258,6 +258,12 @@ GitHub job with the original bundle and event SHA. For an existing draft of a
 release candidate, confirm that GitHub shows it as a prerelease before resuming.
 Correct its state with the release owner before retrying if needed.
 
+If the log says `GitHub did not return the draft`, creation may have
+succeeded. With an account that can see drafts, check all pages of the
+repository's release list for the exact tag. Resume only after you can
+identify a single matching draft and verify any assets against the original
+bundle. Do not create another draft. See the [RC1 recovery](development-state.md#publication-and-public-installs).
+
 If GitHub reports an empty `starter` asset, an authorized maintainer confirms
 the expected draft, filename, asset ID, zero size and empty digest, then
 removes just that placeholder. Leave uploaded assets in place. Stop for
