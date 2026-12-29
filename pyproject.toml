@@ -1,7 +1,7 @@
 [project]
 name = "openlinx"
 version = "0.1.0rc1"
-description = "Agent-first SEO crawler CLI."
+description = "Open-source SEO crawler CLI with local SQLite files, read-only SQL and JSON for agents"
 readme = "docs/package.md"
 license = "Apache-2.0 AND OFL-1.1-RFN AND Unicode-3.0"
 license-files = ["LICENSE", "licenses/*.txt"]

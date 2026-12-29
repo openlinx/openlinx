@@ -2,16 +2,26 @@
 
 [![CI](https://github.com/openlinx/openlinx/actions/workflows/ci.yml/badge.svg)](https://github.com/openlinx/openlinx/actions/workflows/ci.yml)
 
-OpenLinx is an open-source SEO crawler for people and coding agents. Run
-`linx` locally, find technical SEO Issues and trace each one to the affected
-URLs. Each Crawl is a SQLite file with a [public schema](docs/schema.md).
-You can reproduce the results with [read-only SQL](docs/querying.md).
+OpenLinx is an open-source SEO crawler for people and coding agents.
+**Crawl once, then ask new questions without sending another request to the site.**
+The `linx` CLI saves each Crawl in one local SQLite file with a
+[public, versioned schema](docs/schema.md).
 
-**[Install](#install)** · [Run a two-Page example](docs/quickstart.md) · [Commands and JSON](docs/cli.md#audit-command-reference) · [Troubleshooting](docs/troubleshooting.md) · [Contribute](CONTRIBUTING.md)
+In the [two-Page example](docs/quickstart.md), `linx issues title-missing`
+flags `/sale.html`. Which Page linked to it, and with what text?
+Even after you stop the web server, a
+[read-only query with `linx sql`](docs/querying.md#read-only-sql)
+shows that `/` linked to `/sale.html` with the text `Sale`.
 
-OpenLinx needs no account, sends no telemetry and never calls an LLM
-([ADR-0004](docs/adr/0004-tool-never-calls-an-llm.md)). An agent can run
-the same CLI through its own shell.
+OpenLinx runs [42 built-in Rules](docs/rules.md) by default and saves the SQL
+you need to [reproduce each Issue](docs/rules.md#reproducing-queries).
+The [Skill for Codex and Claude Code](docs/skill.md) teaches agents to run
+the same CLI and read its [JSON output](docs/cli.md#formats).
+
+OpenLinx needs no account, sends no telemetry and
+[never calls an LLM](docs/adr/0004-tool-never-calls-an-llm.md).
+
+**[Install](#install)** · [Run the example](docs/quickstart.md) · [Commands and JSON](docs/cli.md#audit-command-reference) · [Troubleshooting](docs/troubleshooting.md) · [Contribute](CONTRIBUTING.md)
 
 ## Install
 
@@ -97,8 +107,7 @@ OpenLinx also reads older `<id>.sqlite` files in place, including those in
 
 `linx commands` describes Commands, options, outputs and diagnostics as JSON.
 The [Skill guide](docs/skill.md) includes project-local installation steps and
-example prompts for Codex and Claude Code. The local MCP server is planned for
-v0.1.1.
+example prompts for Codex and Claude Code.
 
 With the local site running, try this request from the Workspace.
 
