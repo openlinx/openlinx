@@ -91,8 +91,7 @@ def issue_list(
 ) -> Page:
     """Return one page of matching Issues from the selected Crawl's snapshot."""
     from openlinx.rules.registry import rules_for
-    from openlinx.store.query import live_queries_in, ordered_issues_in
-    from openlinx.store.reading import reading_selected
+    from openlinx.store.query import ordered_issues_in, reading_issues
 
     chosen = select_fields(fields, ISSUE_FIELDS)
     types = _filter_values(issue_types, "--type", get_args(IssueType.__value__))
@@ -106,11 +105,10 @@ def issue_list(
     # Check the cursor before a live read runs the enabled Rules.
     if cursor is not None:
         decode_cursor(cursor, bound, legacy_fingerprint=legacy)
-    with reading_selected(crawl_file) as connection:
+    with reading_issues(crawl_file) as (connection, recorded):
         items = ordered_issues_in(
             connection,
-            crawl_file.path,
-            rules_for(live_queries_in(connection, crawl_file.path)),
+            rules_for(recorded),
             issue_types=types,
             priorities=priority,
             categories=category,
@@ -141,8 +139,7 @@ def issue_detail(
     from openlinx.query.page_cursor import decode_page_cursor, encode_page_cursor
     from openlinx.query.where import parse
     from openlinx.rules.registry import rules_for
-    from openlinx.store.query import issue_detail_in, live_queries_in
-    from openlinx.store.reading import reading_selected
+    from openlinx.store.query import issue_detail_in, reading_issues
 
     chosen = select_fields(fields, AFFECTED_URL_FIELDS)
     expression = parse(where) if where is not None else None
@@ -156,12 +153,11 @@ def issue_detail(
     if cursor is not None:
         after = decode_page_cursor(cursor, bound, 1, legacy_fingerprint=legacy)
 
-    with reading_selected(crawl_file) as connection:
+    with reading_issues(crawl_file) as (connection, recorded):
         rule, total, items, anchor = issue_detail_in(
             connection,
-            crawl_file.path,
             rule_id,
-            rules_for(live_queries_in(connection, crawl_file.path)),
+            rules_for(recorded),
             after=after,
             limit=limit,
             fields=chosen,
@@ -249,17 +245,16 @@ def sql_query(request: QueryRequest, statement: str, *, limit: int, timeout: flo
 def page(request: QueryRequest, url: str, *, headers: bool = False) -> dict[str, Any]:
     """Read one Page and its related data from the selected Crawl."""
     from openlinx.rules.registry import rules_for
-    from openlinx.store.query import live_queries_in
+    from openlinx.store.query import reading_issues
     from openlinx.store.query_page import page_in
-    from openlinx.store.reading import reading_selected
 
     crawl_file = _crawl_file(request)
-    with reading_selected(crawl_file) as connection:
+    with reading_issues(crawl_file) as (connection, recorded):
         return page_in(
             connection,
             crawl_file.path,
             url,
-            rules_for(live_queries_in(connection, crawl_file.path)),
+            rules_for(recorded),
             headers=headers,
         )
 
@@ -267,9 +262,8 @@ def page(request: QueryRequest, url: str, *, headers: bool = False) -> dict[str,
 def summary(request: QueryRequest, *, top: int = DEFAULT_SUMMARY_TOP) -> "SummaryModel":
     """Summarise the committed rows of the selected Crawl."""
     from openlinx.rules.registry import rules_for
-    from openlinx.store.query import live_queries_in
+    from openlinx.store.query import reading_issues
     from openlinx.store.query_summary import summary_in
-    from openlinx.store.reading import reading_selected
 
     if not 0 <= top <= MAX_SUMMARY_TOP:
         raise OpenLinxError(
@@ -278,11 +272,10 @@ def summary(request: QueryRequest, *, top: int = DEFAULT_SUMMARY_TOP) -> "Summar
             hint=SUMMARY_TOP_HINT,
         )
     crawl_file = _crawl_file(request)
-    with reading_selected(crawl_file) as connection:
+    with reading_issues(crawl_file) as (connection, recorded):
         return summary_in(
             connection,
-            crawl_file.path,
-            rules_for(live_queries_in(connection, crawl_file.path)),
+            rules_for(recorded),
             top=top,
         )
 

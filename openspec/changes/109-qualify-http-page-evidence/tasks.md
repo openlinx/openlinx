@@ -28,7 +28,7 @@ for affected behaviour and consumers. CI runs the full suite on pull requests.
 - [x] 2.5 Drive "Previous live queries survive continue" at seams 2, 3 and 1. Select the installed predicates on the read snapshot. Hold the pending response at the fixture boundary during Resume and check live totals, the Page's Issues and Health before releasing it. Guard "Untrusted text cannot alter a live result" at seam 2 on a disposable copy.
 - [x] 2.6 Drive "Previous final query survives continue" and "All previous queries reproduce after continue" at seams 2 and 3+6. Bind the recognised catalogue to the final pass under the claim. Use normal recorded hooks, raise the limit and verify the saved Rule rows, score and all enabled results against RC1.
 - [x] 2.7 Document the 304 exception, chain endpoint, installed catalogue and recorded SQL in `docs/rules.md` and `docs/querying.md`. Check both sets of examples at seam 1, including the description returned for `internal-3xx`. Explain when a fresh Crawl is needed.
-- [ ] 2.8 Review this group's commits for Standards and Spec. Check live and stored readers, disabled Rules, thresholds, read-only reproduction and the original chain and Health tests. Refactor with green checks.
+- [x] 2.8 Review this group's commits for Standards and Spec. Check live and stored readers, disabled Rules, thresholds, read-only reproduction and the original chain and Health tests. Refactor with green checks.
 
 ## 3. Keep canonical targets and continued Pages consistent
 

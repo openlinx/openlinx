@@ -1,8 +1,8 @@
 """Read Issues and their recorded Rule metadata for the Query Service."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from itertools import groupby
-from pathlib import Path
 from typing import Any
 
 from sqlalchemy import ColumnElement, Connection, bindparam, case, select
@@ -12,12 +12,19 @@ from openlinx.query.page_cursor import PageAnchor
 from openlinx.query.sort import SortKey
 from openlinx.query.where import Expression
 from openlinx.store.crawls import check_rule_schema
-from openlinx.store.issues import affected_urls_in, decode_detail, issues_in, url_issues_in
+from openlinx.store.issues import (
+    affected_urls_in,
+    decode_detail,
+    issues_are_stored,
+    issues_in,
+    url_issues_in,
+)
 from openlinx.store.preview import recorded_queries
 from openlinx.store.query_pages import OrderColumn, page_conditions, query_window
-from openlinx.store.records import RecordedQueries
+from openlinx.store.reading import reading_selected
+from openlinx.store.records import CrawlFile, RecordedQueries
 from openlinx.store.rule_queries import RuleQuery
-from openlinx.store.schema import crawl, pages, rules, urls
+from openlinx.store.schema import pages, rules, urls
 
 _RECORDED_RULE = select(
     rules.c.id.label("rule_id"),
@@ -48,31 +55,17 @@ _PAGE_RULES = (
 )
 
 
-def live_queries_in(connection: Connection, path: Path) -> RecordedQueries | None:
-    """Inspect one live snapshot. A final pass already records every Issue."""
-    check_rule_schema(connection, path)
-    if connection.execute(select(crawl.c.state)).scalar_one() in ("completed", "stopped"):
-        return None
-    return recorded_queries(connection)
+@contextmanager
+def reading_issues(selected: CrawlFile) -> Iterator[tuple[Connection, RecordedQueries | None]]:
+    """Check the Rule schema once and give each live reader one snapshot for selection and use."""
+    with reading_selected(selected) as connection:
+        check_rule_schema(connection, selected.path)
+        # A stopped or completed Crawl already stores the final pass.
+        live = None if issues_are_stored(connection) else recorded_queries(connection)
+        yield connection, live
 
 
 def ordered_issues_in(
-    connection: Connection,
-    path: Path,
-    catalogue: Sequence[RuleQuery],
-    *,
-    issue_types: tuple[str, ...] = (),
-    priorities: tuple[str, ...] = (),
-    categories: tuple[str, ...] = (),
-) -> list[dict[str, Any]]:
-    """Join the reader's Issues to the Rule descriptions recorded for this Crawl."""
-    check_rule_schema(connection, path)
-    return _ordered_issues_in(
-        connection, catalogue, issue_types=issue_types, priorities=priorities, categories=categories
-    )
-
-
-def _ordered_issues_in(
     connection: Connection,
     catalogue: Sequence[RuleQuery],
     *,
@@ -81,6 +74,7 @@ def _ordered_issues_in(
     categories: tuple[str, ...] = (),
     rule_ids: frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
+    """Join the reader's Issues to the Rule descriptions recorded for this Crawl."""
     source = issues_in(connection, catalogue, rule_ids=rule_ids).subquery()
     statement = (
         select(source, rules.c.description)
@@ -104,10 +98,9 @@ def _ordered_issues_in(
 
 
 def page_issues_in(
-    connection: Connection, path: Path, catalogue: Sequence[RuleQuery], url_id: int
+    connection: Connection, catalogue: Sequence[RuleQuery], url_id: int
 ) -> list[dict[str, Any]]:
     """Read recorded Issue metadata, counting Affected URLs only when ordering ties."""
-    check_rule_schema(connection, path)
     details = {item.rule_id: item.detail for item in url_issues_in(connection, url_id, catalogue)}
     if not details:
         return []
@@ -119,7 +112,7 @@ def page_issues_in(
     ranks = (
         {
             issue["rule_id"]: index
-            for index, issue in enumerate(_ordered_issues_in(connection, catalogue, rule_ids=tied))
+            for index, issue in enumerate(ordered_issues_in(connection, catalogue, rule_ids=tied))
         }
         if tied
         else {}
@@ -140,7 +133,6 @@ def page_issues_in(
 
 def issue_detail_in(
     connection: Connection,
-    path: Path,
     rule_id: str,
     catalogue: Sequence[RuleQuery],
     *,
@@ -151,7 +143,6 @@ def issue_detail_in(
     order: tuple[SortKey, ...],
 ) -> tuple[dict[str, Any], int, list[dict[str, Any]], PageAnchor | None]:
     """Collect the Rule header, total, and bounded URL results within the caller's snapshot."""
-    check_rule_schema(connection, path)
     source = affected_urls_in(connection, rule_id, catalogue).subquery()
     row = connection.execute(_RECORDED_RULE, {"rule_id": rule_id}).mappings().one()
     rule = {str(key): value for key, value in row.items()}

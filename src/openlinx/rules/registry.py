@@ -44,8 +44,6 @@ def uses_rc1_queries(recorded: RecordedQueries | None) -> bool:
     if not recorded.preview and saved.keys() != _RC1_QUERIES.keys():
         return False
     for rule_id, sql in saved.items():
-        if recorded.preview and rule_id in ("h2-missing", "low-word-count", "url-parameters"):
-            continue
         prior = _RC1_QUERIES.get(rule_id)
         if prior is not None and prior != sql:
             return False

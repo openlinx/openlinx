@@ -95,6 +95,9 @@ def recorded_queries(
     if recorded.keys() != {rule_id for rule_id, _ in pairs}:
         return None
     preview = recorded.keys() == _PREVIEW_RULE_IDS
-    if preview and not is_historical_preview(connection, missing_health_columns(connection)):
-        return None
+    if preview:
+        if not is_historical_preview(connection, missing_health_columns(connection)):
+            return None
+        # The schema check above verified the three historical no-op queries.
+        pairs = tuple(pair for pair in pairs if pair[0] not in PREVIEW_PLACEHOLDER_IDS)
     return RecordedQueries(pairs, preview)
