@@ -164,8 +164,26 @@ requested separately. `redirect-chain` fires when `hops` exceeds the recorded Ru
 The `redirect-loop` Rule requires a recorded `in_redirect_loop = 1` for each Affected URL,
 even when the recorded targets form a closed loop.
 
-The title, meta description and heading Rules apply to analysed Pages (`urls.parsed = 1`).
+### Which responses can support a Page check?
+
+The 23 Rules in `titles`, `meta_descriptions`, `headings`, `canonicals` and `content`
+check analysed Pages (`urls.parsed = 1`). They skip **source** Pages with status
+204, 205, 206 or 304. Those responses provide no document or only a range of bytes.
+A 206 stays outside the checks even if `Content-Range` appears to cover the full file
+or `body_truncated = 0`. That flag describes how much of this response the Crawl read.
+The same restriction applies when counting duplicates and listing group members.
+
+A short or empty 200 can still need a title. So can a 202 or 203.
 Missing measurements from a failed extractor do not trigger these Rules on their own.
+
+For example, Crawl four HTML URLs over HTTP. The Seed at `/` returns 200 with a short
+paragraph and Links to `/a-empty` (204), `/b-part` (206) and `/c-cached` (304).
+The Seed has no title, meta description, headings or canonical. Only `/` appears in
+`title-missing`, `meta-description-missing`, `h1-missing`, `h2-missing`,
+`canonical-missing` and `low-word-count`. The separate `http-url` check still
+lists `/`, `/a-empty` and `/b-part`.
+
+### Titles, meta descriptions and headings
 
 In v0.1, `title-too-long` uses the title's recorded character count and returns `length`.
 `meta-description-too-long` reads the first description's stored character count and pixel
@@ -180,8 +198,13 @@ that helps people recognise the Page in search results.
 
 Read a Rule's guidance and reproducing SQL with [`linx rules show`](#read-one-rule).
 
-The `canonicals`, `directives` and `content` categories apply to analysed Pages
-(`internal_pages`, with `urls.parsed = 1`). `canonicalised` reads the stored Indexability
+### Canonicals
+
+A 206 can record a canonical Link. You can still find the source in
+[`linx http-rechecks`](#retest-a-429-or-503-before-editing-a-page) when its target
+returns 429 or 503, even though no canonical Rule reports that source.
+
+`canonicalised` reads the stored Indexability
 Status, so a self-canonical or a higher-priority status such as `noindex` gives no Issue
 for that Rule. `canonical-missing` exempts Pages with a noindex directive from either source.
 
@@ -214,6 +237,9 @@ A timeout requesting the target gives
 `{"canonical_url": "https://example.test/b", "target_reason": "no_response"}`.
 Run `linx rules show canonical-to-non-indexable` for the guidance and reproducing SQL.
 
+### Directives
+
+The `directives` Rules check analysed Pages, including parsed 206 responses.
 For `noindex`, each source is listed when its stored flag is 1. If only the applicable
 HTTP `X-Robots-Tag` header gives noindex, the detail is `{"sources": ["x_robots_tag"]}`.
 When both sources apply, `meta_robots` comes first, as in
@@ -222,9 +248,16 @@ the Page's Indexability Status is `blocked_by_robots_txt`.
 Run `linx rules show noindex` for the guidance and reproducing SQL.
 [Robots directives](crawling.md#robots-directives)
 
+Compare the recorded headers when the number of Issues changes. For example, `/print`
+returns 200 with `X-Robots-Tag: noindex` in two fresh Crawls. The HTML response gives
+one Page and one `noindex` match. When the same URL returns a PDF, both counts drop
+to zero. The header remains in `response_headers` in both Crawls.
+
 `nofollow` uses the Page-wide directive flags. `meta-refresh` reads the recorded HTML
 declaration, including a timed reload with no target. The `redirect_url` is the Page's
 recorded redirect target.
+
+### Content
 
 Both Content Rules require Indexable Pages. `low-word-count` counts words in the Content
 Area and skips unmeasured counts. `exact-duplicate` excludes Pages without a hash. It
@@ -317,10 +350,10 @@ the same fields in each item by default.
   "applies_to": "internal_pages",
   "enabled": true,
   "thresholds": {"max_chars": {"value": 60, "default": 60, "unit": "characters"}},
-  "description": "A Page's first title is longer than max_chars characters.",
+  "description": "A Page's first title is longer than max_chars characters. This check skips source Pages with HTTP status 204, 205, 206 or 304.",
   "why_it_matters": "Search engines cut a long title short in their results, so its end, often the brand or what sets the Page apart, is not shown.",
   "how_to_fix": "Shorten the title to the limit, with the words that describe the Page first.",
-  "reproduce_sql": "SELECT pages.url_id, json_object('length', pages.title_1_length) AS detail\nFROM pages\nJOIN urls ON urls.id = pages.url_id\nWHERE urls.parsed = 1 AND pages.title_1_length > (\n    SELECT json_extract(thresholds, '$.max_chars') FROM rules WHERE id = 'title-too-long'\n)"
+  "reproduce_sql": "SELECT pages.url_id, json_object('length', pages.title_1_length) AS detail\nFROM pages\nJOIN urls ON urls.id = pages.url_id\nWHERE urls.parsed = 1\n  -- No content, a partial response or a 304 cannot establish a whole document.\n  AND urls.status_code NOT IN (204, 205, 206, 304) AND pages.title_1_length > (\n    SELECT json_extract(thresholds, '$.max_chars') FROM rules WHERE id = 'title-too-long'\n)"
 }
 ```
 
