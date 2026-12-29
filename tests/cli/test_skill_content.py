@@ -399,6 +399,10 @@ def test_description_names_the_trigger_topics(installed_skill: str) -> None:
         "canonical",
         "indexability",
         "seo report",
+        "saved crawl",
+        "internal links",
+        "robots.txt",
+        "xml sitemaps",
     ):
         assert topic in description.lower()
 

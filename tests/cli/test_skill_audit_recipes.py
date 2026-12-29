@@ -198,6 +198,10 @@ def test_source_and_retest(installed_recipes: str) -> None:
 def test_project_navigation(temp_workspace: TempWorkspace) -> None:
     folder = install_project_skill(temp_workspace.root)
     skill = (folder / "SKILL.md").read_text(encoding="utf-8")
+    before_quick_check = " ".join(skill.partition("\n## Quick check\n")[0].split())
+    assert "continue to Quick check" not in before_quick_check
+    for term in ("saved Crawl", "skip Quick check", "Workspace", "--crawl <id>", "Recipes"):
+        assert term in before_quick_check, term
     recipes = (folder / "references/recipes.md").read_text(encoding="utf-8")
     for heading in AUDIT_RECIPE_HEADINGS:
         assert f"[{heading}](references/recipes.md)" in skill, heading
