@@ -21,13 +21,13 @@ group's commits and refactor only with green checks.
 
 ## 2. Distinguish the saved response from the current run
 
-- [ ] 2.1 Drive "Only the last attempt supplies headers" and "A retry succeeds" at seams 3 and 2. Compare the last fields with the two observed responses and check exclusion after recovery.
-- [ ] 2.2 Drive "Only the robots request returns 429" and "A redirect carries a wait without a listed failure" at seams 3, 6 and 2. Verify the saved origin, skipped URLs and redirect header alongside the empty lists.
-- [ ] 2.3 Drive "Missing headers in a readable older Crawl" and "Missing image Rule in an older catalogue" at seam 2. Verify unavailable evidence is null while the remaining measured fields are returned.
-- [ ] 2.4 Drive "The target population is independent of Rules" and "A running Crawl has stale Issue rows" at seam 2. Check disabled Rules and each unfinished state in both views. Confirm the standard live Issues reader still works.
-- [ ] 2.5 Drive "Resume adds roles without a new target request" and "A 503 is older than its new canonical source" at seams 3, 6 and 2. Compare request counts, original request time, latest run times and the independent 200 control. Use SystemClock and stored timestamps without assuming strict clock order.
-- [ ] 2.6 Drive "No run history in a readable file" and "A run has only a recorded start" at seam 2. Verify the exact optional projections against both older layouts.
-- [ ] 2.7 Document time boundaries and the saved Rule lookup in `docs/querying.md`. Verify the lookup on the disabled and enabled controls and compare the Resume example with the stored rows.
+- [x] 2.1 Drive "Only the last attempt supplies headers" and "A retry succeeds" at seams 3 and 2. Compare the last fields with the two observed responses and check exclusion after recovery.
+- [x] 2.2 Drive "Only the robots request returns 429" and "A redirect carries a wait without a listed failure" at seams 3, 6 and 2. Verify the saved origin, skipped URLs and redirect header alongside the empty lists.
+- [x] 2.3 Drive "Missing headers in a readable older Crawl" and "Missing image Rule in an older catalogue" at seam 2. Verify unavailable evidence is null while the remaining measured fields are returned.
+- [x] 2.4 Drive "The target population is independent of Rules" and "A running Crawl has stale Issue rows" at seam 2. Check disabled Rules and each unfinished state in both views. Confirm the standard live Issues reader still works.
+- [x] 2.5 Drive "Resume adds roles without a new target request" and "A 503 is older than its new canonical source" at seams 3, 6 and 2. Compare request counts, original request time, latest run times and the independent 200 control. Use SystemClock and stored timestamps without assuming strict clock order.
+- [x] 2.6 Drive "No run history in a readable file" and "A run has only a recorded start" at seam 2. Verify the exact optional projections against both older layouts.
+- [x] 2.7 Document time boundaries and the saved Rule lookup in `docs/querying.md`. Verify the lookup on the disabled and enabled controls and compare the Resume example with the stored rows.
 - [ ] 2.8 Review the group's commits for Standards and Spec. Check missing evidence, the final pass after Resume and unchanged request scheduling. Recheck affected cases after any fix.
 
 ## 3. Expose both forms through the CLI

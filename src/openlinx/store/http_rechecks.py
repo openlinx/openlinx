@@ -4,12 +4,25 @@ from pathlib import Path
 from typing import Any
 
 import orjson
-from sqlalchemy import Connection, bindparam, case, distinct, func, literal, null, select
+from sqlalchemy import Connection, bindparam, case, distinct, func, inspect, literal, null, select
 from sqlalchemy.sql.selectable import CTE
 
-from openlinx.store.crawls import check_rule_schema
-from openlinx.store.schema import affected_urls, links, pages, response_headers, urls
+from openlinx.store.crawls import check_rule_schema, has_run_timing, has_runs
+from openlinx.store.records import CrawlState
+from openlinx.store.schema import (
+    affected_urls,
+    crawl,
+    crawl_runs,
+    links,
+    pages,
+    response_headers,
+    rules,
+    urls,
+)
 
+_RULES = select(rules.c.id, rules.c.enabled).where(
+    rules.c.id.in_(("internal-4xx", "internal-5xx", "image-broken", "canonical-to-non-indexable"))
+)
 _TARGETS = select(urls.c.id, urls.c.url, urls.c.status_code, urls.c.attempt_count).where(
     urls.c.is_internal == 1,
     urls.c.fetch_state == "fetched",
@@ -80,7 +93,6 @@ _SUMMARY = (
         _COUNTS.c.canonicals,
         _HTTP.c.rule_id,
         _IMAGE.c.url_id.label("image"),
-        response_headers.c.headers,
     )
     .outerjoin_from(_WINDOW, _COUNTS, _COUNTS.c.target_id == _WINDOW.c.id)
     .outerjoin(
@@ -92,32 +104,78 @@ _SUMMARY = (
         ),
     )
     .outerjoin(_IMAGE, (_IMAGE.c.url_id == _WINDOW.c.id) & (_IMAGE.c.rule_id == "image-broken"))
-    .outerjoin(response_headers, response_headers.c.url_id == _WINDOW.c.id)
     .order_by(_WINDOW.c.url)
 )
 
 
-def targets_in(
-    connection: Connection, path: Path, *, limit: int
-) -> tuple[int, list[dict[str, Any]]]:
+def _retry_after(raw: str | None) -> list[str] | None:
+    if raw is None:
+        return None
+    return [value for key, value in orjson.loads(raw) if key.lower() == "retry-after"]
+
+
+def _latest_run(connection: Connection, fields: tuple[str, ...]) -> dict[str, str | None]:
+    if not ("latest_run_started_at" in fields or "latest_run_ended_at" in fields):
+        return {}
+    if not has_runs(connection):
+        return {"latest_run_started_at": None, "latest_run_ended_at": None}
+    end = crawl_runs.c.ended_at if has_run_timing(connection) else null().label("ended_at")
+    statement = select(crawl_runs.c.started_at, end).order_by(crawl_runs.c.id.desc()).limit(1)
+    row = connection.execute(statement).one_or_none()
+    return {
+        "latest_run_started_at": row.started_at if row else None,
+        "latest_run_ended_at": row.ended_at if row else None,
+    }
+
+
+def rechecks_in(
+    connection: Connection, path: Path, target: str | None, *, limit: int, fields: tuple[str, ...]
+) -> tuple[CrawlState, int, list[dict[str, Any]]]:
     check_rule_schema(connection, path)
+    state: CrawlState = connection.execute(select(crawl.c.state)).scalar_one()
+    # Resume can leave the preceding pass in place until the next stop or completion.
+    enabled = {}
+    if state in ("completed", "stopped"):
+        enabled = {rule_id: bool(flag) for rule_id, flag in connection.execute(_RULES)}
+    if target is None:
+        total, items = _targets_in(connection, enabled, limit=limit, fields=fields)
+    else:
+        total, items = _sources_in(connection, enabled, target, limit=limit)
+    return state, total, items
+
+
+def _targets_in(
+    connection: Connection, enabled: dict[str, bool], *, limit: int, fields: tuple[str, ...]
+) -> tuple[int, list[dict[str, Any]]]:
     total = connection.execute(select(func.count()).select_from(_TARGETS.subquery())).scalar_one()
-    rows = connection.execute(_SUMMARY, {"size": limit})
+    image = enabled.get("image-broken")
+    canonical = enabled.get("canonical-to-non-indexable")
+    statement = _SUMMARY
+    if "retry_after" in fields and inspect(connection).has_table(response_headers.name):
+        statement = statement.add_columns(response_headers.c.headers).outerjoin(
+            response_headers, response_headers.c.url_id == _WINDOW.c.id
+        )
+    if "fetched_at" in fields:
+        statement = statement.add_columns(urls.c.fetched_at).join(urls, urls.c.id == _WINDOW.c.id)
+    timing = _latest_run(connection, fields)
+    rows = connection.execute(statement, {"size": limit})
     return total, [
         {
             "url": row.url,
             "status_code": row.status_code,
             "attempt_count": row.attempt_count,
-            "retry_after": [
-                value for key, value in orjson.loads(row.headers) if key.lower() == "retry-after"
-            ],
+            "retry_after": _retry_after(row._mapping.get("headers")),
             "next_step": "reduce_load_and_recheck"
             if row.status_code == 429
             else "check_service_and_recheck",
-            "http_rule_id": row.rule_id,
-            "image_broken": row.image is not None,
-            "canonical_issue_count": row.canonicals or 0,
+            "http_rule_id": row.rule_id if enabled.get(row.rule_id) else None,
+            "image_broken": image and row.image is not None,
+            "canonical_issue_count": (row.canonicals or 0)
+            if canonical
+            else (0 if canonical is False else None),
             "source_count": row.sources or 0,
+            "fetched_at": row._mapping.get("fetched_at"),
+            **timing,
         }
         for row in rows
     ]
@@ -143,12 +201,15 @@ _SOURCES = (
 )
 
 
-def sources_in(
-    connection: Connection, path: Path, target: str, *, limit: int
+def _sources_in(
+    connection: Connection, enabled: dict[str, bool], target: str, *, limit: int
 ) -> tuple[int, list[dict[str, Any]]]:
-    check_rule_schema(connection, path)
     total = connection.execute(
         select(func.count()).select_from(_DETAIL), {"target": target}
     ).scalar_one()
     rows = connection.execute(_SOURCES, {"size": limit, "target": target})
-    return total, [dict(row) for row in rows.mappings()]
+    items = [dict(row) for row in rows.mappings()]
+    for item in items:
+        if not enabled.get(item["rule_id"]):
+            item.update(rule_id=None, target_reason=None)
+    return total, items

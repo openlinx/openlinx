@@ -37,7 +37,10 @@ _TARGET_ITEM = (
     "canonical_issue_count",
     "source_count",
 )
-RECHECK_FIELDS = Fields(available=_TARGET_ITEM, default=_TARGET_ITEM)
+RECHECK_FIELDS = Fields(
+    available=(*_TARGET_ITEM, "fetched_at", "latest_run_started_at", "latest_run_ended_at"),
+    default=_TARGET_ITEM,
+)
 _SOURCE_ITEM = ("source_url", "role", "rule_id", "target_reason")
 SOURCE_FIELDS = Fields(available=_SOURCE_ITEM, default=_SOURCE_ITEM)
 
@@ -296,14 +299,15 @@ def http_rechecks(
     fields: str | None = None,
 ) -> Page:
     """List recorded HTTP failures or the direct source Pages of one exact target."""
-    from openlinx.store.http_rechecks import sources_in, targets_in
+    from openlinx.store.http_rechecks import rechecks_in
     from openlinx.store.reading import reading_selected
 
     chosen = select_fields(fields, RECHECK_FIELDS if target is None else SOURCE_FIELDS)
     selected = _crawl_file(request)
     with reading_selected(selected) as connection:
-        if target is None:
-            total, items = targets_in(connection, selected.path, limit=limit)
-        else:
-            total, items = sources_in(connection, selected.path, target, limit=limit)
-    return Page(project(items, chosen), total, None)
+        state, total, items = rechecks_in(
+            connection, selected.path, target, limit=limit, fields=chosen
+        )
+    return Page(
+        project(items, chosen), total, None, header={"crawl_id": selected.id, "state": state}
+    )

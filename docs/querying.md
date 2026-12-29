@@ -174,6 +174,48 @@ and logs. A 503 alone does not establish rate limiting. Respect applicable
 Retry-After instructions and the site's allowed load. Investigate persistent
 failures before deciding what to edit.
 
+### Check the request time and Rule settings
+
+`attempt_count` includes retries. Only the last response supplies the status
+and `retry_after`. The array preserves repeated and invalid values in order.
+An empty array means the recorded headers contain no Retry-After field.
+`null` means the headers are unavailable. A retry that succeeded, a 429 on
+robots.txt alone and a redirect with Retry-After do not put a target on
+this list.
+
+```sh
+linx http-rechecks --crawl ./shop.sqlite \
+  --fields url,status_code,fetched_at,latest_run_started_at,latest_run_ended_at
+```
+
+`fetched_at` is the UTC start of the last attempt. The other times belong
+to the run with the highest recorded ID. Each missing time is `null`.
+Timestamps alone cannot tell you which run requested the target.
+
+For example, the Seed links to `/a-busy` and `/b-later`. The Crawl stops
+after one request to `/a-busy` returns 429. During Resume, `/b-later` uses
+that URL as both its canonical and an image. The source count rises from
+one to two, the image flag becomes true and the canonical Issue count
+rises from zero to one. The target still has its original `fetched_at`
+and a single attempt. Only a fresh request can show whether it recovered.
+
+Check `state` in the JSON result. Only a completed or stopped Crawl supplies
+recorded Issues. On a running, interrupted or failed Crawl the Issue fields
+are `null`, even if an earlier run recorded a match. Source Pages and roles
+remain available. A stopped Crawl can still have queued URLs.
+
+An older catalogue can lack a Rule. Its Issue fields are also `null`.
+A disabled Rule gives the same result as one without a match, including
+`false` for `image_broken` and zero for `canonical_issue_count`. Check the
+saved settings in the same file before interpreting those values.
+
+```sh
+linx sql --crawl ./shop.sqlite \
+  "SELECT id, enabled FROM rules
+   WHERE id IN ('internal-4xx', 'internal-5xx', 'image-broken', 'canonical-to-non-indexable')
+   ORDER BY id"
+```
+
 ## List Issues
 
 `linx issues` lists one item per Rule that fired. It orders Issues by Issue
