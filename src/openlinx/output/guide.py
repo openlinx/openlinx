@@ -19,7 +19,7 @@ _NAME = (
 _YELLOW_TO_AMBER = (227, 226, 220, 220, 214, 208)
 _GROUPS = (
     ("Crawl", "crawl status resume stop"),
-    ("Review", "summary issues pages page"),
+    ("Review", "summary issues pages page http-rechecks"),
     ("Inspect", "rules schema sql commands"),
     ("Setup", "init doctor skill"),
 )
@@ -40,7 +40,16 @@ def _header(style: GuideStyle) -> str:
 
 
 def render_guide(command: str, usage: str, style: GuideStyle) -> str:
-    groups = "\n".join(f"  {title:<9}{names}" for title, names in _GROUPS)
+    groups = "\n".join(
+        fill(
+            names,
+            initial_indent=f"  {title:<9}",
+            subsequent_indent=" " * 11,
+            width=39 if style == "compact" else 80,
+            break_on_hyphens=False,
+        )
+        for title, names in _GROUPS
+    )
     seed = "example.com" if style == "compact" else "https://example.com/"
     header = _header(style)
     start = f"{command} crawl {seed} --max-urls 10"
@@ -63,7 +72,6 @@ First Crawl
 {gap}{usage}
   --version  Print version
   --help     Show help
-
 Commands
 {groups}
 Add --help to a command for details."""

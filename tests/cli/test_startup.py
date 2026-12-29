@@ -225,6 +225,7 @@ SETTINGS_MODELS = {
         (["schema", "--help"], STARTUP_ALLOWLIST),
         (["crawl", "--help"], STARTUP_ALLOWLIST),
         (["doctor", "--help"], STARTUP_ALLOWLIST),
+        (["http-rechecks", "--help"], STARTUP_ALLOWLIST),
         (["rules", "list", "--help"], STARTUP_ALLOWLIST),
         (["rules", "show", "--help"], STARTUP_ALLOWLIST),
         (["issues", "--help"], STARTUP_ALLOWLIST),

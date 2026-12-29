@@ -29,7 +29,9 @@ _TARGETS = select(urls.c.id, urls.c.url, urls.c.status_code, urls.c.attempt_coun
     urls.c.attempt_count > 0,
     urls.c.status_code.in_((429, 503)),
 )
-_WINDOW = _TARGETS.order_by(urls.c.url).limit(bindparam("size")).cte("targets")
+_WINDOW = (
+    _TARGETS.order_by(urls.c.url).limit(bindparam("size")).offset(bindparam("start")).cte("targets")
+)
 
 _SOURCE = urls.alias("source")
 _CANONICAL = affected_urls.alias("canonical_issue")
@@ -129,18 +131,35 @@ def _latest_run(connection: Connection, fields: tuple[str, ...]) -> dict[str, st
 
 
 def rechecks_in(
-    connection: Connection, path: Path, target: str | None, *, limit: int, fields: tuple[str, ...]
+    connection: Connection,
+    path: Path,
+    target: str | None,
+    *,
+    start: int,
+    limit: int,
+    fields: tuple[str, ...],
 ) -> tuple[CrawlState, int, list[dict[str, Any]]]:
     check_rule_schema(connection, path)
     state: CrawlState = connection.execute(select(crawl.c.state)).scalar_one()
+    if target is None:
+        total = connection.execute(
+            select(func.count()).select_from(_TARGETS.subquery())
+        ).scalar_one()
+    else:
+        total = connection.execute(
+            select(func.count()).select_from(_DETAIL), {"target": target}
+        ).scalar_one()
+    if not limit or start >= total:
+        return state, total, []
+
     # Resume can leave the preceding pass in place until the next stop or completion.
     enabled = {}
     if state in ("completed", "stopped"):
         enabled = {rule_id: bool(flag) for rule_id, flag in connection.execute(_RULES)}
     if target is None:
-        total, items = _targets_in(connection, enabled, limit=limit, fields=fields)
+        items = _targets_in(connection, enabled, start=start, limit=limit, fields=fields)
     else:
-        total, items = _sources_in(connection, enabled, target, limit=limit)
+        items = _sources_in(connection, enabled, target, start=start, limit=limit)
     return state, total, items
 
 
@@ -151,9 +170,13 @@ def _canonical_count(enabled: bool | None, matches: int | None) -> int | None:
 
 
 def _targets_in(
-    connection: Connection, enabled: dict[str, bool], *, limit: int, fields: tuple[str, ...]
-) -> tuple[int, list[dict[str, Any]]]:
-    total = connection.execute(select(func.count()).select_from(_TARGETS.subquery())).scalar_one()
+    connection: Connection,
+    enabled: dict[str, bool],
+    *,
+    start: int,
+    limit: int,
+    fields: tuple[str, ...],
+) -> list[dict[str, Any]]:
     image = enabled.get("image-broken")
     canonical = enabled.get("canonical-to-non-indexable")
     statement = _SUMMARY
@@ -164,8 +187,8 @@ def _targets_in(
     if "fetched_at" in fields:
         statement = statement.add_columns(urls.c.fetched_at).join(urls, urls.c.id == _WINDOW.c.id)
     timing = _latest_run(connection, fields)
-    rows = connection.execute(statement, {"size": limit})
-    return total, [
+    rows = connection.execute(statement, {"start": start, "size": limit})
+    return [
         {
             "url": row.url,
             "status_code": row.status_code,
@@ -202,18 +225,16 @@ _SOURCES = (
     )
     .order_by(urls.c.url, _DETAIL.c.role)
     .limit(bindparam("size"))
+    .offset(bindparam("start"))
 )
 
 
 def _sources_in(
-    connection: Connection, enabled: dict[str, bool], target: str, *, limit: int
-) -> tuple[int, list[dict[str, Any]]]:
-    total = connection.execute(
-        select(func.count()).select_from(_DETAIL), {"target": target}
-    ).scalar_one()
-    rows = connection.execute(_SOURCES, {"size": limit, "target": target})
+    connection: Connection, enabled: dict[str, bool], target: str, *, start: int, limit: int
+) -> list[dict[str, Any]]:
+    rows = connection.execute(_SOURCES, {"start": start, "size": limit, "target": target})
     items = [dict(row) for row in rows.mappings()]
     for item in items:
         if not enabled.get(item["rule_id"]):
             item.update(rule_id=None, target_reason=None)
-    return total, items
+    return items

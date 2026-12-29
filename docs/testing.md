@@ -101,6 +101,7 @@ does not add it to the direct test seams.
 
 | Folder | Seam |
 |---|---|
+| [HTTP rechecks](../tests/cli/test_http_rechecks.py) | 1 and 8, discovery, output, diagnostics and installed Skill references. [Paging](../tests/cli/test_http_recheck_paging.py) covers both lists. [Offline reads](../tests/cli/test_http_recheck_offline.py) check for requests and writes and exercise the console. |
 | `tests/cli/` | 1, CLI, including [Page and Summary diagnostics](../tests/cli/test_page_summary_diagnostics.py) and [read-only Query Commands](../tests/cli/test_query_contract.py) |
 | `tests/diagnostics/` | 4, Doctor's check decisions; 1 and 3, the public report and [loopback probes](../tests/cli/test_doctor_network.py) through the CLI |
 | `tests/workspace/`, `tests/store/` | 2, the Workspace and its service, and the crawl-store API (including Writer [connection](../tests/store/writer/test_connections.py), [unit result](../tests/store/writer/test_unit_results.py) and [loop commit deadline](../tests/store/writer/test_loop_deadline.py) tests); 4, the store's pure logic, such as crawl ids |
@@ -108,6 +109,7 @@ does not add it to the direct test seams.
 | `tests/output/` | 4, the output layer's pure logic |
 | `tests/crawl/` | 4, the crawler's pure logic, such as URL normalisation; 3 and 3+6, Crawls of the fixture site; 2, the Crawl Service, and its reporter, the warning log (`test_warning_log.py`) |
 | `tests/rules/` | 2, Rule evaluation on real Crawl Stores, including [HTTP responses](../tests/rules/test_http_url.py); 3+6, Crawls of the fixture site read through the Rule tables, including stored and live [redirect loops](../tests/rules/test_redirect_loop.py) |
+| [HTTP targets](../tests/query/test_http_rechecks.py) | 2, 3 and 6, [source roles](../tests/query/test_http_recheck_sources.py), [responses and retries](../tests/query/test_http_recheck_responses.py), [unavailable observations](../tests/query/test_http_recheck_evidence.py) and [request times after Resume](../tests/query/test_http_recheck_resume.py) |
 | `tests/query/` | 2, the Query Service reading the [Issue list](../tests/query/test_issue_list.py), [Rule detail](../tests/query/test_issue_detail.py), [Page listing](../tests/query/test_page_list.py), [Page sorting and cursors](../tests/query/test_page_sort.py), [Page detail](../tests/query/test_page_detail.py) and [Crawl summary](../tests/query/test_summary.py) from a real Crawl Store; 1 and 3+6, CLI output from the same queries after a Crawl of the fixture site |
 | `tests/extract/` | 4, the Page extractor and the Page handler; 3+6, Crawls of the fixture site read through the Page data tables |
 | `tests/contract/` | 6, the store contract (`test_schema.py`, which reads `docs/schema.md` with `openlinx.services.schema_doc.parse_tables`), and the hand-written expected JSON of the CLI contract tests (`commands/`) |

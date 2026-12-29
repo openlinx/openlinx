@@ -32,15 +32,15 @@ group's commits and refactor only with green checks.
 
 ## 3. Expose both forms through the CLI
 
-- [ ] 3.1 Drive "Discover both views" at seam 1. Register the lazy adapter, list options, field sets and examples. Update the independent discovery fixture. Verify both help paths, `linx commands` and the startup allowlist.
-- [ ] 3.2 Drive "Stopped without a recorded failure" and "The target argument is an exact key" at seam 1. Check explicit file selection, the count-only view, empty JSON and exit status.
-- [ ] 3.3 Drive "Change projection between target batches" and "A recheck cursor cannot switch files" at seam 1. Check the ordered JSON Lines and the error on a copy with the same Crawl ID.
-- [ ] 3.4 Drive "A cursor cannot change targets" and "A cursor splits two roles of one Page" at seam 1. Verify omitted and changed TARGET, empty stdout on error and all 102 distinct pairs across the split.
-- [ ] 3.5 Drive "Header values cannot control the terminal" and "Missing required Rule storage" at seam 1. Verify escaped table bytes, exclusion of other headers and the standard invalid-file diagnostic.
-- [ ] 3.6 Drive "No writes or requests" at seams 1, 3 and 6. Compare the loopback counters and read-only SQL dumps surrounding both calls.
+- [x] 3.1 Drive "Discover both views" at seam 1. Register the lazy adapter, list options, field sets and examples. Update the independent discovery fixture. Verify both help paths, `linx commands` and the startup allowlist.
+- [x] 3.2 Drive "Stopped without a recorded failure" and "The target argument is an exact key" at seam 1. Check explicit file selection, the count-only view, empty JSON and exit status.
+- [x] 3.3 Drive "Change projection between target batches" and "A recheck cursor cannot switch files" at seam 1. Check the ordered JSON Lines and the error on a copy with the same Crawl ID.
+- [x] 3.4 Drive "A cursor cannot change targets" and "A cursor splits two roles of one Page" at seam 1. Verify omitted and changed TARGET, empty stdout on error and all 102 distinct pairs across the split.
+- [x] 3.5 Drive "Header values cannot control the terminal" and "Missing required Rule storage" at seam 1. Verify escaped table bytes, exclusion of other headers and the standard invalid-file diagnostic.
+- [x] 3.6 Drive "No writes or requests" at seams 1, 3 and 6. Compare the loopback counters and read-only SQL dumps surrounding both calls.
 - [ ] 3.7 Drive "Windows path and console" at seam 1 using a native subprocess. Check the path with spaces, UTF-8 output and LF. Leave native evidence pending until Windows runs it.
-- [ ] 3.8 Drive "The installed Skill explains the offline Command" at seams 1 and 8. Install in a temporary project and verify both generated references. Leave the released copy in `skills/openlinx/` unchanged.
-- [ ] 3.9 Document the Command in `docs/cli.md` and update the test map in `docs/testing.md`. Execute both examples on the fixture at seam 1 and compare with discovery.
+- [x] 3.8 Drive "The installed Skill explains the offline Command" at seams 1 and 8. Install in a temporary project and verify both generated references. Leave the released copy in `skills/openlinx/` unchanged.
+- [x] 3.9 Document the Command in `docs/cli.md` and update the test map in `docs/testing.md`. Execute both examples on the fixture at seam 1 and compare with discovery.
 - [ ] 3.10 Review the group's commits for Standards and Spec. Check existing query Commands, paging, platform results and generated references. Recheck affected cases after any fix.
 
 ## 4. Give conditional advice and verify the retest

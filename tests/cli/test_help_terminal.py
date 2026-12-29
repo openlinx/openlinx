@@ -58,12 +58,14 @@ def _guide(name: str, columns: int, seed: str) -> list[str]:
     assert "--version" in flags
     assert "--help" in flags
     groups = lines.index("Commands") + 1
-    assert [line.split() for line in lines[groups : groups + 4]] == [
+    review = ["Review", "summary", "issues", "pages", "page"]
+    expected = [
         ["Crawl", "crawl", "status", "resume", "stop"],
-        ["Review", "summary", "issues", "pages", "page"],
+        *([review, ["http-rechecks"]] if columns == 40 else [[*review, "http-rechecks"]]),
         ["Inspect", "rules", "schema", "sql", "commands"],
         ["Setup", "init", "doctor", "skill"],
     ]
+    assert [line.split() for line in lines[groups : groups + len(expected)]] == expected
     return text.splitlines()
 
 

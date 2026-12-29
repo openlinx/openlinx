@@ -13,6 +13,7 @@ from openlinx.cli.commands import commands
 from openlinx.cli.control import stop
 from openlinx.cli.crawl import crawl
 from openlinx.cli.doctor import doctor
+from openlinx.cli.http_rechecks import rechecks
 from openlinx.cli.init import init
 from openlinx.cli.issues import issues
 from openlinx.cli.meta import CommandGroup, check_command, check_group
@@ -85,6 +86,7 @@ def build_app(extra: AppExtra | None = None) -> typer.Typer:
         commands,
         crawl,
         doctor,
+        rechecks,
         init,
         issues,
         page,

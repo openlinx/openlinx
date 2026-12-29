@@ -18,7 +18,7 @@ diagnostics: Diagnostic, OpenLinxError, Outcome, decode_recorded_warnings.
 events: timestamp_text.
 guide: GUIDE_COMMANDS, GuideStyle, render_guide.
 paging: CURSOR_VERSION, Fields, Page, cursor_payload, decode_cursor, encode_cursor,
-fingerprint, invalid_cursor, paginate, project, select_fields.
+encode_offset_cursor, fingerprint, invalid_cursor, paginate, project, select_fields.
 reporter: CliReporter, Collected, Reporter.
 sql: sql_document.
 summary: summary_tables.

@@ -11,7 +11,9 @@ from openlinx.output.paging import (
     Fields,
     Page,
     decode_cursor,
+    encode_offset_cursor,
     fingerprint,
+    invalid_cursor,
     paginate,
     project,
     select_fields,
@@ -44,6 +46,7 @@ RECHECK_FIELDS = Fields(
 _SOURCE_ITEM = ("source_url", "role", "rule_id", "target_reason")
 SOURCE_FIELDS = Fields(available=_SOURCE_ITEM, default=_SOURCE_ITEM)
 
+HTTP_RECHECKS = "http-rechecks"
 ISSUES = "issues"
 PAGES = "pages"
 DEFAULT_SUMMARY_TOP = 10
@@ -296,6 +299,7 @@ def http_rechecks(
     target: str | None = None,
     *,
     limit: int = 50,
+    cursor: str | None = None,
     fields: str | None = None,
 ) -> Page:
     """List recorded HTTP failures or the direct source Pages of one exact target."""
@@ -304,10 +308,16 @@ def http_rechecks(
 
     chosen = select_fields(fields, RECHECK_FIELDS if target is None else SOURCE_FIELDS)
     selected = _crawl_file(request)
+    bound, _ = _cursor_fingerprints(HTTP_RECHECKS, selected, {"target": target})
+    start = decode_cursor(cursor, bound) if cursor is not None else 0
+    if start >= 2**63:
+        raise invalid_cursor()
     with reading_selected(selected) as connection:
         state, total, items = rechecks_in(
-            connection, selected.path, target, limit=limit, fields=chosen
+            connection, selected.path, target, start=start, limit=limit, fields=chosen
         )
+    end = start + len(items)
+    more = encode_offset_cursor(bound, end) if limit > 0 and end < total else None
     return Page(
-        project(items, chosen), total, None, header={"crawl_id": selected.id, "state": state}
+        project(items, chosen), total, more, header={"crawl_id": selected.id, "state": state}
     )

@@ -54,7 +54,7 @@ def paginate(
     end = start + limit
     # A limit of 0 asks only for the count, so there is no next page to point to.
     more = limit > 0 and end < len(items)
-    next_cursor = _encode_offset_cursor(fingerprint, end, order_digest) if more else None
+    next_cursor = encode_offset_cursor(fingerprint, end, order_digest) if more else None
     return Page(project(items[start:end], fields), len(items), next_cursor)
 
 
@@ -98,7 +98,7 @@ def encode_cursor(fingerprint: str, keyset: Any, *, version: int = CURSOR_VERSIO
     return base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
 
 
-def _encode_offset_cursor(fingerprint: str, position: int, order_digest: str | None) -> str:
+def encode_offset_cursor(fingerprint: str, position: int, order_digest: str | None = None) -> str:
     keys: list[int | str] = [position]
     if order_digest is not None:
         keys.append(order_digest)
@@ -131,7 +131,7 @@ def decode_cursor(
     if saved_order is not None and not isinstance(saved_order, str):
         raise invalid_cursor()
     # Canonical encoding also checks the version type, checksum and base64 pad bits.
-    if _encode_offset_cursor(payload["q"], position, saved_order) != cursor:
+    if encode_offset_cursor(payload["q"], position, saved_order) != cursor:
         raise invalid_cursor()
     if order_digest is not None and saved_order != order_digest:
         raise OpenLinxError(

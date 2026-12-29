@@ -154,6 +154,8 @@ also has `fields_by_argument`. Each key is the argument name and maps to
 `{available, default}`. For `issues`, `fields` describes the Issue list.
 `fields_by_argument.rule_id` lists `url`, `detail` and the Page columns
 available for Affected URLs. It defaults to `["url", "detail"]`.
+For `http-rechecks`, `fields` describes targets and `fields_by_argument.target`
+describes their direct source Pages.
 
 ## Diagnostics
 
@@ -230,6 +232,7 @@ Tables are listed in the order of the change that added them. An unknown TABLE f
 | `linx status` or `linx summary` | Read progress or get an overview of committed data for the Crawl. |
 | `linx pages` or `linx page <url>` | Compare selected Page columns or inspect one Page with its Issues, Redirect Chain and Link counts. |
 | `linx issues` or `linx issues <rule-id>` | Find Rules that fired or inspect one Rule and its Affected URLs. |
+| `linx http-rechecks [TARGET]` | [Find recorded 429 and 503 responses](#http-rechecks) or see which Pages use one exact target. |
 | `linx sql QUERY` or `linx sql --file PATH` | Join or aggregate Store rows, including URLs and Links. |
 | `linx schema [TABLE]` | Look up tables and columns. |
 | `linx rules list` or `linx rules show <id>` | Look up installed Rules and their guidance. |
@@ -355,6 +358,30 @@ When sorting by `inlinks`, `unique_inlinks` or `linking_pages_pct`, the inlink p
 can change values used by the cursor. In that case `linx pages` returns `invalid_cursor`. Repeat
 the same query without `--cursor`. An older cursor for one of these sorts also needs a restart.
 You can keep following a cursor while the Crawl inserts ordinary Pages.
+
+## HTTP rechecks
+
+Both forms read a saved Crawl offline. They make no requests to the site.
+
+```sh
+linx http-rechecks --crawl ./shop.sqlite
+linx http-rechecks --crawl ./shop.sqlite https://shop.example/s/busy
+```
+
+The first lists Internal URLs whose last attempt returned 429 or 503.
+Copy a complete `url` into TARGET to list each source Page and role.
+An exact key outside the list returns zero items and exits successfully.
+Several roles on one Page give several items and count as one source.
+
+JSON includes the recorded `crawl_id` and `state` before `total`, `items`
+and `next_cursor`. JSON Lines and table output show only the selected
+item fields. Use [list options](#lists-paging-fields-and-cursors) to
+project fields and page through either list. Keep the same Crawl file
+and TARGET, including omission, when following a cursor. Each call
+reads its own snapshot. Use a completed Crawl for stable results.
+
+See [HTTP responses to recheck](querying.md#find-http-responses-to-recheck)
+for fields, request times, Rule settings and the limits of a stopped Crawl.
 
 ## Listing Issues
 
