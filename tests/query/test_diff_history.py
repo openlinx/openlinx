@@ -7,6 +7,7 @@ from contextlib import closing
 from openlinx.crawl.pages.preparation import InProcessExecutor
 from openlinx.services.crawl_diff import CrawlDiffRequest, crawl_diff
 from openlinx.services.crawling import CrawlOverrides
+from openlinx.store.reading import read_metadata
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Responses, Site
 from tests.support.crawl_barriers import pass_barrier
@@ -48,6 +49,8 @@ def _preview(
     )
     earlier = workspace.root / "preview.sqlite"
     copy_rules_preview(earlier, "delete")
+    mode = "SELECT crawl_mode FROM crawl"
+    [(recorded,)] = query(earlier, mode)
     with closing(sqlite3.connect(earlier)) as db, db:
         [(seed,)] = db.execute("SELECT url FROM seeds").fetchall()
         db.execute("UPDATE seeds SET url=?", (site.base_url,))
@@ -62,8 +65,10 @@ def _preview(
     newer = crawl_result(url, user_agent=agent, pages=InProcessExecutor)
     assert newer.summary.state == "completed"
     assert query(earlier, "SELECT name FROM sqlite_schema WHERE name='crawl_runs'") == []
-    assert query(earlier, "SELECT crawl_mode FROM crawl") == [("spider",)]
-    assert query(newer.crawl_file, "SELECT crawl_mode FROM crawl") == [("links",)]
+    assert recorded != "links"
+    assert query(earlier, mode) == [(recorded,)]
+    assert read_metadata(earlier)["crawl_mode"] == "links"
+    assert query(newer.crawl_file, mode) == [("links",)]
     return CrawlDiffRequest(earlier, newer.crawl_file, (url,))
 
 

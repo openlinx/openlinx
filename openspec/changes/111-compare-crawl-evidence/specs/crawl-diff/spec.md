@@ -256,7 +256,7 @@ Compare arrays in order except for distinct header names. Preserve types
 and distinguish absent keys from explicit nulls. Repeated keys make the
 affected value ambiguous. Ignore unrelated settings such as `concurrency`.
 
-1. `crawl_mode` using the Store's Crawl Mode, with `spider` equal to `links`.
+1. `crawl_mode` as read by the Store. The earlier Follow links value and `links` are equivalent.
 2. `scope` using the resolved `mode`, `hosts`, `folder`, `include` and `exclude`.
 3. `strip_params`, `ignore_robots` and `robots_user_agent` from the saved Crawl settings.
 4. `user_agent` using the effective Internal User-Agent.
@@ -311,11 +311,11 @@ within each name, including empty values. Apply this check regardless of
 - **THEN** the hash result for `/p` is `unknown` with reason `missing_method`
 
 #### Scenario: A preview file cannot establish its request default
-- **WHEN** two completed files record Crawl Modes `spider` and `links`, both measure the same 200 Page and the first records a version-derived default without run history or other evidence of all contributing versions
+- **WHEN** two completed Follow links Crawls record the earlier value in A and `links` in B, both measure the same 200 Page and the first records a version-derived default without run history or other evidence of all contributing versions
 - **THEN** both HTTP codes remain visible and the noindex and hash results are `unknown` with reason `missing_method`
 
 #### Scenario: Older file with known method lacks Health fields
-- **WHEN** the Store accepts a completed preview file with Crawl Mode `spider` and no Health columns, B uses `links`, both used the same explicit verified request method and both measured the same canonical pair and non-null text hash
+- **WHEN** the Store accepts a completed preview file with the earlier Follow links value and no Health columns, B uses `links`, both used the same explicit verified request method and both measured the same canonical pair and non-null text hash
 - **THEN** `noindex` and duplicate membership are `unknown` with reason `rule_unavailable`, while the canonical and hash results are `same`
 
 #### Scenario: Different virtual hosts at the same URLs

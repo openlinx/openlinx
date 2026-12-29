@@ -387,7 +387,8 @@ If a required input is missing, malformed or ambiguous, the measurement
 is `unknown` with reason `missing_method`. Otherwise `method_changed` gives
 the first difference in this order.
 
-1. Crawl Mode (the earlier `spider` spelling means `links`).
+1. Crawl Mode. The Store reads the [earlier Follow links value](schema.md#compatibility-with-earlier-crawl-files)
+   as `links`.
 2. Resolved Scope, including hosts, folder and include and exclude lists.
 3. `strip_params`, `ignore_robots` and `robots_user_agent`.
 4. Effective User-Agent for Internal URLs, as selected by the saved policy.
