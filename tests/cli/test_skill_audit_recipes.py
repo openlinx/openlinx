@@ -82,3 +82,25 @@ def test_disconnected_pair(installed_recipes: str) -> None:
     assert re.search(r"Crawl Depth\b[^.]*\bLinks\b[^.]*\bfrom the Seed\b", example)
     assert retest
     assert {"/a", "/b", "/boots"} <= set(re.findall(r"/[a-z]+", check.partition("Source")[0]))
+
+
+def test_skipped_url(installed_recipes: str, audit_site: ServerHandle) -> None:
+    result = _run_recipe(installed_recipes, "Access under robots.txt", _crawl(audit_site))
+    assert result.json()["rows"] == [
+        [audit_site.url("/closed"), "ok", 1, "blocked_by_robots_txt", None]
+    ]
+    assert all(request.path != "/closed" for request in audit_site.requests)
+
+
+def test_recorded_override(installed_recipes: str, audit_site: ServerHandle) -> None:
+    crawl_id = _crawl(audit_site, "--ignore-robots")
+    result = _run_recipe(installed_recipes, "Access under robots.txt", crawl_id)
+    assert result.json()["rows"] == [[audit_site.url("/closed"), "ok", 1, None, 200]]
+    assert any(request.path == "/closed" for request in audit_site.requests)
+
+
+def test_crawler_and_search_engine_evidence(installed_recipes: str) -> None:
+    section = skill_section(installed_recipes, "Access under robots.txt")
+    for term in ("origin", "robots_user_agent", "ignore_robots", "noindex"):
+        assert re.search(rf"\b{term}\b", section)
+    assert "A skipped URL gives no evidence of search engine indexing." in " ".join(section.split())

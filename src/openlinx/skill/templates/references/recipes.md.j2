@@ -146,6 +146,28 @@ still takes one click.
 
 **Source** — `seo-internal-links` v1.0.0-rc.4, `references/reachability.md` (MIT).
 
+## Access under robots.txt
+
+Which Internal URLs did robots.txt disallow for this Crawl?
+
+```sql
+SELECT u.url, o.robots_state, u.blocked_by_robots_txt, u.skip_reason, u.status_code
+FROM urls AS u
+JOIN origins AS o ON o.id = u.origin_id
+WHERE u.is_internal = 1 AND u.blocked_by_robots_txt = 1
+ORDER BY u.url
+```
+
+Check the origin (scheme, host and port), the robots.txt response at Crawl time,
+the matching group and the recorded `robots_user_agent` and `ignore_robots` settings.
+
+With `Disallow: /closed`, a skip reason of `blocked_by_robots_txt` and a null
+status mean the Crawl obtained no response for `/closed`. When the operator
+already used an override, the same disallow flag can accompany a 200 response.
+Keep both observations. A skipped URL gives no evidence of search engine indexing.
+Check a permitted response for `noindex`. Use a dated report from the search
+engine to check whether it indexed the URL.
+
 <!-- Licence for the adapted audit recipes
 MIT License
 
