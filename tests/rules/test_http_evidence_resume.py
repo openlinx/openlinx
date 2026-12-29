@@ -1,5 +1,6 @@
 """Continue a stopped RC1 Crawl at the last request and check its saved interpretation."""
 
+import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -16,9 +17,10 @@ from openlinx.store.records import CrawlFile, RunLaunch
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
 from tests.fixture_site.server import ServerHandle
-from tests.rules.rc1 import copy_rc1
+from tests.rules.rc1 import copy_rc1, four_page_site
 from tests.support.cli import run_cli
 from tests.support.crawl_barriers import pass_barrier
+from tests.support.crawling import crawl_result
 from tests.support.crawls import crawl_row, query
 from tests.support.rule_results import assert_all_rules_reproduce
 from tests.support.workspace import TempWorkspace
@@ -129,3 +131,79 @@ def test_previous_final_query_survives_continue(resumed_rc1: Path) -> None:
 
 def test_all_previous_queries_reproduce_after_continue(resumed_rc1: Path) -> None:
     assert_all_rules_reproduce(resumed_rc1)
+
+
+def test_previous_classification_survives_continue(resumed_rc1: Path) -> None:
+    assert query(
+        resumed_rc1,
+        """SELECT status_code, redirect_type, indexability_status FROM pages
+           WHERE url_path = '/c-cached'""",
+    ) == [(304, "http_redirect", "redirected")]
+
+
+@pytest.mark.parametrize(("changed", "titles"), [(False, 3), (True, 1)])
+def test_changing_a_disabled_query_changes_the_title_check(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    *,
+    changed: bool,
+    titles: int,
+) -> None:
+    site = fixture_site(Site({"/c-cached": Status(304, content_type="text/html")}))
+    file = temp_workspace.root / "disabled.sqlite"
+    selected = _pending(file, site)
+    with closing(sqlite3.connect(file)) as db, db:
+        config = json.loads(db.execute("SELECT config FROM crawl").fetchone()[0])
+        config["rules"]["internal-3xx"]["enabled"] = False
+        db.execute("UPDATE crawl SET config = ?", (json.dumps(config),))
+        disabled = db.execute("UPDATE rules SET enabled = 0 WHERE id = 'internal-3xx'")
+        assert disabled.rowcount == 1
+        if changed:
+            db.execute(
+                "UPDATE rules SET reproduce_sql = ? WHERE id = 'internal-3xx'",
+                ("SELECT id AS url_id, NULL AS detail FROM urls WHERE 0",),
+            )
+    saved = query(file, "SELECT * FROM rules ORDER BY id")
+    _resume(selected)
+    assert [r.path for r in site.requests if r.path != "/robots.txt"] == ["/c-cached"]
+    assert query(file, "SELECT * FROM rules ORDER BY id") == saved
+    assert query(
+        file,
+        """SELECT rule_id, count(*) FROM affected_urls
+           WHERE rule_id IN ('title-missing', 'internal-3xx') GROUP BY rule_id""",
+    ) == [("title-missing", titles)]
+    assert query(
+        file,
+        "SELECT status_code FROM pages WHERE url_path = '/c-cached'",
+    ) == [(304,)]
+
+
+def test_current_health_after_resume_with_a_disabled_rule(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    (temp_workspace.root / "openlinx.toml").write_text(
+        "[rules.internal-3xx]\nenabled = false\n", encoding="utf-8"
+    )
+    site = fixture_site(four_page_site())
+    stopped = crawl_result(
+        site.url("/"), max_urls=3, concurrency=1, retries=0, pages=InProcessExecutor
+    )
+    file = stopped.crawl_file
+    assert stopped.summary.state == "stopped"
+    assert query(file, "SELECT enabled FROM rules WHERE id = 'internal-3xx'") == [(0,)]
+    assert query(file, "SELECT url FROM urls WHERE fetch_state = 'queued'") == [
+        (site.url("/c-cached"),)
+    ]
+    before = len(site.requests)
+    _resume(CrawlFile(id=stopped.crawl_id, path=file))
+    assert [r.path for r in site.requests[before:] if r.path != "/robots.txt"] == ["/c-cached"]
+    assert query(
+        file,
+        """SELECT rule_id, url_path FROM affected_urls JOIN pages USING (url_id)
+           WHERE rule_id IN ('title-missing', 'internal-3xx')""",
+    ) == [("title-missing", "/")]
+    assert query(
+        file,
+        "SELECT health_internal_page_count, health_affected_page_count, health_score FROM crawl",
+    ) == [(4, 1, 75)]
+    assert query(file, "SELECT status_code FROM pages WHERE url_path = '/c-cached'") == [(304,)]

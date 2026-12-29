@@ -165,9 +165,10 @@ The [URL Rule tests](../tests/rules/test_urls.py) rerun the saved queries in pla
 The [image Rule tests](../tests/rules/test_images.py) exercise Link measurement, Resource
 requests and Store write failures using the fixture site.
 The [preview Continue tests](../tests/rules/test_preview_continue.py) use copies of Crawl
-files made by the original pre-Health producer in WAL and DELETE mode. They also verify
-the current Crawl Mode in typed output, the original value in SQL, and byte-for-byte
-preservation of the file during reads.
+files made by the original pre-Health producer in WAL and DELETE mode. They compare
+the recorded 204 and 304 checks with a copy where a single query changed, including the
+three inactive Rules and the original schema. They also verify the current Crawl Mode in
+typed output, the original value in SQL and byte-for-byte preservation during reads.
 
 The ALPN capability-probe tests in [tests/crawl/alpn/](../tests/crawl/alpn/)
 cover admission, deadlines, lifecycle and system DNS, plus the

@@ -16,6 +16,7 @@ from openlinx.services.query import QueryRequest, issue_detail, page, pages
 from openlinx.store.connections import connect
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
+from tests.rules.rc1 import four_page_site
 from tests.support.cli import run_cli
 from tests.support.crawling import crawl_result
 from tests.support.crawls import query
@@ -34,25 +35,7 @@ _MISSING = (
 
 @pytest.fixture
 def four_page_seed(temp_workspace: TempWorkspace, fixture_site: StartSite) -> str:
-    site = fixture_site(
-        Site(
-            {
-                "/": Page(
-                    body='<p>blank</p><a href="/a-empty">Open</a><a href="/b-part">Open</a>'
-                    '<a href="/c-cached">Open</a>'
-                ),
-                "/a-empty": Status(204, content_type="text/html"),
-                "/b-part": Status(
-                    206,
-                    body="<html><head><!--ABCDEFGHIJK",
-                    headers=[("Content-Range", "bytes 0-26/1362")],
-                ),
-                "/c-cached": Status(
-                    304, content_type="text/html", headers=[("Location", "/wrong")]
-                ),
-            }
-        )
-    )
+    site = fixture_site(four_page_site())
     return site.url("/")
 
 
