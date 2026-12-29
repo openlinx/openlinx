@@ -215,7 +215,7 @@ Keep the existing schema, discovery policy and raw status counts.
 - [x] 4.20 Guard "Reset Content preserves an independent header exclusion" and "Moved permanently remains a redirect" at seam 4. Retain the priority of a robots.txt block.
 - [x] 4.21 At seams 2 and 3+6, use the Resume scenarios in 109 group 3 to verify new Page writes for current, RC1, pre-Health preview and mixed snapshots. Check disabled Rules as well.
 - [x] 4.22 Drive "Evidence guidance is discoverable" and "Range is visible on the Page" at seams 1 and 6. Update the schema descriptions and the Page and query guides. Verify the schema keys, types and version stay unchanged.
-- [ ] 4.23 Guard "Page JSON on Windows" at seam 1. Run the subprocess with the spaced path, including native Windows in CI.
+- [x] 4.23 Guard "Page JSON on Windows" at seam 1. Run the subprocess with the spaced path, including native Windows in CI.
 - [x] 4.24 Review Standards and Spec with 109 group 3. Check v0.1 scenario coverage and strict OpenSpec validation. Record native CI separately from the local checks.
 
 ## 13. SERP pixel widths

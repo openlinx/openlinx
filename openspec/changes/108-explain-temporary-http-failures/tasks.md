@@ -38,7 +38,7 @@ group's commits and refactor only with green checks.
 - [x] 3.4 Drive "A cursor cannot change targets" and "A cursor splits two roles of one Page" at seam 1. Verify omitted and changed TARGET, empty stdout on error and all 102 distinct pairs across the split.
 - [x] 3.5 Drive "Header values cannot control the terminal" and "Missing required Rule storage" at seam 1. Verify escaped table bytes, exclusion of other headers and the standard invalid-file diagnostic.
 - [x] 3.6 Drive "No writes or requests" at seams 1, 3 and 6. Compare the loopback counters and read-only SQL dumps surrounding both calls.
-- [ ] 3.7 Drive "Windows path and console" at seam 1 using a native subprocess. Check the path with spaces, UTF-8 output and LF. Leave native evidence pending until Windows runs it.
+- [x] 3.7 Drive "Windows path and console" at seam 1 using a native subprocess. Check the path with spaces, UTF-8 output and LF. Leave native evidence pending until Windows runs it.
 - [x] 3.8 Drive "The installed Skill explains the offline Command" at seams 1 and 8. Install in a temporary project and verify both generated references. Leave the released copy in `skills/openlinx/` unchanged.
 - [x] 3.9 Document the Command in `docs/cli.md` and update the test map in `docs/testing.md`. Execute both examples on the fixture at seam 1 and compare with discovery.
 - [x] 3.10 Review the group's commits for Standards and Spec. Check existing query Commands, paging, platform results and generated references. Recheck affected cases after any fix.

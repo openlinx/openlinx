@@ -174,25 +174,12 @@ on Windows, macOS and Linux for Python 3.12–3.14.
 The development CLI also includes [HTTP rechecks](querying.md#find-http-responses-to-recheck).
 To try both views offline, use `uv run linx http-rechecks --crawl ./shop.sqlite`
 and then pass an exact URL from the list as the final argument. RC1 predates
-this Command. The [108 checklist](../openspec/changes/108-explain-temporary-http-failures/tasks.md)
-tracks the native Windows console run in task 3.7. On Windows, run
-`uv run pytest tests/cli/test_http_recheck_offline.py::test_windows_path_and_console --no-cov`.
+this Command.
 
 New Crawls also [qualify document checks by the HTTP response](rules.md#which-responses-can-support-a-page-check).
 A 304 alone gives no redirect Issue. A recorded robots.txt block or noindex
 header still affects a canonical target. [Resume](rules.md#comparing-crawls-across-versions)
 preserves recognised 0.1.0rc1 and pre-Health results.
-
-Two more native cases accompany the HTTP recheck case above.
-[109 task 2.4](../openspec/changes/109-qualify-http-page-evidence/tasks.md)
-reads a saved RC1 Crawl from a path with spaces.
-[030 task 4.23](../openspec/changes/030-add-page-data/tasks.md)
-checks Page JSON in a non-ASCII Workspace. Both passed on Linux.
-Verify their execution on Windows in the next CI run.
-
-```sh
-uv run pytest --no-cov tests/rules/test_http_evidence_rc1.py::test_previous_final_pass_stays_readable tests/cli/test_encoding.py::test_page_json_on_windows
-```
 
 The [Crawl Diff service](querying.md#compare-two-saved-crawls) compares two
 explicit crawl files against a caller's list of URLs. It preserves coverage
@@ -201,8 +188,16 @@ and Exact Duplicate membership separately. The service is available to
 Python callers. A CLI and a pass or fail policy are separate work.
 
 The [111 checklist](../openspec/changes/111-compare-crawl-evidence/tasks.md)
-covers the 70 scenarios. Both reader-release checks passed locally on
-Linux. Task 4.10 requires confirmation on native Windows in CI.
+covers 70 scenarios. [Windows with Python 3.13](https://github.com/openlinx/openlinx/actions/runs/52597995033/job/162756245903)
+on `f7288662` passed five native cases, including the two in 111 task 4.10.
+The same run failed a separate naming check, fixed in `4d234dc4`.
+
+| Task | Windows result |
+|---|---|
+| [108 task 3.7](../openspec/changes/108-explain-temporary-http-failures/tasks.md) | HTTP rechecks produced UTF-8 output with LF from a path containing spaces. |
+| [109 task 2.4](../openspec/changes/109-qualify-http-page-evidence/tasks.md) | Reading the RC1 Crawl from a path containing spaces preserved the file. |
+| [030 task 4.23](../openspec/changes/030-add-page-data/tasks.md) | Page JSON in a non-ASCII Workspace showed no redirect for a 304. |
+| [111 task 4.10](../openspec/changes/111-compare-crawl-evidence/tasks.md) | Both files could be renamed immediately after a successful comparison. The first could also be renamed after a schema error in the second. |
 
 ## Historical checkpoints
 
