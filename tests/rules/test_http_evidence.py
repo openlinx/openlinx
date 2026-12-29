@@ -1,16 +1,21 @@
 """Check which Page observations can support a judgment about the whole document."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from openlinx.crawl.engine.hooks import Pass, PassContext
 from openlinx.crawl.pages.preparation import InProcessExecutor
-from openlinx.services.query import QueryRequest, issue_detail, pages
+from openlinx.output.reporter import Collected
+from openlinx.services.hooks import default_hooks
+from openlinx.services.query import QueryRequest, issue_detail, page, pages
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
 from tests.support.cli import run_cli
 from tests.support.crawling import crawl_result
 from tests.support.crawls import query
+from tests.support.rule_results import assert_all_rules_reproduce
 from tests.support.workspace import TempWorkspace
 
 _MISSING = (
@@ -24,7 +29,7 @@ _MISSING = (
 
 
 @pytest.fixture
-def four_pages(temp_workspace: TempWorkspace, fixture_site: StartSite) -> Path:
+def four_page_seed(temp_workspace: TempWorkspace, fixture_site: StartSite) -> str:
     site = fixture_site(
         Site(
             {
@@ -44,7 +49,12 @@ def four_pages(temp_workspace: TempWorkspace, fixture_site: StartSite) -> Path:
             }
         )
     )
-    result = crawl_result(site.url("/"), retries=0, concurrency=1, pages=InProcessExecutor)
+    return site.url("/")
+
+
+@pytest.fixture
+def four_pages(four_page_seed: str) -> Path:
+    result = crawl_result(four_page_seed, retries=0, concurrency=1, pages=InProcessExecutor)
     assert result.summary.state == "completed"
     return result.crawl_file
 
@@ -155,3 +165,49 @@ def test_not_modified_still_counts_as_a_response(four_pages: Path) -> None:
     result = run_cli("summary", "--crawl", str(four_pages))
     assert result.exit_code == 0, result.stderr
     assert result.json()["status_classes"]["internal"]["3xx"] == 1
+
+
+def test_qualified_health_score(four_pages: Path) -> None:
+    assert query(
+        four_pages,
+        "SELECT health_internal_page_count, health_affected_page_count, health_score FROM crawl",
+    ) == [(4, 1, 75)]
+
+
+def test_qualified_query_reproduction(four_pages: Path) -> None:
+    assert query(
+        four_pages,
+        """SELECT url_path, detail FROM affected_urls LEFT JOIN pages USING (url_id)
+           WHERE rule_id = 'title-missing'""",
+    ) == [("/", None)]
+    assert_all_rules_reproduce(four_pages)
+
+
+def test_qualified_live_issues(temp_workspace: TempWorkspace, four_page_seed: str) -> None:
+    reporter = Collected()
+    observed: list[dict[str, int]] = []
+
+    async def read_live(_context: PassContext) -> None:
+        (started,) = (data for event, data in reporter.events if event == "crawl_started")
+        file = Path(started["crawl_file"])
+        assert query(file, "SELECT state FROM crawl") == [("running",)]
+        request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=str(file))
+        assert issue_detail(request, "title-missing", fields="url").items == [
+            {"url": four_page_seed}
+        ]
+        assert issue_detail(request, "internal-3xx").items == []
+        partial = page(request, four_page_seed + "b-part")
+        issue_ids = {item["rule_id"] for item in partial["issues"]}
+        assert "http-url" in issue_ids
+        assert "title-missing" not in issue_ids
+        summary = run_cli("summary", "--crawl", str(file))
+        assert summary.exit_code == 0, summary.stderr
+        observed.append(summary.json()["health_score"])
+
+    defaults = default_hooks()
+    hooks = replace(defaults, passes=(Pass("read-live", read_live), *defaults.passes))
+    result = crawl_result(
+        four_page_seed, hooks, retries=0, concurrency=1, pages=InProcessExecutor, reporter=reporter
+    )
+    assert result.summary.state == "completed"
+    assert observed == [{"score": 75, "internal_pages": 4, "affected_pages": 1}]
