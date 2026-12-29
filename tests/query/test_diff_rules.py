@@ -131,3 +131,17 @@ def test_matching_unrecognised_definitions(
     assert (row.noindex.baseline, row.noindex.candidate) == (None, None)
     assert row.canonical.result == "same"
     assert counts(result) == (1, 1, 0, 0, 1)
+
+
+def test_missing_pass_timestamp(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
+    site = fixture_site(Site({"/p": Page(body="Blue")}))
+    request = pair(site, "/p")
+    path = edited(request.candidate, "UPDATE crawl SET health_calculated_at=NULL")
+    assert _saved(path) == [(0, 0, 0, 1, 0)]
+    assert query(path, "SELECT state, health_score IS NOT NULL FROM crawl") == [("completed", 1)]
+    (row,) = crawl_diff(replace(request, candidate=path)).rows
+    assert row.content_hash.baseline is not None
+    assert (row.content_hash.result, row.canonical.result) == ("same", "same")
+    assert (row.noindex.result, row.noindex.reason) == ("unknown", "rule_unavailable")
+    assert (row.duplicates.result, row.duplicates.reason) == ("unknown", "rule_unavailable")
+    assert (row.duplicates.baseline, row.duplicates.candidate) == ((), None)

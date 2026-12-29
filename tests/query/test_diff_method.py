@@ -111,3 +111,24 @@ def test_a_different_content_area_preserves_the_robots_observation(
     assert result.rows[0].noindex.result == "added"
     assert result.rows[0].canonical.result == "same"
     assert counts(result) == (2, 2, 1, 0, 0)
+
+
+def test_two_competing_extraction_settings_in_one_file(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/p": Page(body="Text")}))
+    request = pair(site, "/p")
+    path = edited(
+        request.candidate,
+        """UPDATE crawl SET config =
+        '{"content_area":{"include":["main"],"exclude":[]},' || substr(config,2)""",
+    )
+    assert query(
+        path,
+        """SELECT count(*),count(DISTINCT value) FROM crawl,json_each(config)
+        WHERE key='content_area'""",
+    ) == [(2, 2)]
+    (row,) = crawl_diff(replace(request, candidate=path)).rows
+    assert (row.http, row.canonical.result, row.noindex.result) == ("same", "same", "same")
+    assert (row.content_hash.result, row.content_hash.reason) == ("unknown", "missing_method")
+    assert (row.duplicates.result, row.duplicates.reason) == ("unknown", "missing_method")

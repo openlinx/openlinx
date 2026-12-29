@@ -431,6 +431,31 @@ For example, A groups `/a` and `/b`. B measures only `/a`. Requesting just
 `coverage`. A Page that gained `noindex` can also leave a group. Check its
 Indexability before interpreting the change.
 
+The service checks the saved Rule on each side. Both definitions require
+parsed, Indexable Pages with the same non-null Content Area hash. RC1
+includes all statuses. The current definition requires a known status
+outside 204, 205, 206 and 304. For example, two 200s and a matching 206
+give three members under RC1 and two today. Comparing those groups gives
+`method_changed` with reason `rule_definition`. Two current Crawls can
+agree on the two members. Two RC1 Crawls can agree on the saved members
+and still give `unknown` if one peer now has a 206. An independent
+`noindex` addition on a fourth Page can still be confirmed.
+
+Read the two levels in `result.duplicates` separately.
+
+- `comparable`, `own_unresolved` and `peer_unresolved` count requested
+  URLs. `added` and `removed` count individual hit changes on comparable
+  URLs only.
+- `appeared`, `disappeared`, `membership_changed`, `same` and `unresolved`
+  count distinct pairs of sets in `result.groups`. Each pair needs at
+  least one known nonempty set. Splitting four members into two pairs
+  gives two `membership_changed` results and zero individual hit changes.
+
+Each group lists the requested URLs it represents. Their own evidence
+takes precedence over other members, in binary URL order. Checks stop
+at direct peers. They do not follow a peer's other groups recursively.
+Keep unresolved pairs separate when counting fixes.
+
 ## Read-only SQL
 
 Use `linx sql` to read one snapshot of a Crawl. Run `linx schema` to list tables

@@ -3,11 +3,18 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from openlinx.query.crawl_diff import Membership, Reasons, unresolved_result
-from openlinx.store.crawl_diff import Observation
+from openlinx.query.crawl_diff import Membership, Reasons, rule_reason, unresolved_result
+from openlinx.query.diff_population import definition, eligible
+from openlinx.store.crawl_diff import Observation, SavedRule
 
 type Members = tuple[str, ...]
-type Sets = Mapping[str, Members | None]
+
+
+@dataclass(frozen=True)
+class GroupSide:
+    pages: Mapping[str, Observation]
+    sets: Mapping[str, Members | None]
+    rule: SavedRule | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,22 +60,21 @@ def _counts(rows: Mapping[str, Membership], groups: tuple[Group, ...]) -> GroupC
     )
 
 
-def _members(page: Observation, groups: Sets) -> Members | None:
-    if (
-        page.indexability != "indexable"
-        or page.content_hash is None
-        or page.parsed != 1
-        or page.status_code in (None, 204, 205, 206, 304)
-    ):
+def _members(side: GroupSide, url: str) -> Members | None:
+    page = side.pages[url]
+    policy = definition(side.rule)
+    if page.content_hash is None or policy is None or not eligible(page, policy):
         return None
-    return groups[page.content_hash]
+    return side.sets[page.content_hash]
 
 
-def _problem(
-    a: Observation, b: Observation, reasons: Reasons, left: Sets, right: Sets
-) -> str | None:
-    if reasons.content:
-        return reasons.content
+def _problem(url: str, reasons: Reasons, left: GroupSide, right: GroupSide) -> str | None:
+    issue = reasons.content or rule_reason(
+        left.rule, right.rule, recognised=definition(left.rule) is not None
+    )
+    if issue:
+        return issue
+    a, b = left.pages[url], right.pages[url]
     if any(
         p.content_hash is None or p.indexability not in ("indexable", "non_indexable")
         for p in (a, b)
@@ -76,7 +82,7 @@ def _problem(
         return "unmeasured"
     if a.indexability != "indexable" or b.indexability != "indexable":
         return "ineligible"
-    if _members(a, left) is None or _members(b, right) is None:
+    if _members(left, url) is None or _members(right, url) is None:
         return "inconsistent"
     return None
 
@@ -102,10 +108,8 @@ def _comparison(
 
 def compare_groups(
     keys: tuple[str, ...],
-    first: Mapping[str, Observation],
-    second: Mapping[str, Observation],
-    left: Sets,
-    right: Sets,
+    left: GroupSide,
+    right: GroupSide,
     issues: Mapping[str, Reasons],
 ) -> GroupReport:
     rows: dict[str, Membership] = {}
@@ -113,18 +117,18 @@ def compare_groups(
     problems = {
         url: reason
         for url, reasons in issues.items()
-        if (reason := _problem(first[url], second[url], reasons, left, right))
+        if (reason := _problem(url, reasons, left, right))
     }
     # Resolve each group once, even when it splits into many distinct pairs.
     first_problem = {
         id(group): next((u for u in group if u in problems), None)
         for side in (left, right)
-        for group in side.values()
+        for group in side.sets.values()
         if group
     }
     for url in keys:
-        a = _members(first[url], left)
-        b = _members(second[url], right)
+        a = _members(left, url)
+        b = _members(right, url)
         # Each side owns one tuple per group for the duration of this call.
         # Hashing the tuple itself for every URL would make a large group quadratic.
         if a or b:
@@ -134,8 +138,8 @@ def compare_groups(
 
     pairs = []
     for urls in represented.values():
-        a = _members(first[urls[0]], left)
-        b = _members(second[urls[0]], right)
+        a = _members(left, urls[0])
+        b = _members(right, urls[0])
         peer = min(
             (u for u in (first_problem.get(id(a)), first_problem.get(id(b))) if u), default=None
         )

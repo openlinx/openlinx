@@ -2,7 +2,7 @@
 
 columns: unknown_column.
 crawl_diff: Counts, DiffRow, compare, counts, reasons.
-diff_groups: Group, GroupCounts, compare_groups.
+diff_groups: Group, GroupCounts, GroupSide, compare_groups.
 diff_method: method.
 diff_population: verified_groups.
 page_cursor: PageAnchor, decode_page_cursor, encode_page_cursor.

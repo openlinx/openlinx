@@ -1,13 +1,15 @@
 """Check which measurements survive a Resume or an older Store layout."""
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 from openlinx.crawl.pages.preparation import InProcessExecutor
 from openlinx.services.crawl_diff import CrawlDiffRequest, crawl_diff
 from openlinx.services.crawling import CrawlOverrides
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Site
+from tests.fixture_site.routes import Page, Responses, Site
+from tests.support.crawl_barriers import pass_barrier
 from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import query
 from tests.support.rules import copy_rules_preview
@@ -73,3 +75,85 @@ def test_a_preview_file_cannot_establish_its_request_default(
     assert (row.baseline.status_code, row.candidate.status_code, row.http) == (200, 200, "same")
     assert (row.noindex.result, row.noindex.reason) == ("unknown", "missing_method")
     assert (row.content_hash.result, row.content_hash.reason) == ("unknown", "missing_method")
+
+
+def test_older_file_with_known_method_lacks_health_fields(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    request = _preview(temp_workspace, fixture_site, agent="RecordedBot")
+    assert (
+        query(
+            request.baseline,
+            "SELECT name FROM pragma_table_info('crawl') WHERE name LIKE 'health_%'",
+        )
+        == []
+    )
+    for file in (request.baseline, request.candidate):
+        assert query(file, "SELECT json_extract(config,'$.crawl.user_agent') FROM crawl") == [
+            ("RecordedBot",)
+        ]
+    (row,) = crawl_diff(request).rows
+    assert row.http == "same"
+    assert (row.canonical.baseline, row.canonical.candidate, row.canonical.result) == (
+        (0, None),
+        (0, None),
+        "same",
+    )
+    assert row.content_hash.baseline is not None
+    assert row.content_hash.result == "same"
+    assert (row.noindex.result, row.noindex.reason) == ("unknown", "rule_unavailable")
+    assert (row.duplicates.result, row.duplicates.reason) == ("unknown", "rule_unavailable")
+
+
+def test_a_stored_pass_cannot_qualify_a_stopped_or_running_crawl(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/p": Responses([Page(body="Blue"), Page(body='<a href="/q">Blue</a>')]),
+                "/q": Page(body="Pink", after="/release"),
+                "/ready": Page(body="ready", after="/q"),
+                "/release": Page(body="ready"),
+            }
+        )
+    )
+    url = site.url("/p")
+    a = crawl_result(url, pages=InProcessExecutor, user_agent="RecordedBot")
+    b = crawl_result(url, pages=InProcessExecutor, max_urls=1, user_agent="RecordedBot")
+    assert (a.summary.state, b.summary.state) == ("completed", "stopped")
+    request = CrawlDiffRequest(a.crawl_file, b.crawl_file, (url,))
+
+    def check(state: str) -> None:
+        assert query(
+            request.candidate,
+            """SELECT state, health_calculated_at IS NOT NULL,
+            (SELECT count(*) FROM affected_urls WHERE rule_id IN ('noindex','exact-duplicate'))
+            FROM crawl""",
+        ) == [(state, 1, 0)]
+        result = crawl_diff(request)
+        assert result.candidate.state == state
+        (row,) = result.rows
+        assert (row.http, row.candidate.coverage) == ("same", "measured")
+        assert row.content_hash.baseline == row.content_hash.candidate is not None
+        for observation in (row.noindex, row.canonical, row.content_hash, row.duplicates):
+            assert (observation.result, observation.reason) == ("unknown", "incomplete_crawl")
+
+    check("stopped")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(continued, b, CrawlOverrides(max_urls=3), pages=InProcessExecutor)
+        try:
+            pass_barrier(site, "/ready")
+            check("running")
+        finally:
+            pass_barrier(site, "/release")
+            resumed = future.result()
+    assert resumed.summary.state == "completed"
+    assert [r.path for r in site.requests if r.path in ("/p", "/q")] == ["/p", "/p", "/q"]
+    (row,) = crawl_diff(request).rows
+    assert (
+        row.noindex.result,
+        row.canonical.result,
+        row.content_hash.result,
+        row.duplicates.result,
+    ) == ("same", "same", "same", "same")

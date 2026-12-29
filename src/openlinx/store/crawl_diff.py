@@ -48,19 +48,31 @@ class SavedRule:
     reproduce_sql: str
 
 
-def saved_rule(connection: Connection, rule_id: str) -> SavedRule | None:
-    statement = select(rules.c.applies_to, rules.c.thresholds, rules.c.reproduce_sql).where(
-        rules.c.id == rule_id, rules.c.enabled == 1
-    )
-    row = connection.execute(statement).one_or_none()
-    if row is None:
-        return None
+@dataclass(frozen=True)
+class SavedPass:
+    noindex: SavedRule | None
+    duplicates: SavedRule | None
+
+
+def _thresholds(raw: str) -> str:
     # Compare typed values. Python equality alone equates true, 1 and 1.0.
     try:
-        thresholds = json.dumps(json.loads(row.thresholds), sort_keys=True)
+        return json.dumps(json.loads(raw), sort_keys=True)
     except (ValueError, TypeError, RecursionError):
-        thresholds = row.thresholds
-    return SavedRule(row.applies_to, thresholds, row.reproduce_sql)
+        return raw
+
+
+def saved_pass(connection: Connection, *, available: bool) -> SavedPass:
+    if not available:
+        return SavedPass(None, None)
+    statement = select(
+        rules.c.id, rules.c.applies_to, rules.c.thresholds, rules.c.reproduce_sql
+    ).where(rules.c.id.in_(("noindex", "exact-duplicate")), rules.c.enabled == 1)
+    selected = {
+        row.id: SavedRule(row.applies_to, _thresholds(row.thresholds), row.reproduce_sql)
+        for row in connection.execute(statement)
+    }
+    return SavedPass(selected.get("noindex"), selected.get("exact-duplicate"))
 
 
 def _coverage(row: RowMapping) -> Coverage:

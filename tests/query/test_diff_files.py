@@ -27,6 +27,7 @@ from openlinx.store.writer import CrawlWriter
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.fixture_site.server import ServerHandle
+from tests.query.diff_support import pair
 from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import create_any_crawl, query, sha256_of
 from tests.support.page_data import page_row
@@ -228,3 +229,57 @@ def test_one_committed_view_throughout_a_read(
     assert fresh.candidate.state == "completed"
     assert [r.candidate.coverage for r in fresh.rows] == ["measured"] * 103
     assert [r.noindex.result for r in fresh.rows] == ["same"] * 103
+
+
+def _released(path: Path) -> None:
+    # POSIX allows renaming open files. An active snapshot still blocks this lock.
+    with closing(sqlite3.connect(path, timeout=0)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        db.execute("BEGIN EXCLUSIVE")
+        db.rollback()
+
+
+def _files_in(
+    workspace: TempWorkspace, directory: Path, fixture_site: StartSite
+) -> CrawlDiffRequest:
+    (workspace.root / "openlinx.toml").write_text(
+        '[store]\njournal_mode = "delete"\n', encoding="utf-8"
+    )
+    site = fixture_site(Site({"/p": Page(body="Blue")}))
+    request = pair(site, "/p")
+    directory.mkdir()
+    return replace(
+        request,
+        baseline=shutil.copyfile(request.baseline, directory / "A.sqlite"),
+        candidate=shutil.copyfile(request.candidate, directory / "B.sqlite"),
+    )
+
+
+def test_release_both_files_on_windows(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, tmp_path: Path
+) -> None:
+    request = _files_in(temp_workspace, tmp_path / "Café X", fixture_site)
+    a, b = request.baseline, request.candidate
+    original = sha256_of(a), sha256_of(b)
+    result = crawl_diff(request)
+    left = a.rename(a.with_name("first.sqlite"))
+    right = b.rename(b.with_name("second.sqlite"))
+    assert [row.http for row in result.rows] == ["same"]
+    assert (sha256_of(left), sha256_of(right)) == original
+    _released(left)
+    _released(right)
+
+
+def test_release_the_first_file_after_a_windows_error(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, tmp_path: Path
+) -> None:
+    request = _files_in(temp_workspace, tmp_path / "Проверка сайта", fixture_site)
+    with closing(sqlite3.connect(request.candidate)) as db:
+        db.execute("PRAGMA user_version=99")
+    original = sha256_of(request.baseline)
+    with pytest.raises(OpenLinxError) as error:
+        crawl_diff(request)
+    other = request.baseline.rename(request.baseline.with_name("other.sqlite"))
+    assert error.value.code == "crawl_schema_too_new"
+    assert sha256_of(other) == original
+    _released(other)

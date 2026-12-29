@@ -8,10 +8,10 @@ from openlinx.crawl.urls import InvalidUrl, normalize_url
 from openlinx.output.codes import INVALID_VALUE
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.query.crawl_diff import Counts, DiffRow, compare, counts, reasons
-from openlinx.query.diff_groups import Group, GroupCounts, compare_groups
+from openlinx.query.diff_groups import Group, GroupCounts, GroupSide, compare_groups
 from openlinx.query.diff_method import method
 from openlinx.query.diff_population import verified_groups
-from openlinx.store.crawl_diff import observations, population, saved_rule
+from openlinx.store.crawl_diff import observations, population, saved_pass
 from openlinx.store.crawls import has_runs, last_run_id
 from openlinx.store.reading import metadata_in, reading_selected
 from openlinx.store.records import CrawlState
@@ -70,17 +70,15 @@ def crawl_diff(request: CrawlDiffRequest) -> CrawlDiff:
             raise OpenLinxError(INVALID_VALUE, "A Crawl Diff needs two different Crawl ids.")
         first = observations(a, keys)
         second = observations(b, keys)
-        passes = (
-            saved_rule(a, "noindex") if left.get("health_calculated_at") is not None else None,
-            saved_rule(b, "noindex") if right.get("health_calculated_at") is not None else None,
-        )
+        first_pass = saved_pass(a, available=left.get("health_calculated_at") is not None)
+        second_pass = saved_pass(b, available=right.get("health_calculated_at") is not None)
         complete = left["state"] == right["state"] == "completed"
         methods = (
             method(left, single_run=has_runs(a) and last_run_id(a) == 1),
             method(right, single_run=has_runs(b) and last_run_id(b) == 1),
         )
-        before = verified_groups(population(a, first.values()))
-        after = verified_groups(population(b, second.values()))
+        before = verified_groups(population(a, first.values()), first_pass.duplicates)
+        after = verified_groups(population(b, second.values()), second_pass.duplicates)
         peers = {
             url
             for side in (before, after)
@@ -91,18 +89,29 @@ def crawl_diff(request: CrawlDiffRequest) -> CrawlDiff:
         extra = tuple(peers.difference(keys))
         first.update(observations(a, extra))
         second.update(observations(b, extra))
-        before.update(verified_groups(population(a, (first[k] for k in extra), before)))
-        after.update(verified_groups(population(b, (second[k] for k in extra), after)))
+        before.update(
+            verified_groups(population(a, (first[k] for k in extra), before), first_pass.duplicates)
+        )
+        after.update(
+            verified_groups(
+                population(b, (second[k] for k in extra), after), second_pass.duplicates
+            )
+        )
         issues = {
             url: reasons(url, first[url], second[url], methods, complete=complete) for url in first
         }
-        groups = compare_groups(keys, first, second, before, after, issues)
+        groups = compare_groups(
+            keys,
+            GroupSide(first, before, first_pass.duplicates),
+            GroupSide(second, after, second_pass.duplicates),
+            issues,
+        )
         rows = tuple(
             compare(
                 url,
                 first[url],
                 second[url],
-                passes,
+                (first_pass.noindex, second_pass.noindex),
                 issues[url],
                 duplicates=groups.rows[url],
             )

@@ -113,6 +113,14 @@ def _membership(side: Observation, available: bool) -> bool | None:
     return bool(side.noindex_hits)
 
 
+def rule_reason(a: SavedRule | None, b: SavedRule | None, *, recognised: bool) -> str | None:
+    if a is None or b is None:
+        return "rule_unavailable"
+    if a != b:
+        return "rule_definition"
+    return None if recognised else "unmeasured"
+
+
 def _noindex(
     a: Observation,
     b: Observation,
@@ -121,13 +129,10 @@ def _noindex(
 ) -> Measurement[bool]:
     left = _membership(a, passes[0] == _NOINDEX)
     right = _membership(b, passes[1] == _NOINDEX)
+    reason = reason or rule_reason(*passes, recognised=passes[0] == _NOINDEX)
     if reason:
         return _unresolved(left, right, reason)
-    if not all(passes):
-        reason = "rule_unavailable"
-    elif passes[0] != passes[1]:
-        reason = "rule_definition"
-    elif passes[0] != _NOINDEX or not _has_flags(a) or not _has_flags(b):
+    if not _has_flags(a) or not _has_flags(b):
         reason = "unmeasured"
     elif left is None or right is None:
         reason = "inconsistent"
