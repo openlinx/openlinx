@@ -1,15 +1,49 @@
 """Install and inspect the project Skill and check the version advice shared with releases."""
 
+import os
 import re
+import subprocess
 from pathlib import Path
+from zipfile import ZipFile
 
-from tests.support.cli import run_cli
+from tests.support.cli import REPO_ROOT, run_cli, run_cli_process
+from tests.support.processes import python_command
+
+AUDIT_RECIPE_HEADINGS = (
+    "Internal Links from an entrance",
+    "Access under robots.txt",
+    "XML sitemap coverage",
+)
 
 
 def install_project_skill(project: Path) -> Path:
     result = run_cli("skill", "install", "--project", "--target", "codex")
     assert result.exit_code == 0, result.stderr
     return project / ".agents/skills/openlinx"
+
+
+def install_project_skill_from_wheel(wheel: Path, packages: Path, target: str) -> None:
+    # Use this wheel's package and distribution metadata with the locked dependencies.
+    with ZipFile(wheel) as archive:
+        archive.extractall(packages)
+    assert (packages / "openlinx/__init__.py").is_file()
+    result = run_cli_process(
+        "skill",
+        "install",
+        "--target",
+        target,
+        "--project",
+        env={**os.environ, "PYTHONPATH": str(packages)},
+    )
+    assert result.exit_code == 0, result.stderr
+
+
+def generate_skill_into(directory: Path) -> None:
+    command = python_command(str(REPO_ROOT / "scripts/generate_skill.py"), str(directory))
+    result = subprocess.run(
+        command.argv, env=command.env, capture_output=True, check=False, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def skill_section(text: str, heading: str) -> str:

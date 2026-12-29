@@ -274,7 +274,8 @@ If a change needs something another change owns, it depends on that change inste
   - **(v0.2)** the Full audit workflow (it needs 070's `report brief`); the dry run and the Hand-off rule (when the URL estimate is `null`, the Skill hands the command to the user), which need 060; Segments and their recipes; `doctor --proxy`; and the plugin marketplace, which ships with 090's `.mcp.json`.
   - **(v0.2)** The **fix and verify** workflow: the agent reads the Issues, fixes the site's code in the repository, re-crawls only the Affected URLs in List mode, and confirms that the Issue is gone. It depends on 024 and on `rules apply`.
   - **(v0.2)** Plugins: a Claude Code plugin (`.claude-plugin/plugin.json`) bundles the Skill and 090's MCP server and installs with one command, and a Cursor plugin sits next to it.
-  - To weigh at its re-grounding: the Skill runs the tool through `uvx openlinx` when no command is installed, and several narrow task Skills (a site audit, broken-link fixes, a pre-launch gate) replace one general Skill.
+  - [ADR-0007](docs/adr/0007-one-openlinx-skill.md) keeps one `openlinx` Skill per agent target. New tasks use [bundled guidance by topic](#seo-guidance-in-the-skill).
+  - At re-grounding, consider whether the Skill should use `uvx openlinx` when `linx` is unavailable.
 - **085-add-release** (v0.1):
   - It publishes the package as `openlinx` on PyPI.
   - Review 026's 10k HTTP results on the release pipeline, including live Issues reads, peak RSS, WAL and Store integrity. Record the results in `docs/benchmarks.md`. The full ~500k-URL baseline, pool comparison and worker-count sweep follow publication.
@@ -409,8 +410,36 @@ The changes deferred by the 2026-10-05 scope cut come first, then the link-graph
 - **Rule plugins (after v1.0 only):** stage 2 of User SQL Rules (v0.3): Rules as Python entry-point plugins, once the internal APIs are stable.
 - **Crawl operation:** scheduled or distributed Crawls.
 - **One source for each crawl setting:** generate `linx crawl`'s options from `CrawlSettings`' fields, so help and default are stated once.
-- **Community Skill workflow packs:** workflows such as an e-commerce audit or a migration check, contributed as Markdown through the plugin marketplace.
+- **Community Skill workflow packs:** optional workflows such as an e-commerce audit or a migration check, contributed as Markdown through the plugin marketplace. Review candidates for inclusion in the OpenLinx Skill as individual topics.
 - **Distribution:** signed standalone binaries and winget.
 - **Code quality checks (to weigh, nothing decided):** the aim is to stop agent-written functions and modules from growing, without a second linter as a gate.
   - Widen ruff with complexity and design rules: `C90` and `PLR09xx` with moderate limits first, then `FBT`, `ARG` and `RET`. Other candidates: `N`, `PERF`, `FURB`, `ERA` and `SLF`.
   - Run wemake-python-styleguide (`flake8 --select=WPS`) once as a read-only audit before a large change closes, to find complexity hotspots for its review group. Not a CI gate: its default limits push towards smaller modules and classes than the functional-core style uses.
+
+### SEO guidance in the Skill
+
+[107-add-seo-audit-recipes](openspec/changes/107-add-seo-audit-recipes/proposal.md)
+covers three questions about a saved Crawl. This pilot follows v0.1 and has
+no assigned release. [080](openspec/changes/080-add-agent-skill/design.md)
+owns the generator and installation. The pilot uses the existing six files
+and `linx sql`. It needs no new Command, Rule or Crawl Mode.
+
+1. **Internal Links.** Select the Crawl explicitly and check its Seed, Scope,
+   Crawl State and result limits. Show repeated Links and HTTP redirects.
+   Explain why incoming Links alone cannot prove reachability from the
+   chosen entrance.
+2. **Access under robots.txt.** Show a skipped URL with no HTTP response and
+   the settings behind the skip. Search engine indexing remains unknown.
+3. **XML sitemap coverage.** Compare the owner's expected URLs with the
+   sitemap in both directions. Preserve URLs without a Page. An unavailable
+   child sitemap leaves missing entries uncertain. A URL absent from the
+   Crawl has no observed response there.
+4. **Delivery.** Point `SKILL.md` to the three headings in `references/recipes.md`.
+   Record the reviewed sources and a retest for each topic. Run the installed
+   SQL against a local fixture Crawl and check the exact rows. Compare the
+   installed files with temporary generator output during development. Follow
+   [the release procedure](docs/skill.md#generation) for the repository copy.
+
+Use the pilot to choose the next topic. If several topics need the same
+calculation, specify and test it in OpenLinx before replacing the recipes
+that duplicate it.
