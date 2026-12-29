@@ -1,11 +1,13 @@
 """Read the recorded observations for a Crawl Diff from an open Store snapshot."""
 
 import json
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from itertools import batched
 from typing import Literal
 
 from sqlalchemy import Connection, RowMapping, func, select
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from openlinx.store.records import SkipReason
 from openlinx.store.schema import affected_urls, pages, rules, urls
@@ -27,10 +29,13 @@ type Coverage = Literal[
 class Observation:
     coverage: Coverage
     status_code: int | None = None
+    parsed: int | None = None
+    indexability: str | None = None
     skip_reason: SkipReason | None = None
     meta_robots_noindex: int | None = None
     x_robots_tag_noindex: int | None = None
     noindex_hits: int = 0
+    duplicate_hits: int = 0
     canonical_count: int | None = None
     canonical_url: str | None = None
     content_hash: str | None = None
@@ -81,6 +86,15 @@ def _coverage(row: RowMapping) -> Coverage:
     return "measured"
 
 
+def _hit_count(rule: str) -> ScalarSelect[int]:
+    return (
+        select(func.count())
+        .select_from(affected_urls)
+        .where(affected_urls.c.rule_id == rule, affected_urls.c.url_id == urls.c.id)
+        .scalar_subquery()
+    )
+
+
 _RESPONSES = select(
     urls.c.url,
     urls.c.status_code,
@@ -92,33 +106,101 @@ _RESPONSES = select(
     urls.c.parse_error,
     urls.c.body_truncated,
     pages.c.url_id,
+    pages.c.indexability,
     pages.c.canonical_count,
     pages.c.canonical_url,
     pages.c.content_hash,
     pages.c.meta_robots_noindex,
     pages.c.x_robots_tag_noindex,
-    select(func.count())
-    .select_from(affected_urls)
-    .where(affected_urls.c.rule_id == "noindex", affected_urls.c.url_id == urls.c.id)
-    .scalar_subquery()
-    .label("noindex_hits"),
+    _hit_count("noindex").label("noindex_hits"),
+    _hit_count("exact-duplicate").label("duplicate_hits"),
 ).outerjoin(pages, pages.c.url_id == urls.c.id)
 
 
 def observations(connection: Connection, keys: tuple[str, ...]) -> dict[str, Observation]:
-    found = {}
+    found = dict.fromkeys(keys, Observation(coverage="absent"))
     for batch in batched(keys, 100):
         statement = _RESPONSES.where(urls.c.url.in_(batch))
         for row in connection.execute(statement).mappings():
             found[row["url"]] = Observation(
                 coverage=_coverage(row),
                 status_code=row["status_code"],
+                parsed=row["parsed"],
+                indexability=row["indexability"],
                 skip_reason=row["skip_reason"],
                 meta_robots_noindex=row["meta_robots_noindex"],
                 x_robots_tag_noindex=row["x_robots_tag_noindex"],
                 noindex_hits=row["noindex_hits"],
+                duplicate_hits=row["duplicate_hits"],
                 canonical_count=row["canonical_count"],
                 canonical_url=row["canonical_url"],
                 content_hash=row["content_hash"],
             )
     return found
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GroupPage:
+    url: str | None
+    content_hash: str
+    parsed: int | None
+    status_code: int | None
+    indexability: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class GroupHit:
+    url: str | None
+    content_hash: str | None
+    detail: str | None
+
+
+@dataclass(frozen=True)
+class Population:
+    hashes: frozenset[str]
+    pages: Iterable[GroupPage]
+    hits: Iterable[GroupHit]
+
+
+def _pages(connection: Connection, hashes: frozenset[str]) -> Iterator[GroupPage]:
+    statement = (
+        select(
+            pages.c.content_hash,
+            pages.c.indexability,
+            urls.c.url,
+            urls.c.parsed,
+            urls.c.status_code,
+        )
+        .outerjoin_from(pages, urls, pages.c.url_id == urls.c.id)
+        .where(pages.c.content_hash.is_not(None))
+    )
+    for value, indexability, url, parsed, status_code in connection.execute(statement):
+        if value in hashes:
+            yield GroupPage(
+                url=url,
+                content_hash=value,
+                indexability=indexability,
+                parsed=parsed,
+                status_code=status_code,
+            )
+
+
+def _hits(connection: Connection) -> Iterator[GroupHit]:
+    statement = (
+        select(urls.c.url, pages.c.content_hash, affected_urls.c.detail)
+        .outerjoin_from(affected_urls, urls, urls.c.id == affected_urls.c.url_id)
+        .outerjoin(pages, pages.c.url_id == affected_urls.c.url_id)
+        .where(affected_urls.c.rule_id == "exact-duplicate")
+    )
+    for url, value, detail in connection.execute(statement):
+        yield GroupHit(url, value, detail)
+
+
+def population(
+    connection: Connection, rows: Iterable[Observation], known: Iterable[str] = ()
+) -> Population:
+    """Stream each narrow projection once, only when new hashes need checking."""
+    hashes = frozenset(r.content_hash for r in rows if r.content_hash is not None).difference(known)
+    if not hashes:
+        return Population(hashes, (), ())
+    return Population(hashes, _pages(connection, hashes), _hits(connection))

@@ -411,6 +411,26 @@ Changing the Content Area to include a header can change both Page hashes
 in a two-Page Crawl. Both get reason `content_area`. An added `noindex`
 on one of them can still be confirmed and its canonical can still be `same`.
 
+### Check the other Pages in a duplicate group
+
+A change of text and a change of group are separate observations. If two
+Pages with identical text get the same rewrite, both Content Area hashes
+change and the group stays the same. If only one gets the rewrite, both
+URLs can lose their Exact Duplicate hits together.
+
+Check `row.duplicates` for each requested URL. Each side gives the full
+set of matching URLs in binary order, including the URL itself. An empty
+tuple means a verified eligible Page had no hit. A null means membership
+could not be established. The raw `duplicate_hits` counts stay visible.
+A missing hit, a contradictory group size or a hit without its Page can
+make the saved group `inconsistent`. The service never fills in a missing hit.
+
+The check includes direct members from both sets, even outside the list.
+For example, A groups `/a` and `/b`. B measures only `/a`. Requesting just
+`/a` gives sets of two and zero, but `member` points to `/b` with reason
+`coverage`. A Page that gained `noindex` can also leave a group. Check its
+Indexability before interpreting the change.
+
 ## Read-only SQL
 
 Use `linx sql` to read one snapshot of a Crawl. Run `linx schema` to list tables

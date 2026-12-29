@@ -19,6 +19,17 @@ class Measurement[T]:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class Membership:
+    baseline: tuple[str, ...] | None
+    candidate: tuple[str, ...] | None
+    result: Literal[
+        "same", "disappeared", "appeared", "membership_changed", "unknown", "method_changed"
+    ]
+    reason: str | None = None
+    member: str | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class DiffRow:
     url: str
     baseline: Observation
@@ -27,6 +38,7 @@ class DiffRow:
     noindex: Measurement[bool]
     canonical: Measurement[tuple[int, str | None]]
     content_hash: Measurement[str]
+    duplicates: Membership
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -54,7 +66,7 @@ def _canonical(side: Observation) -> tuple[int, str | None] | None:
     return side.canonical_count, side.canonical_url
 
 
-def _unresolved[T](left: T | None, right: T | None, reason: str) -> Measurement[T]:
+def unresolved_result(reason: str) -> Literal["method_changed", "unknown"]:
     changed = reason in (
         "crawl_mode",
         "scope",
@@ -66,10 +78,14 @@ def _unresolved[T](left: T | None, right: T | None, reason: str) -> Measurement[
         "content_area",
         "rule_definition",
     )
+    return "method_changed" if changed else "unknown"
+
+
+def _unresolved[T](left: T | None, right: T | None, reason: str) -> Measurement[T]:
     return Measurement(
         baseline=left,
         candidate=right,
-        result="method_changed" if changed else "unknown",
+        result=unresolved_result(reason),
         reason=reason,
     )
 
@@ -124,34 +140,45 @@ def _noindex(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class Reasons:
+    page: str | None
+    content: str | None
+
+
+def reasons(
+    url: str,
+    a: Observation,
+    b: Observation,
+    methods: tuple[Method, Method],
+    *,
+    complete: bool,
+) -> Reasons:
+    if not complete:
+        return Reasons("incomplete_crawl", "incomplete_crawl")
+    if a.coverage != "measured" or b.coverage != "measured":
+        return Reasons("coverage", "coverage")
+    return Reasons(*differences(url, *methods))
+
+
 def compare(
     url: str,
     a: Observation,
     b: Observation,
     passes: tuple[SavedRule | None, SavedRule | None],
-    methods: tuple[Method, Method],
-    *,
-    complete: bool,
+    issues: Reasons,
+    duplicates: Membership,
 ) -> DiffRow:
-    reason: str | None = None
-    hash_reason: str | None
-    if not complete:
-        reason = "incomplete_crawl"
-    elif a.coverage != "measured" or b.coverage != "measured":
-        reason = "coverage"
-    if reason:
-        hash_reason = reason
-    else:
-        reason, hash_reason = differences(url, *methods)
     http: Literal["same", "changed", "unknown"] = "unknown"
     if a.status_code is not None and b.status_code is not None:
         http = "same" if a.status_code == b.status_code else "changed"
     return DiffRow(
         url=url,
+        duplicates=duplicates,
         baseline=a,
         candidate=b,
         http=http,
-        noindex=_noindex(a, b, passes, reason),
-        canonical=_values(_canonical(a), _canonical(b), reason),
-        content_hash=_values(a.content_hash, b.content_hash, hash_reason),
+        noindex=_noindex(a, b, passes, issues.page),
+        canonical=_values(_canonical(a), _canonical(b), issues.page),
+        content_hash=_values(a.content_hash, b.content_hash, issues.content),
     )

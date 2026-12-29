@@ -7,9 +7,11 @@ from urllib.parse import urlsplit
 from openlinx.crawl.urls import InvalidUrl, normalize_url
 from openlinx.output.codes import INVALID_VALUE
 from openlinx.output.diagnostics import OpenLinxError
-from openlinx.query.crawl_diff import Counts, DiffRow, compare, counts
+from openlinx.query.crawl_diff import Counts, DiffRow, compare, counts, reasons
+from openlinx.query.diff_groups import Group, GroupCounts, compare_groups
 from openlinx.query.diff_method import method
-from openlinx.store.crawl_diff import Observation, observations, saved_rule
+from openlinx.query.diff_population import verified_groups
+from openlinx.store.crawl_diff import observations, population, saved_rule
 from openlinx.store.crawls import has_runs, last_run_id
 from openlinx.store.reading import metadata_in, reading_selected
 from openlinx.store.records import CrawlState
@@ -35,6 +37,8 @@ class CrawlDiff:
     candidate: CrawlSnapshot
     rows: tuple[DiffRow, ...]
     counts: Counts
+    groups: tuple[Group, ...]
+    duplicates: GroupCounts
 
 
 def _valid_key(url: str) -> bool:
@@ -66,7 +70,6 @@ def crawl_diff(request: CrawlDiffRequest) -> CrawlDiff:
             raise OpenLinxError(INVALID_VALUE, "A Crawl Diff needs two different Crawl ids.")
         first = observations(a, keys)
         second = observations(b, keys)
-        missing = Observation(coverage="absent")
         passes = (
             saved_rule(a, "noindex") if left.get("health_calculated_at") is not None else None,
             saved_rule(b, "noindex") if right.get("health_calculated_at") is not None else None,
@@ -76,14 +79,32 @@ def crawl_diff(request: CrawlDiffRequest) -> CrawlDiff:
             method(left, single_run=has_runs(a) and last_run_id(a) == 1),
             method(right, single_run=has_runs(b) and last_run_id(b) == 1),
         )
+        before = verified_groups(population(a, first.values()))
+        after = verified_groups(population(b, second.values()))
+        peers = {
+            url
+            for side in (before, after)
+            for members in side.values()
+            if members
+            for url in members
+        }
+        extra = tuple(peers.difference(keys))
+        first.update(observations(a, extra))
+        second.update(observations(b, extra))
+        before.update(verified_groups(population(a, (first[k] for k in extra), before)))
+        after.update(verified_groups(population(b, (second[k] for k in extra), after)))
+        issues = {
+            url: reasons(url, first[url], second[url], methods, complete=complete) for url in first
+        }
+        groups = compare_groups(keys, first, second, before, after, issues)
         rows = tuple(
             compare(
                 url,
-                first.get(url, missing),
-                second.get(url, missing),
+                first[url],
+                second[url],
                 passes,
-                methods,
-                complete=complete,
+                issues[url],
+                duplicates=groups.rows[url],
             )
             for url in keys
         )
@@ -92,4 +113,6 @@ def crawl_diff(request: CrawlDiffRequest) -> CrawlDiff:
             candidate=CrawlSnapshot(right["id"], right["state"]),
             rows=rows,
             counts=counts(rows),
+            groups=groups.groups,
+            duplicates=groups.counts,
         )
