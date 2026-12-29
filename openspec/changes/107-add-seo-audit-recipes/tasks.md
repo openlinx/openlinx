@@ -3,7 +3,7 @@
 - [x] 1.1 Drive "Incomplete results" at seam 1. Fail on the missing preamble in installed recipes, then add selection and coverage guidance and rerun the test.
 - [x] 1.2 Drive "Repeated Link and redirect" at seams 1 and 3. Fail on the missing query, add the reviewed internal Links recipe and its source notice, and verify exit 0 and both exact rows using the installed SQL. Preserve checks for every existing SQL block.
 - [x] 1.3 Drive "Disconnected pair" at seam 1. Fail on the missing worked example, then verify the cycle, click counts, distinction from Crawl Depth and retest in the installed text.
-- [ ] 1.4 Review the group's commits for Standards and Spec at seams 1 and 3. Check evidence limits, provenance and literal rows. Refactor with tests green and follow [the check schedule](../../../CONTRIBUTING.md#checks).
+- [x] 1.4 Review the group's commits for Standards and Spec at seams 1 and 3. Check evidence limits, provenance and literal rows. Refactor with tests green and follow [the check schedule](../../../CONTRIBUTING.md#checks).
 
 ## 2. Access under robots.txt and XML sitemap coverage
 
