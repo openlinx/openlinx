@@ -36,12 +36,14 @@ def http_queries(template: str) -> _Queries:
             document=_document("urls"),
             source_document=_document("source_url"),
             source_redirect=_redirect("source.status_code", 2),
+            target_redirect=_redirect("target_url.status_code", 17),
             redirect=_redirect("status_code", 10),
         ),
         "rc1_sql": template.format(
             document="urls.parsed = 1",
             source_document="source_url.parsed = 1",
             source_redirect="source.status_code BETWEEN 300 AND 399",
+            target_redirect="target_url.status_code BETWEEN 300 AND 399",
             redirect="status_code BETWEEN 300 AND 399",
         ),
     }

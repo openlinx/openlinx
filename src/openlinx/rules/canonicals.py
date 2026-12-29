@@ -76,7 +76,7 @@ WITH canonical_targets AS (
                    CASE WHEN target_page.indexability = 'non_indexable'
                         THEN target_page.indexability_status END
                WHEN target_url.blocked_by_robots_txt = 1 THEN 'blocked_by_robots_txt'
-               WHEN target_url.status_code BETWEEN 300 AND 399 THEN 'redirected'
+               WHEN {target_redirect} THEN 'redirected'
                WHEN target_url.status_code BETWEEN 400 AND 499 OR target_url.status_code >= 600
                    THEN 'client_error'
                WHEN target_url.status_code BETWEEN 500 AND 599 THEN 'server_error'

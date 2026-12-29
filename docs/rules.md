@@ -227,7 +227,7 @@ For a target without a Page, the Rule uses the first applicable reason in this o
 
 1. `blocked_by_robots_txt` applies when the Crawl records a robots.txt prohibition, including
    when the target was skipped and has zero requests.
-2. `redirected` applies to a recorded 3xx response.
+2. `redirected` applies to a recorded 3xx response except 304 (Not Modified).
 3. `client_error` applies to a recorded 4xx response or a status of 600 or above.
 4. `server_error` applies to a recorded 5xx response.
 5. `no_response` requires a failed request to the target URL itself (`fetch_state = 'error'`
@@ -235,8 +235,11 @@ For a target without a Page, the Rule uses the first applicable reason in this o
    The Rule excludes `fetch_error = 'record_failed'` from this reason because it describes a
    Store write failure, even with a positive attempt count.
 
-An allowed 200 PDF gives no Issue. A skipped or queued target gives no Issue when the Crawl
-has recorded neither a robots.txt prohibition nor a request outcome for it.
+An allowed 200 PDF gives no Issue. An allowed plain text 304 also gives no
+Issue, even with a Location or X-Robots-Tag header. Check `response_headers`
+for the fields sent by the server. A target without a Page has no Page
+directives to evaluate. A skipped or queued target gives no Issue when the
+Crawl has recorded neither a robots.txt prohibition nor a request outcome for it.
 
 If the target `https://example.test/b` has the stored Indexability Status `redirected`,
 the detail is `{"canonical_url": "https://example.test/b", "target_reason": "redirected"}`.

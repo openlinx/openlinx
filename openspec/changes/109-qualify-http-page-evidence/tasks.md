@@ -32,7 +32,7 @@ for affected behaviour and consumers. CI runs the full suite on pull requests.
 
 ## 3. Keep canonical targets and continued Pages consistent
 
-- [ ] 3.1 Guard "Reset Content retains evidence without creating a Page" at seams 3+6. Verify both raw headers, the HTML-only directive match and the exact source with its target reason.
+- [x] 3.1 Guard "Reset Content retains evidence without creating a Page" at seams 3+6. Verify both raw headers, the HTML-only directive match and the exact source with its target reason.
 - [ ] 3.2 Drive "Canonical targets without a document" at seams 3+6. Coordinate the [Page data dependency](../030-add-page-data/specs/page-data/spec.md) with its owner before changing Page behaviour. Verify both Page decisions at seam 4 and its schema guidance at seams 1 and 6 through that change. Align the URL fallback here. Check all five targets were requested and none produces an Issue. Keep the 301 and failed-request controls.
 - [ ] 3.3 Drive "Independent canonical target reason" and "A robots block still wins on a cache response" at seams 3+6. Verify the 304 header flag, parse flag, zero directive matches and the source's exact reason. Check robots.txt priority with and without a Page.
 - [ ] 3.4 Drive "Previous classification survives continue" and "Current classification survives continue with a disabled Rule" at seams 2 and 3+6. Carry the selected interpretation to Page writes through the recorded hooks. Check the newly fetched 304 columns directly and the current title and Health results.
