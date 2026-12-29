@@ -13,9 +13,11 @@ from openlinx.query.sort import SortKey
 from openlinx.query.where import Expression
 from openlinx.store.crawls import check_rule_schema
 from openlinx.store.issues import affected_urls_in, decode_detail, issues_in, url_issues_in
+from openlinx.store.preview import recorded_queries
 from openlinx.store.query_pages import OrderColumn, page_conditions, query_window
+from openlinx.store.records import RecordedQueries
 from openlinx.store.rule_queries import RuleQuery
-from openlinx.store.schema import pages, rules, urls
+from openlinx.store.schema import crawl, pages, rules, urls
 
 _RECORDED_RULE = select(
     rules.c.id.label("rule_id"),
@@ -44,6 +46,14 @@ _PAGE_RULES = (
     .where(rules.c.id.in_(bindparam("rule_ids", expanding=True)))
     .order_by(*_issue_class_order(rules.c.issue_type, rules.c.priority), rules.c.id)
 )
+
+
+def live_queries_in(connection: Connection, path: Path) -> RecordedQueries | None:
+    """Inspect one live snapshot. A final pass already records every Issue."""
+    check_rule_schema(connection, path)
+    if connection.execute(select(crawl.c.state)).scalar_one() in ("completed", "stopped"):
+        return None
+    return recorded_queries(connection)
 
 
 def ordered_issues_in(

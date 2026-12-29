@@ -90,8 +90,8 @@ def issue_list(
     fields: str | None = None,
 ) -> Page:
     """Return one page of matching Issues from the selected Crawl's snapshot."""
-    from openlinx.rules.registry import RULES
-    from openlinx.store.query import ordered_issues_in
+    from openlinx.rules.registry import rules_for
+    from openlinx.store.query import live_queries_in, ordered_issues_in
     from openlinx.store.reading import reading_selected
 
     chosen = select_fields(fields, ISSUE_FIELDS)
@@ -110,7 +110,7 @@ def issue_list(
         items = ordered_issues_in(
             connection,
             crawl_file.path,
-            RULES,
+            rules_for(live_queries_in(connection, crawl_file.path)),
             issue_types=types,
             priorities=priority,
             categories=category,
@@ -140,8 +140,8 @@ def issue_detail(
     """Read a recorded Rule and page its Affected URLs within one snapshot."""
     from openlinx.query.page_cursor import decode_page_cursor, encode_page_cursor
     from openlinx.query.where import parse
-    from openlinx.rules.registry import RULES
-    from openlinx.store.query import issue_detail_in
+    from openlinx.rules.registry import rules_for
+    from openlinx.store.query import issue_detail_in, live_queries_in
     from openlinx.store.reading import reading_selected
 
     chosen = select_fields(fields, AFFECTED_URL_FIELDS)
@@ -161,7 +161,7 @@ def issue_detail(
             connection,
             crawl_file.path,
             rule_id,
-            RULES,
+            rules_for(live_queries_in(connection, crawl_file.path)),
             after=after,
             limit=limit,
             fields=chosen,
@@ -248,18 +248,26 @@ def sql_query(request: QueryRequest, statement: str, *, limit: int, timeout: flo
 
 def page(request: QueryRequest, url: str, *, headers: bool = False) -> dict[str, Any]:
     """Read one Page and its related data from the selected Crawl."""
-    from openlinx.rules.registry import RULES
+    from openlinx.rules.registry import rules_for
+    from openlinx.store.query import live_queries_in
     from openlinx.store.query_page import page_in
     from openlinx.store.reading import reading_selected
 
     crawl_file = _crawl_file(request)
     with reading_selected(crawl_file) as connection:
-        return page_in(connection, crawl_file.path, url, RULES, headers=headers)
+        return page_in(
+            connection,
+            crawl_file.path,
+            url,
+            rules_for(live_queries_in(connection, crawl_file.path)),
+            headers=headers,
+        )
 
 
 def summary(request: QueryRequest, *, top: int = DEFAULT_SUMMARY_TOP) -> "SummaryModel":
     """Summarise the committed rows of the selected Crawl."""
-    from openlinx.rules.registry import RULES
+    from openlinx.rules.registry import rules_for
+    from openlinx.store.query import live_queries_in
     from openlinx.store.query_summary import summary_in
     from openlinx.store.reading import reading_selected
 
@@ -271,7 +279,12 @@ def summary(request: QueryRequest, *, top: int = DEFAULT_SUMMARY_TOP) -> "Summar
         )
     crawl_file = _crawl_file(request)
     with reading_selected(crawl_file) as connection:
-        return summary_in(connection, crawl_file.path, RULES, top=top)
+        return summary_in(
+            connection,
+            crawl_file.path,
+            rules_for(live_queries_in(connection, crawl_file.path)),
+            top=top,
+        )
 
 
 def _crawl_file(request: QueryRequest) -> CrawlFile:

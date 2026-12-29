@@ -254,12 +254,17 @@ linx sql --crawl 20260927-140312-k3f9 "SELECT id, enabled FROM rules WHERE id = 
 If `enabled` is `0`, the Rule was disabled for that Crawl. Issues reports no
 Affected URLs even if the saved query finds matches. If it is `1`, run
 `rule.reproduce_sql` against the same Crawl to inspect the matches.
-[`linx rules show noindex`](rules.md#read-one-rule) shows the current settings,
-which may have changed since the Crawl started.
+[`linx rules show noindex`](rules.md#read-one-rule) shows the current settings
+and the installed query. Both may have changed since the Crawl started.
+Only run saved SQL from a file you trust, using a read-only connection.
 
 Completed and stopped Crawls read the Affected URLs recorded by the Issues Pass.
-Running, failed and interrupted Crawls evaluate the Rule against the committed
-rows each time.
+Running, failed and interrupted Crawls evaluate installed queries against
+the committed rows each time. Live reads and Resume use the earlier HTTP
+checks for recognised 0.1.0rc1 and pre-Health Crawls. Start a fresh Crawl to
+apply the [updated checks](rules.md#comparing-crawls-across-versions). For
+example, a 304 still contributes to `status_classes.internal.3xx` for an
+Internal URL, while the updated `internal-3xx` Rule omits it.
 
 Affected URLs are ordered by decreasing Unique Inlinks, with `NULL` last and
 ties broken by `url`. Use `--where` with the same

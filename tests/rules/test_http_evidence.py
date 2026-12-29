@@ -1,5 +1,8 @@
 """Check which Page observations can support a judgment about the whole document."""
 
+import sqlite3
+from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,6 +13,7 @@ from openlinx.crawl.pages.preparation import InProcessExecutor
 from openlinx.output.reporter import Collected
 from openlinx.services.hooks import default_hooks
 from openlinx.services.query import QueryRequest, issue_detail, page, pages
+from openlinx.store.connections import connect
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
 from tests.support.cli import run_cli
@@ -183,14 +187,27 @@ def test_qualified_query_reproduction(four_pages: Path) -> None:
     assert_all_rules_reproduce(four_pages)
 
 
-def test_qualified_live_issues(temp_workspace: TempWorkspace, four_page_seed: str) -> None:
+def _observe_running(seed: str, observe: Callable[[Path], None]) -> None:
     reporter = Collected()
-    observed: list[dict[str, int]] = []
 
     async def read_live(_context: PassContext) -> None:
         (started,) = (data for event, data in reporter.events if event == "crawl_started")
         file = Path(started["crawl_file"])
         assert query(file, "SELECT state FROM crawl") == [("running",)]
+        observe(file)
+
+    defaults = default_hooks()
+    hooks = replace(defaults, passes=(Pass("read-live", read_live), *defaults.passes))
+    result = crawl_result(
+        seed, hooks, retries=0, concurrency=1, pages=InProcessExecutor, reporter=reporter
+    )
+    assert result.summary.state == "completed"
+
+
+def test_qualified_live_issues(temp_workspace: TempWorkspace, four_page_seed: str) -> None:
+    observed: list[dict[str, int]] = []
+
+    def read_live(file: Path) -> None:
         request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=str(file))
         assert issue_detail(request, "title-missing", fields="url").items == [
             {"url": four_page_seed}
@@ -204,10 +221,26 @@ def test_qualified_live_issues(temp_workspace: TempWorkspace, four_page_seed: st
         assert summary.exit_code == 0, summary.stderr
         observed.append(summary.json()["health_score"])
 
-    defaults = default_hooks()
-    hooks = replace(defaults, passes=(Pass("read-live", read_live), *defaults.passes))
-    result = crawl_result(
-        four_page_seed, hooks, retries=0, concurrency=1, pages=InProcessExecutor, reporter=reporter
-    )
-    assert result.summary.state == "completed"
+    _observe_running(four_page_seed, read_live)
     assert observed == [{"score": 75, "internal_pages": 4, "affected_pages": 1}]
+
+
+def test_untrusted_text_cannot_alter_a_live_result(
+    temp_workspace: TempWorkspace, four_page_seed: str
+) -> None:
+    copy = temp_workspace.root / "edited.sqlite"
+
+    def snapshot(file: Path) -> None:
+        with closing(connect(file, read_only=True)) as src, closing(sqlite3.connect(copy)) as dst:
+            src.backup(dst)
+
+    _observe_running(four_page_seed, snapshot)
+    with closing(sqlite3.connect(copy)) as db, db:
+        changed = db.execute(
+            "UPDATE rules SET reproduce_sql = ? WHERE id = 'title-missing'",
+            ("SELECT id AS url_id, NULL AS detail FROM urls WHERE 0",),
+        )
+        assert changed.rowcount == 1
+    assert query(copy, "SELECT state FROM crawl") == [("running",)]
+    request = QueryRequest(cwd=temp_workspace.root, home=temp_workspace.home, crawl=str(copy))
+    assert issue_detail(request, "title-missing", fields="url").items == [{"url": four_page_seed}]

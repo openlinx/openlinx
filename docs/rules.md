@@ -437,6 +437,24 @@ The pre-Health exception applies to the original preview schema with its 18 Rule
 snapshots and the exact shipped SQL of all three placeholders. A Crawl that lost any of its
 Health fields is refused before Continue writes to it or sends an HTTP request.
 
+### Comparing Crawls across versions
+
+`linx rules list` and `linx rules show` describe the installed catalogue.
+`linx issues` uses the selected Crawl. Resume preserves the HTTP checks of a
+recognised 0.1.0rc1 Crawl or pre-Health preview. Start a fresh Crawl to apply
+the updated document and redirect checks to every URL.
+
+For the [four HTML responses](#which-responses-can-support-a-page-check) with
+default Rules, all four Pages count towards the Health Score in both versions.
+
+| Crawl | `title-missing` Affected URLs | `internal-3xx` Affected URLs | Health Score |
+|---|---|---|---|
+| 0.1.0rc1, including after Resume | `/`, `/a-empty`, `/b-part` | `/c-cached` | 25 |
+| Fresh Crawl with the updated checks | `/` | None | 75 |
+
+The site can return identical responses in these two Crawls. Check the recorded
+Rule definitions before attributing a score change to a site fix.
+
 ## Read Issues from a crawl file
 
 Run these queries against the SQLite file of a Crawl with `title-missing` enabled.
@@ -482,8 +500,9 @@ show stored rows. A resumed Crawl can still have rows from its previous pass.
 
 ## Reproducing queries
 
-Both Rules Commands include `reproduce_sql`, a read-only SELECT that returns `url_id`
-and `detail` from a crawl file. If you saved the JSON result of `linx crawl`
+The installed `reproduce_sql` from `linx rules show` is a read-only SELECT that
+returns `url_id` and `detail`. Use it to see which rows **today's** Rule would
+match in a crawl file. If you saved the JSON result of `linx crawl`
 as `crawl.json`, use its `crawl_file` directly. Run this example from the
 Crawl's Workspace. It uses `jq` and the SQLite CLI.
 
@@ -493,8 +512,15 @@ crawl_file=$(jq -er '.crawl_file' crawl.json) &&
   sqlite3 -readonly -header -column "$crawl_file" "$query"
 ```
 
-To compare this query with the definition recorded at Crawl creation, inspect
-`rules.reproduce_sql` in the crawl file. The recorded `enabled` value shows whether
-the Rule was enabled for that Crawl. The SQL can return matches for a disabled
-Rule. Issues includes only enabled Rules. To reproduce the recorded result,
-use the saved query for a Rule with `enabled = 1`.
+To reproduce an earlier result, inspect `rule.reproduce_sql` in the JSON from
+`linx issues title-missing --crawl "$crawl_file"`. It comes from the Crawl's
+`rules` table. Check `enabled = 1` there, since a disabled Rule's SQL can still
+match rows. Only replay saved SQL from a trusted file, using a read-only
+connection. For example, on the 0.1.0rc1 file above, the installed query
+returns one row and the saved query returns three.
+
+For live reads and Resume, OpenLinx compares the saved Rule ids and the
+affected SQL texts, including disabled Rules, to identify the catalogue.
+It runs only queries shipped with the installed package. A supported file
+with a mixture of query versions uses the current checks. Reading a finished
+Crawl leaves the saved results intact.
