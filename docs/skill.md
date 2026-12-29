@@ -3,6 +3,11 @@
 The Skill teaches agents to run a Crawl, inspect its results and query the
 Crawl file. [Install the CLI](../README.md#install) first.
 
+Each agent target gets one `openlinx` Skill. Its `SKILL.md` points to the
+bundled references the agent can read as needed. New SEO topics follow
+[the same design](adr/0007-one-openlinx-skill.md). The
+[planned recipes](../ROADMAP.md#seo-guidance-in-the-skill) are future work.
+
 ## Install in a new project
 
 From the project directory, check the destination in the table below

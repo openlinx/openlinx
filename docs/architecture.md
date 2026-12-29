@@ -340,7 +340,9 @@ Crawl Store ──► ReportModel ──┬──► HTML renderer ──► rep
   destination leaves a successful installation at another intact.
   The release commit refreshes `skills/openlinx/`. During development
   the installed CLI can generate a newer Skill than the repository copy.
-  [Skill installation](skill.md#install-in-a-new-project)
+  [ADR-0007](adr/0007-one-openlinx-skill.md) keeps one Skill per target.
+  Its entry point directs the agent to bundled guidance by topic.
+  See [Skill installation](skill.md#install-in-a-new-project).
 - **Self-description:** `linx commands --format json` exposes the Command
   metadata to callers. The Skill generator uses that same registry in process.
 - **MCP server:** `openlinx.mcp` is a placeholder. The planned `linx mcp`
