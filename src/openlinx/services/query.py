@@ -26,6 +26,21 @@ if TYPE_CHECKING:
     from openlinx.query.summary import SummaryModel
     from openlinx.store.sql import SqlResult
 
+_TARGET_ITEM = (
+    "url",
+    "status_code",
+    "attempt_count",
+    "retry_after",
+    "next_step",
+    "http_rule_id",
+    "image_broken",
+    "canonical_issue_count",
+    "source_count",
+)
+RECHECK_FIELDS = Fields(available=_TARGET_ITEM, default=_TARGET_ITEM)
+_SOURCE_ITEM = ("source_url", "role", "rule_id", "target_reason")
+SOURCE_FIELDS = Fields(available=_SOURCE_ITEM, default=_SOURCE_ITEM)
+
 ISSUES = "issues"
 PAGES = "pages"
 DEFAULT_SUMMARY_TOP = 10
@@ -271,3 +286,24 @@ def _filter_values(values: Sequence[str], flag: str, accepted: tuple[str, ...]) 
                 details={"flag": flag, "value": value, "accepted": list(accepted)},
             )
     return tuple(sorted(set(normalized)))
+
+
+def http_rechecks(
+    request: QueryRequest,
+    target: str | None = None,
+    *,
+    limit: int = 50,
+    fields: str | None = None,
+) -> Page:
+    """List recorded HTTP failures or the direct source Pages of one exact target."""
+    from openlinx.store.http_rechecks import sources_in, targets_in
+    from openlinx.store.reading import reading_selected
+
+    chosen = select_fields(fields, RECHECK_FIELDS if target is None else SOURCE_FIELDS)
+    selected = _crawl_file(request)
+    with reading_selected(selected) as connection:
+        if target is None:
+            total, items = targets_in(connection, selected.path, limit=limit)
+        else:
+            total, items = sources_in(connection, selected.path, target, limit=limit)
+    return Page(project(items, chosen), total, None)

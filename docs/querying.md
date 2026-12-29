@@ -2,7 +2,7 @@
 
 ## Choose a Crawl
 
-`linx summary`, `linx pages`, `linx page`, `linx issues` and `linx sql` all
+`linx summary`, `linx pages`, `linx page`, `linx issues`, `linx http-rechecks` and `linx sql`
 default to `--crawl latest`. In the global Workspace that can select a Crawl
 from another site. Use `--workspace-name NAME` or `--workspace PATH` to
 choose a [Workspace](workspace.md#finding-the-workspace).
@@ -113,6 +113,66 @@ linx pages --where "title_1 = 'It''s here'" --fields address,title_1
 `invalid_where` points to the character position of a syntax error or
 explains an incompatible literal type. `unknown_column` names a column
 the filter cannot use and suggests close matches.
+
+## Find HTTP responses to recheck
+
+`linx http-rechecks` reads one saved Crawl offline. It makes no requests to
+the site. Use it before changing a Link, an image or a canonical declaration
+because the target returned 429 or 503.
+
+```sh
+linx http-rechecks --crawl ./shop.sqlite
+linx http-rechecks --crawl ./shop.sqlite https://shop.example/s/busy
+```
+
+The first form lists each Internal URL whose last attempt received 429 or
+503, in stored URL order. This includes Checked URLs without a Page. The
+second form takes the exact `url` from that list. A different query string
+can give an empty result. OpenLinx uses the recorded keys and applies no
+further normalisation. Check the Crawl's parameter settings if several
+declarations appear to share a target.
+
+Suppose two Pages use `https://shop.example/s/busy` in eight places. One
+request returned 429 and the control URL `/s/busy?ref=mail` returned 200.
+The first form returns one item.
+
+```json
+{
+  "url": "https://shop.example/s/busy",
+  "status_code": 429,
+  "attempt_count": 1,
+  "retry_after": ["0", "bad", "0"],
+  "next_step": "reduce_load_and_recheck",
+  "http_rule_id": "internal-4xx",
+  "image_broken": true,
+  "canonical_issue_count": 2,
+  "source_count": 2
+}
+```
+
+The second form returns five distinct pairs, ordered by `source_url` and
+`role`. Paths below share the same origin. A dash represents JSON `null`.
+
+| Source Page | Role | `rule_id` | `target_reason` |
+|---|---|---|---|
+| `/s/a` | canonical | `canonical-to-non-indexable` | `client_error` |
+| `/s/a` | hyperlink | — | — |
+| `/s/a` | image | `image-broken` | — |
+| `/s/b` | canonical | `canonical-to-non-indexable` | `client_error` |
+| `/s/b` | hyperlink | — | — |
+
+Repeated Links on one Page count once per role. The list includes nofollow
+hyperlinks and image Links from `srcset` and `poster`. An image Issue belongs
+to the target. A canonical Issue belongs to the source Page and must name the
+selected target. Its saved reason can reflect a robots.txt block. Only the
+Page's resolved canonical counts. Conflicting declarations, self references
+and indirect paths through redirects add no source.
+
+For 429, reduce the request rate before a fresh Crawl. For 503,
+`check_service_and_recheck` means to check service availability, maintenance
+and logs. A 503 alone does not establish rate limiting. Respect applicable
+Retry-After instructions and the site's allowed load. Investigate persistent
+failures before deciding what to edit.
 
 ## List Issues
 

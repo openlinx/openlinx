@@ -9,14 +9,14 @@ schedule](../../../CONTRIBUTING.md#checks) for small related outcomes and
 focused local checks. CI runs the full suite on pull requests. Review each
 group's commits and refactor only with green checks.
 
-- [ ] 1.1 Drive "One response explains eight placements" at seam 2 with a real Store. Start the service and read-only target query. Verify the complete single row, the ordered header array, two distinct Pages, two canonical matches and exclusion of the 200 control.
-- [ ] 1.2 Drive "Five roles survive repeated placements" at seam 2. Add the source view and compare all five pairs in order, including the nofollow Link. Check the same relation supplies the summary.
-- [ ] 1.3 Drive "A 503 needs investigation even without Retry-After" and "An image needs one recheck" at seam 2. Check both header cases and the two-Page image result.
-- [ ] 1.4 Drive "Canonical Issue belongs to the source" and "Recorded canonical evidence takes precedence" at seam 2. Check the literal reason and the mismatched detail control.
-- [ ] 1.5 Drive "One Page has two roles" at seam 2 and "Repeated image Links share a target" at seams 3 and 2. Verify role deduplication and attribution with srcset and poster.
-- [ ] 1.6 Drive "Conflicting declarations do not identify a preferred URL" and "Only direct source Pages count" at seams 3 and 2. Verify empty source lists and the Checked URL beyond the selected folder.
-- [ ] 1.7 Drive "Parameter removal changes source roles with an identical summary" at seams 3 and 2. Check both ordered role lists on the same site and the 200 variants without parameter removal.
-- [ ] 1.8 Document the two views and their limits in `docs/querying.md`. Match the example to the service rows for the shared target and its sources.
+- [x] 1.1 Drive "One response explains eight placements" at seam 2 with a real Store. Start the service and read-only target query. Verify the complete single row, the ordered header array, two distinct Pages, two canonical matches and exclusion of the 200 control.
+- [x] 1.2 Drive "Five roles survive repeated placements" at seam 2. Add the source view and compare all five pairs in order, including the nofollow Link. Check the same relation supplies the summary.
+- [x] 1.3 Drive "A 503 needs investigation even without Retry-After" and "An image needs one recheck" at seam 2. Check both header cases and the two-Page image result.
+- [x] 1.4 Drive "Canonical Issue belongs to the source" and "Recorded canonical evidence takes precedence" at seam 2. Check the literal reason and the mismatched detail control.
+- [x] 1.5 Drive "One Page has two roles" at seam 2 and "Repeated image Links share a target" at seams 3 and 2. Verify role deduplication and attribution with srcset and poster.
+- [x] 1.6 Drive "Conflicting declarations do not identify a preferred URL" and "Only direct source Pages count" at seams 3 and 2. Verify empty source lists and the Checked URL beyond the selected folder.
+- [x] 1.7 Drive "Parameter removal changes source roles with an identical summary" at seams 3 and 2. Check both ordered role lists on the same site and the 200 variants without parameter removal.
+- [x] 1.8 Document the two views and their limits in `docs/querying.md`. Match the example to the service rows for the shared target and its sources.
 - [ ] 1.9 Review the group's commits for Standards and Spec. Check bounded reads, the shared source relation, and one snapshot under WAL and rollback journaling. Inspect the query plan for a popular target. Recheck affected cases after any fix.
 
 ## 2. Distinguish the saved response from the current run
