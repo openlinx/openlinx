@@ -31,7 +31,7 @@ rules:
     - Keep commit boundaries in CONTRIBUTING.md#commits-and-pull-requests. For installer work, group related tasks into functional blocks and state which task closes each block.
     - Never plan a "write all the tests" task or a "tests at the end" task; docs updates are their own small tasks.
     - Mock only system boundaries (network outside the local fixture site, clock, randomness); never mock our own modules.
-    - End every task group with a Standards and Spec review task for the group's commits. Refactor there with the checks green. Follow CONTRIBUTING.md#checks for when to run the full project check.
+    - End every task group with a Standards and Spec review task for the group's commits. Refactor there with the checks green. Plan focused local checks under CONTRIBUTING.md#checks. CI runs the full suite on pull requests.
     - Keep each task small enough for one agent session.
 
 operations:
@@ -40,7 +40,7 @@ operations:
       - Follow docs/testing.md one slice at a time. Write a failing test at the agreed seam, watch it fail for the right reason and write the minimum code to pass. Prove a guard that starts green with a failing mutation and restore green.
       - Tests assert observable behaviour through public interfaces with independent literal expected values; no tautological or implementation-coupled tests.
       - Follow CONTRIBUTING.md#checks for test scope and timing. During development of 100-add-installers the focused installer rule overrides the default commit, group and matrix schedule.
-      - Review each task group for Standards and Spec. Refactor only during review. Run the full project check (90% line + branch coverage on src/) on a clean commit when due under CONTRIBUTING.md#checks. Reuse the passing result for the same clean HEAD.
+      - Review each task group for Standards and Spec. Refactor only during review. Reuse focused local results in the PR. Require green CI for the latest revision before merge. A full local run is optional.
       - Related tasks may share a small green commit for one outcome. List the task numbers under CONTRIBUTING.md#commits-and-pull-requests.
       - Before an installer matrix or test branch push, check the planned block and previous results. Use focused tests until the block closes. Follow CONTRIBUTING.md#after-an-installer-feature-block for exceptions and reruns.
   archive:

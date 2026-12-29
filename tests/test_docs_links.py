@@ -173,6 +173,16 @@ def test_contributors_and_agents_share_installer_check_boundaries(doc: Path) -> 
         assert any(link.endswith(section) and resolves(doc, link) for link in links_in(source))
 
 
+def test_pull_requests_leave_the_full_suite_to_ci() -> None:
+    template = (REPO_ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
+    checks = re.findall(r"^- \[ \] (.+)$", template, re.M)
+    assert any("CONTRIBUTING.md#checks" in item for item in checks)
+    assert any("CI" in item and "merge" in item.lower() for item in checks)
+    for item in checks:
+        assert "scripts/check.py" not in item
+        assert not re.search(r"\b(?:full local|local full) (?:check|run|suite)\b", item, re.I)
+
+
 def test_windows_installer_matrix_runs_at_the_planned_block_boundaries() -> None:
     plan = INSTALLER_PLAN.read_text(encoding="utf-8")
     runs = re.findall(r"^\| (3\.[^|\n]+?) \| [^|\n]+ \| ([^|\n]+?) \|$", plan, re.M)

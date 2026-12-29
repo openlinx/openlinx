@@ -196,22 +196,26 @@ A person or an agent can run it. The repository ships no review skill; an agent 
 
 ## Checks
 
+**For every pull request and update**, check the affected behaviour and its
+consumers locally. Include the commands, results and any outstanding
+scenarios in the PR. [GitHub Actions](#what-ci-runs) runs the full suite.
+Wait for green CI on the latest revision on every OS before merging.
+
 **During development of `100-add-installers`**, group related work into one
 outcome. Use the smallest local example that exercises the change, or a
 static check for documentation and workflow edits. Share its result with
 reviewers. Keep the [Standards and Spec review](#test-driven-development)
-for each task group. One coordinator owns any additional runs. Defer the full quick
-check list, project suite, installer matrices and hosted jobs until the
+for each task group. One coordinator owns any additional runs. Defer the quick
+check list, installer matrices and hosted jobs until the
 change is ready for a PR or release candidate, unless the owner explicitly
 requests an earlier run. Leave interrupted runs pending. This supersedes
 the default schedule below and in older task lists. Keep the required PR,
 candidate and publication checks.
 
-**Default schedule.** Run affected scenarios while developing, quick checks once per commit,
-the [installer matrix](#after-an-installer-feature-block) once per planned
-installer block and the [full check](#after-a-task-group-and-before-a-pull-request)
-after group review and before a PR. One person or agent coordinates each
-run. Share the result with reviewers and anyone taking over.
+**Default schedule.** Run affected scenarios while developing, quick checks
+once per commit and the [installer matrix](#after-an-installer-feature-block)
+once per planned installer block. Reuse results for unchanged inputs.
+One person or agent coordinates each run.
 
 ### Before each commit
 
@@ -280,22 +284,15 @@ native CI results separately in the handoff.
 ### After a task group and before a pull request
 
 A task group is one numbered section of an OpenSpec change's `tasks.md`.
-After reviewing the group and committing any fixes, run the full check on
-a clean checkout. Also run it before submitting or updating a pull request,
-including for a small fix without an OpenSpec change.
+[Review the group](#test-driven-development) and check any fixes at the
+affected seams. Reuse those results when opening or updating the PR.
+For a small fix, report the failing example and the passing check.
 
-```sh
-git status --short
-git rev-parse HEAD
-uv run scripts/check.py
-```
-
-Record the commit SHA, outcome and any skipped checks. Reuse the passing
-result for the same clean HEAD. Run the full check again at the next group
-or pull request if the revision changed.
-Run one full check at a time on a shared machine. The full suite enforces
-90% coverage. CI also builds and smoke-tests the wheel and checks
-repeat-interrupt results on Windows.
+The full local run (`uv run scripts/check.py`) is optional at every stage
+of a PR, including group review. It can help reproduce a CI failure or
+check a branch while CI is unavailable. Record the revision and any skips
+if you run it. The [installer matrix](#after-an-installer-feature-block)
+and [release qualification](#qualifying-a-release) have their own schedules.
 
 ### Individual checks
 
@@ -350,7 +347,7 @@ macOS with Python 3.14. Each has a 15-minute limit and checks the JUnit report
 for one passing result per required case. Ubuntu also runs ShellCheck on
 `scripts/install.sh`.
 
-The [local full check](scripts/check.py) runs Ruff, mypy and pytest. It checks
+The [optional local check](scripts/check.py) runs Ruff, mypy and pytest. It checks
 types for Windows, Linux and macOS (`--platform win32`, `linux` and `darwin`,
 each with its own cache) on every host because standard-library types differ
 by platform. Pytest defaults to the `dev` Hypothesis profile. The script runs
