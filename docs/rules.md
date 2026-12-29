@@ -113,7 +113,7 @@ The response-code Rules belong to `response_codes`, and the `http-url` Rule belo
 | `internal-5xx` | `issue` | `high` | An Internal URL has a recorded HTTP status from 500 through 599. | JSON object with `status_code` |
 | `internal-no-response` | `issue` | `high` | An Internal URL has `fetch_state = 'error'` and a recorded `fetch_error` other than `record_failed`. | JSON object with `error`, the recorded `fetch_error` |
 | `internal-blocked-by-robots-txt` | `warning` | `medium` | An Internal URL has `blocked_by_robots_txt` set to 1 because robots.txt disallows it for the Crawl's robots user-agent token, including with `--ignore-robots`. | SQL `NULL` |
-| `internal-3xx` | `warning` | `low` | An Internal URL has a recorded HTTP status from 300 through 399. | JSON object with `status_code` and `redirect_url`, the absolute Internal or External URL referenced by `redirect_url_id` or JSON `null` when no target was recorded. |
+| `internal-3xx` | `warning` | `low` | An Internal URL has a recorded HTTP status from 300 through 399 except 304 (Not Modified). | JSON object with `status_code` and `redirect_url`, the absolute Internal or External URL referenced by `redirect_url_id` or JSON `null` when no target was recorded. |
 | `redirect-chain` | `warning` | `medium` | An Internal URL's Redirect Chain exceeds its recorded `max_hops` threshold (default 1 hop). | JSON object with `hops` and the absolute `final_url` where the walk stopped |
 | `redirect-loop` | `issue` | `high` | An Internal URL has `in_redirect_loop` set to 1. | JSON object with `hops`, the number of distinct URLs in that loop, including any External URLs. A self-redirect counts as one URL. |
 | `http-url` | `warning` | `high` | An Internal URL with scheme `http` has a recorded response status from 200 through 299. A redirect from HTTP to HTTPS falls outside that range. | JSON object with `status_code` |
@@ -150,9 +150,18 @@ robots.txt timeout can record a fetch error for an Internal URL before the Crawl
 When the Crawl receives a response but cannot record it, the `record_failed` warning reports
 the write failure. The `internal-no-response` Rule excludes that case.
 
+A 304 validates a cached response. `linx summary` counts it in the 3xx status class.
+Even with a Location header it causes no `internal-3xx` warning and adds no redirect
+hop. A 301 without a Location header still gives a warning with `redirect_url` set
+to JSON `null`.
+
 The Redirect Chain walk follows recorded targets, including External URLs. It counts each
-recorded 3xx response once, including a terminal 3xx without a target, and stops at the first
-non-3xx or unrequested URL, a 3xx without a target, or the first repeated URL.
+3xx response except 304 once, including a redirect without a target. It stops at a 304,
+a non-3xx or unrequested URL, a redirect without a target or the first repeated URL.
+For example, if `/a` and `/b` each redirect with 301 and `/cached` returns 304, the
+path `/a` → `/b` → `/cached` has two hops. At the default threshold only `/a` appears
+in `redirect-chain`, with the absolute URL of `/cached` in `final_url`.
+
 `--max-redirects` limits how many consecutive redirects the Crawl follows. For example,
 with `--max-redirects 1`, the Crawl can record two consecutive 301 responses and skip the
 second response's target with `max_redirects`. The walk counts both responses (`hops = 2`)

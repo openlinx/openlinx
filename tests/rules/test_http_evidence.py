@@ -8,6 +8,7 @@ from openlinx.crawl.pages.preparation import InProcessExecutor
 from openlinx.services.query import QueryRequest, issue_detail, pages
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
+from tests.support.cli import run_cli
 from tests.support.crawling import crawl_result
 from tests.support.crawls import query
 from tests.support.workspace import TempWorkspace
@@ -148,3 +149,9 @@ def test_independent_url_evidence_survives(four_pages: Path) -> None:
         """SELECT url_path FROM affected_urls LEFT JOIN pages USING (url_id)
            WHERE rule_id = 'http-url' ORDER BY url_path""",
     ) == [("/",), ("/a-empty",), ("/b-part",)]
+
+
+def test_not_modified_still_counts_as_a_response(four_pages: Path) -> None:
+    result = run_cli("summary", "--crawl", str(four_pages))
+    assert result.exit_code == 0, result.stderr
+    assert result.json()["status_classes"]["internal"]["3xx"] == 1

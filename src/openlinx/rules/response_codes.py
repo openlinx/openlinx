@@ -2,6 +2,7 @@
 
 from openlinx.rules.guidance import HTTP_RECHECK
 from openlinx.rules.model import Rule, Threshold
+from openlinx.rules.queries import http_queries
 
 INTERNAL_4XX = Rule(
     id="internal-4xx",
@@ -109,7 +110,7 @@ INTERNAL_3XX = Rule(
     issue_type="warning",
     priority="low",
     applies_to="internal_urls",
-    description="An Internal URL responded with a status code from 300 to 399.",
+    description="An Internal URL returned a status from 300 to 399 except 304 (Not Modified).",
     why_it_matters=(
         "A redirect adds a request before visitors or search engines reach the destination. "
         "A missing target can leave them without a URL to follow."
@@ -119,14 +120,16 @@ INTERNAL_3XX = Rule(
         "destination in detail.redirect_url. If that field is null and a redirect is intended, "
         "check the status code and Location header."
     ),
-    reproduce_sql="""\
+    **http_queries(
+        """\
 SELECT source.id AS url_id,
        json_object('status_code', source.status_code, 'redirect_url', target.url) AS detail
 FROM urls AS source
 LEFT JOIN urls AS target ON target.id = source.redirect_url_id
 WHERE source.is_internal = 1
   AND (source.fetch_state IN ('fetched', 'error') OR source.blocked_by_robots_txt = 1)
-  AND source.status_code BETWEEN 300 AND 399""",
+  AND {source_redirect}"""
+    ),
 )
 
 REDIRECT_CHAIN = Rule(
@@ -141,12 +144,13 @@ REDIRECT_CHAIN = Rule(
         "Update Inlinks and redirects to point directly to the intended destination. "
         "Check that detail.final_url is the intended destination and returns the expected response."
     ),
-    reproduce_sql="""\
+    **http_queries(
+        """\
 WITH RECURSIVE
     redirects AS NOT MATERIALIZED (
         SELECT id, redirect_url_id
         FROM urls
-        WHERE fetch_state IN ('fetched', 'error') AND status_code BETWEEN 300 AND 399
+        WHERE fetch_state IN ('fetched', 'error') AND {redirect}
     ),
     -- Walk back from terminal URLs so shared suffixes are counted only once.
     finished(url_id, final_id, hops) AS MATERIALIZED (
@@ -236,7 +240,8 @@ JOIN urls AS source ON source.id = chains.url_id
 JOIN urls AS final ON final.id = chains.final_id
 WHERE source.is_internal = 1 AND chains.hops > (
     SELECT json_extract(thresholds, '$.max_hops') FROM rules WHERE id = 'redirect-chain'
-)""",
+)"""
+    ),
     thresholds=(Threshold("max_hops", 1, "hops"),),
 )
 
