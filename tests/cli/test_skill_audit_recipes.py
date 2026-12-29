@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Redirect, Robots, Site
+from tests.fixture_site.routes import Page, Redirect, Robots, Site, Status
 from tests.fixture_site.server import ServerHandle
 from tests.support.cli import CliResult, run_cli
-from tests.support.skill import install_project_skill, skill_section
+from tests.support.skill import AUDIT_RECIPE_HEADINGS, install_project_skill, skill_section
 from tests.support.workspace import TempWorkspace
 
 
@@ -27,24 +27,25 @@ def test_incomplete_results(installed_recipes: str) -> None:
     assert "If results are truncated, leave absence unconfirmed." in " ".join(preamble.split())
 
 
+def _site_with_redirect(old: Redirect | Status) -> Site:
+    return Site(
+        {
+            "/": Page(
+                body=(
+                    '<a href="/old">Old</a><a href="/old">Also old</a><a href="/closed">Closed</a>'
+                )
+            ),
+            "/old": old,
+            "/boots": Page(body="<title>Boots</title>"),
+            "/closed": Page(body="<title>Closed</title>"),
+            "/robots.txt": Robots("User-agent: *\nDisallow: /closed\n"),
+        }
+    )
+
+
 @pytest.fixture
 def audit_site(fixture_site: StartSite) -> ServerHandle:
-    return fixture_site(
-        Site(
-            {
-                "/": Page(
-                    body=(
-                        '<a href="/old">Old</a><a href="/old">Also old</a>'
-                        '<a href="/closed">Closed</a>'
-                    )
-                ),
-                "/old": Redirect("/boots"),
-                "/boots": Page(body="<title>Boots</title>"),
-                "/closed": Page(body="<title>Closed</title>"),
-                "/robots.txt": Robots("User-agent: *\nDisallow: /closed\n"),
-            }
-        )
-    )
+    return fixture_site(_site_with_redirect(Redirect("/boots")))
 
 
 def _crawl(site: ServerHandle, *options: str) -> str:
@@ -55,11 +56,11 @@ def _crawl(site: ServerHandle, *options: str) -> str:
     return crawl_id
 
 
-def _run_recipe(recipes: str, heading: str, crawl_id: str) -> CliResult:
+def _run_recipe(recipes: str, heading: str, crawl_id: str, suffix: str = "") -> CliResult:
     section = skill_section(recipes, heading)
     (query,) = re.findall(r"^```sql\n(.*?)\n```$", section, re.M | re.S)
     path = Path("recipe.sql")
-    path.write_text(query, encoding="utf-8")
+    path.write_text(query + suffix, encoding="utf-8")
     result = run_cli("sql", "--crawl", crawl_id, "--file", str(path), "--limit", "100")
     assert result.exit_code == 0, (heading, result.stderr)
     return result
@@ -104,3 +105,48 @@ def test_crawler_and_search_engine_evidence(installed_recipes: str) -> None:
     for term in ("origin", "robots_user_agent", "ignore_robots", "noindex"):
         assert re.search(rf"\b{term}\b", section)
     assert "A skipped URL gives no evidence of search engine indexing." in " ".join(section.split())
+
+
+def test_url_without_a_page(installed_recipes: str, audit_site: ServerHandle) -> None:
+    result = _run_recipe(installed_recipes, "XML sitemap coverage", _crawl(audit_site))
+    assert result.json()["columns"][2] == "has_page"
+    assert result.json()["rows"] == [
+        [audit_site.url("/"), 200, 1, None],
+        [audit_site.url("/boots"), 200, 1, None],
+        [audit_site.url("/closed"), None, 0, None],
+        [audit_site.url("/old"), 301, 0, None],
+    ]
+
+
+def test_redirect_with_html(installed_recipes: str, fixture_site: StartSite) -> None:
+    old = Status(301, body="<title>Moved</title>", headers=(("Location", "/boots"),))
+    site = fixture_site(_site_with_redirect(old))
+    result = _run_recipe(installed_recipes, "XML sitemap coverage", _crawl(site))
+    assert [row for row in result.json()["rows"] if row[0] == site.url("/old")] == [
+        [site.url("/old"), 301, 1, "redirected"]
+    ]
+
+
+def test_cli_limit_exposes_incomplete_results(
+    installed_recipes: str, fixture_site: StartSite
+) -> None:
+    paths = [f"/closed/{i:03d}" for i in range(101)] + ["/a%2fb", "/a/b"]
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(body="".join(f'<a href="{path}">Item</a>' for path in paths)),
+                "/a%2Fb": Page(body="<title>Escaped</title>"),
+                "/a/b": Page(body="<title>Open</title>"),
+                "/robots.txt": Robots("User-agent: *\nDisallow: /closed/\n"),
+            }
+        )
+    )
+    crawl_id = _crawl(site, "--max-urls", "120")
+    for heading, remaining in zip(AUDIT_RECIPE_HEADINGS, (3, 1, 4), strict=True):
+        result = _run_recipe(installed_recipes, heading, crawl_id).json()
+        assert result["row_count"] == 100, heading
+        assert result["truncated"] is True, heading
+        assert "`LIMIT -1 OFFSET 100`" in installed_recipes.partition("\n## ")[0]
+        tail = _run_recipe(installed_recipes, heading, crawl_id, "\nLIMIT -1 OFFSET 100").json()
+        assert tail["row_count"] == remaining, heading
+        assert tail["truncated"] is False, heading

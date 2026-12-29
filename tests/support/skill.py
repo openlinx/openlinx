@@ -5,7 +5,11 @@ from pathlib import Path
 
 from tests.support.cli import run_cli
 
-AUDIT_RECIPE_HEADINGS = ("Internal Links from an entrance", "Access under robots.txt")
+AUDIT_RECIPE_HEADINGS = (
+    "Internal Links from an entrance",
+    "Access under robots.txt",
+    "XML sitemap coverage",
+)
 
 
 def install_project_skill(project: Path) -> Path:
