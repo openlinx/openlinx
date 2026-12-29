@@ -8,7 +8,8 @@ bundled references the agent can read as needed. New SEO topics follow
 [the same design](adr/0007-one-openlinx-skill.md). The Skill generated
 from this checkout can [investigate a saved Crawl](#investigate-a-saved-crawl).
 These three [audit recipes](../ROADMAP.md#seo-guidance-in-the-skill) are
-in development. The pinned archive and `v0.1.0rc1` predate them.
+in development. Both the [older GitHub archive](installation.md#switch-from-the-github-archive)
+and the published `v0.1.0rc1` predate them.
 
 ## Install in a new project
 

@@ -164,6 +164,12 @@ separate checkout. Start with the [repository instructions](../AGENTS.md),
 [first contribution guide](../CONTRIBUTING.md#first-contribution),
 [release notes](releases/v0.1.0rc1.md) and [Roadmap](../ROADMAP.md).
 
+The [development Skill](skill.md#investigate-a-saved-crawl) adds three
+recipes for internal Links, robots.txt and XML sitemaps. Preview them in a
+temporary directory. Keep the six files in `skills/openlinx/` at RC1 until
+the next release commit. Track native Windows installation in
+[task 107.3.2](../openspec/changes/107-add-seo-audit-recipes/tasks.md#3-navigation-and-distribution).
+
 ## Historical checkpoints
 
 ### Integration review on 28 December 2026
