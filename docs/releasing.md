@@ -80,11 +80,17 @@ uv run --locked python scripts/release.py verify-source --tag "$TAG" --event-sha
 uv run --locked python scripts/release.py verify-skill
 uv run --locked pytest
 uv run --locked python scripts/release.py build --tag "$TAG" --event-sha "$EVENT_SHA" \
-  --backend-version 0.12.24 --out-dir "$BUNDLE"
+  --backend-version 0.13.4 --out-dir "$BUNDLE"
 uv run --locked python scripts/release.py build --tag "$TAG" --event-sha "$EVENT_SHA" \
-  --backend-version 0.12.24 --out-dir "$REBUILD"
+  --backend-version 0.13.4 --out-dir "$REBUILD"
 diff -r "$BUNDLE" "$REBUILD"
 ```
+
+Keep the `uv_build` pin in the project, lockfile, release workflow and
+TestPyPI template in sync. Version 0.13.4 writes source distributions in
+[pax format](https://docs.pypi.org/archives/#source-distributions-must-be-in-pax-format).
+The older backend used for 0.1.0rc1 wrote GNU headers. PyPI accepted that
+archive and will keep serving it.
 
 Retain the source SHA and all five SHA-256 digests from the first build
 before handing off the bundle. Keep `build.json` internal. The public

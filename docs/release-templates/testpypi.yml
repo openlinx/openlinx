@@ -43,9 +43,9 @@ jobs:
         id: bundle
         run: |
           record="$(uv run --locked python scripts/release.py build --tag "$GITHUB_REF_NAME" \
-            --event-sha "$GITHUB_SHA" --backend-version 0.12.24 --out-dir release-bundle)"
+            --event-sha "$GITHUB_SHA" --backend-version 0.13.4 --out-dir release-bundle)"
           uv run --locked python scripts/release.py build --tag "$GITHUB_REF_NAME" \
-            --event-sha "$GITHUB_SHA" --backend-version 0.12.24 --out-dir release-rebuild
+            --event-sha "$GITHUB_SHA" --backend-version 0.13.4 --out-dir release-rebuild
           diff -r release-bundle release-rebuild
           printf '%s\n' "$record" | uv run --locked python scripts/release.py verify-handoff \
             --tag "$GITHUB_REF_NAME" --event-sha "$GITHUB_SHA" --record release-bundle/build.json \

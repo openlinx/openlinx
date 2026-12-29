@@ -1,5 +1,6 @@
 """Exercise the release checks against disposable Git repositories."""
 
+import gzip
 import json
 import os
 import platform
@@ -306,7 +307,7 @@ def _build_checkout(
     (package / "payload.py").write_bytes(b"release_content = 42\n")
     (repo / "pyproject.toml").write_text(
         '[project]\nname = "openlinx"\nversion = "0.1.0rc1"\n'
-        '[build-system]\nrequires = ["uv_build==0.12.24"]\nbuild-backend = "uv_build"\n',
+        '[build-system]\nrequires = ["uv_build==0.13.4"]\nbuild-backend = "uv_build"\n',
         encoding="utf-8",
     )
     (repo / "scripts").mkdir()
@@ -327,7 +328,7 @@ def _build_checkout(
     return repo, source
 
 
-def _build_args(source: str, output: Path, backend: str = "0.12.24") -> list[str]:
+def _build_args(source: str, output: Path, backend: str = "0.13.4") -> list[str]:
     return [
         "build",
         "--tag",
@@ -342,7 +343,7 @@ def _build_args(source: str, output: Path, backend: str = "0.12.24") -> list[str
 
 
 def _build(
-    repo: Path, source: str, output: Path, *, backend: str = "0.12.24"
+    repo: Path, source: str, output: Path, *, backend: str = "0.13.4"
 ) -> subprocess.CompletedProcess[str]:
     return _release(repo, *_build_args(source, output, backend), timeout=120, offline=True)
 
@@ -494,7 +495,7 @@ def test_a_different_build_backend_is_refused(tmp_path: Path) -> None:
 
     assert (refused.returncode, refused.stdout) == (1, "")
     assert "uv_build==0.12.23" in refused.stderr
-    assert "0.12.24" in refused.stderr
+    assert "0.13.4" in refused.stderr
     assert not output.exists()
 
 
@@ -524,7 +525,7 @@ def test_clean_rebuild_reproduces_the_artifact_bytes(
     assert json.loads(second.stdout) == first_record
     inputs = first_record["inputs"]
     assert inputs["source_date_epoch"] == timestamp
-    assert inputs["build_backend"] == "uv_build==0.12.24"
+    assert inputs["build_backend"] == "uv_build==0.13.4"
     assert inputs["python"] == platform.python_version()
     assert inputs["platform"] == platform.platform()
     assert inputs["uv"].startswith("uv ")
@@ -567,6 +568,19 @@ def same_version_bundles(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path
     other_build = _build(repo, neighbour, other_bundle)
     assert other_build.returncode == 0, other_build.stderr
     return original, other_bundle
+
+
+@pytest.mark.slow
+def test_sdist_uses_posix_headers_for_pypi(same_version_bundles: tuple[Path, Path]) -> None:
+    bundle, _ = same_version_bundles
+    data = gzip.decompress((bundle / "openlinx-0.1.0rc1.tar.gz").read_bytes())
+    with tarfile.open(fileobj=BytesIO(data), mode="r:") as archive:
+        assert "openlinx-0.1.0rc1/PKG-INFO" in archive.getnames()
+        for member in archive:
+            # tarfile accepts GNU headers too. Check the magic and version of both
+            # the optional pax header and the member header just before the data.
+            for offset in {member.offset, member.offset_data - tarfile.BLOCKSIZE}:
+                assert data[offset + 257 : offset + 265] == tarfile.POSIX_MAGIC, member.name
 
 
 @pytest.mark.slow
