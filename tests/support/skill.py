@@ -5,6 +5,8 @@ from pathlib import Path
 
 from tests.support.cli import run_cli
 
+AUDIT_RECIPE_HEADINGS = ("Internal Links from an entrance",)
+
 
 def install_project_skill(project: Path) -> Path:
     result = run_cli("skill", "install", "--project", "--target", "codex")

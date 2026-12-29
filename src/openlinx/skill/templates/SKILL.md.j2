@@ -170,7 +170,8 @@ Run `{{ command }} crawl <section-url> --scope subfolder --max-urls <requests>`,
   need the next page.
 - Redirect large outputs to a file. Read only the fields and rows needed to answer the question.
 {% if "sql" in options %}
-- Use `{{ command }} sql` for specific questions. Prefer aggregates and use `LIMIT` for row lists.
+- Use `{{ command }} sql` for specific questions. Prefer aggregates and use SQL `LIMIT` for samples.
+  To detect incomplete results, omit SQL `LIMIT`, pass `--limit 100` and check `truncated`.
 {% endif %}
 {% if "--html" in options.get("page", ()) %}
 - Use `{{ command }} page <url> --html` only when the raw HTML is needed.
