@@ -135,13 +135,14 @@ def test_cli_limit_exposes_incomplete_results(
         Site(
             {
                 "/": Page(body="".join(f'<a href="{path}">Item</a>' for path in paths)),
-                "/a%2Fb": Page(body="<title>Escaped</title>"),
+                # The fixture routes on the decoded path but logs both request targets.
                 "/a/b": Page(body="<title>Open</title>"),
                 "/robots.txt": Robots("User-agent: *\nDisallow: /closed/\n"),
             }
         )
     )
     crawl_id = _crawl(site, "--max-urls", "120")
+    assert {"/a%2Fb", "/a/b"} <= {request.path for request in site.requests}
     assert "`LIMIT -1 OFFSET 100`" in installed_recipes.partition("\n## ")[0]
     for heading, remaining in zip(AUDIT_RECIPE_HEADINGS, (3, 1, 4), strict=True):
         result = _run_recipe(installed_recipes, heading, crawl_id).json()
