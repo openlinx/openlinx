@@ -14,6 +14,17 @@ sitemap coverage against one selected Crawl and recognise missing evidence.
 - **WHEN** the installed `references/recipes.md` is read before the first worked question
 - **THEN** the guidance names `--crawl`, `Workspace`, `Seed`, `Scope`, `crawl.state` and `truncated` and says "If results are truncated, leave absence unconfirmed."
 
+#### Scenario: CLI limit exposes incomplete results
+
+On a separate local site, `/` links once to each of `/closed/000` through
+`/closed/100`, `/a%2fb` and `/a/b`. The site's robots.txt returns 200 with
+`User-agent: *` and `Disallow: /closed/`. The Seed `/` and both allowed targets
+serve HTML with status 200. There are no other Links. The Crawl completes
+with `--max-urls 120` and the default robots.txt settings.
+
+- **WHEN** each of the three installed queries runs with `linx sql --crawl <id> --file <file> --limit 100` on this Crawl
+- **THEN** each exits with code 0 and reports `row_count=100` and `truncated=true`
+
 ### Requirement: Internal Links from an entrance
 
 **In short:** The Skill SHALL distinguish occurrences of a hyperlink from reachability.
@@ -77,6 +88,11 @@ Indexability Status.
 
 - **WHEN** the installed example compares `wanted = /boots, /new` with `child 1 = /boots, /old`
 - **THEN** it shows `child 2 unavailable → missing unknown`, `child 2 = /boots → missing /new, extra /old` and `/new absent from Crawl → response unknown`
+
+#### Scenario: Distinct escaped paths
+
+- **WHEN** the installed XML sitemap example reads `https://site.test/a%2Fb?x=1&amp;y=2` from a `loc` element
+- **THEN** it shows `https://site.test/a%2Fb?x=1&y=2` as the URL and says "Keep /a%2Fb and /a/b distinct."
 
 ### Requirement: Three topics in one Skill
 

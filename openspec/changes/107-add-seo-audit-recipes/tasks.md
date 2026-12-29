@@ -9,8 +9,8 @@
 
 - [ ] 2.1 Drive "Skipped URL" and "Recorded override" at seams 1 and 3. Start with the missing installed query, then verify the two literal rows on separate Crawls. Prove an initially green guard by filtering to skipped URLs only and restore the correct query.
 - [ ] 2.2 Drive "Crawler and search engine evidence" at seam 1. Check the missing distinction first, then verify the installed guidance on settings, noindex and the limit of the evidence.
-- [ ] 2.3 Drive "URL without a Page" and "Redirect with HTML" at seams 1 and 3. Start with the missing query, then check all four rows and the changed redirect row. Prove an initially green guard by dropping Page presence from the result and restore it.
-- [ ] 2.4 Drive "Missing child and complete comparison" and "Source and retest" at seam 1. Check each failure separately before adding the worked values and remaining source and retest guidance. Verify the source digests, notices and all three installed examples.
+- [ ] 2.3 Drive "URL without a Page", "Redirect with HTML" and "CLI limit exposes incomplete results" at seams 1 and 3. Start with the missing query, then check all four rows and the changed redirect row. On one larger Crawl verify that all three installed queries report `truncated=true` at `--limit 100`. Prove initially green guards by removing Page presence or adding SQL `LIMIT 100` one at a time, restoring each query after the failure.
+- [ ] 2.4 Drive "Missing child and complete comparison", "Distinct escaped paths" and "Source and retest" at seam 1. Check each failure separately before adding the worked values and remaining source and retest guidance. Show how XML `&amp;` becomes `&` while `/a%2Fb` stays distinct from `/a/b`. Verify the source digests, notices and all three installed examples.
 - [ ] 2.5 Review the group's commits for Standards and Spec at seams 1 and 3. Check that missing evidence stays unknown, retain all existing recipe assertions and refactor only with green tests. Follow [the check schedule](../../../CONTRIBUTING.md#checks).
 
 ## 3. Navigation and distribution

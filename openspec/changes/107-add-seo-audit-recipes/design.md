@@ -54,8 +54,13 @@ and handle all site text as untrusted data.
   `has_page` from `pages.url_id`. An inner join would lose skips and
   non-HTML responses. A bare HTTP status cannot establish that a Page
   exists. Compare all supplied child maps with the owner's list in both
-  directions and recheck when an unavailable map arrives. Neither the
-  query nor the example fetches URLs from the supplied data.
+  directions and recheck when an unavailable map arrives. Keep the original
+  entries. Read XML character data once (`&amp;` becomes `&`) and compare
+  the resulting URL strings exactly. Decoding `%2F` would turn a character
+  in a path segment into a separator and merge two targets. When matching
+  against `urls.url`, report matches that rely on the Crawl's
+  [normalisation](../../../docs/crawling.md#normalisation) or parameter
+  removal separately. Leave the supplied URLs unfetched.
 
 ### Verify what is installed
 
@@ -67,6 +72,11 @@ every fenced SQL block and compare each query with independent, non-empty
 literal rows, including full fixture URLs. A successful exit alone would
 miss an empty join. Vary only the response body and content type for the
 redirect example and only the robots.txt override for the access example.
+
+Use a single larger Crawl for all three row limit checks. It yields 103
+source and target pairs, 101 disallowed URLs and 104 Internal URLs.
+With `--limit 100` each result must reveal that more rows exist. Adding
+`LIMIT 100` to the SQL hides the extra rows even on this completed Crawl.
 
 At seam 8 compare both project installations from a wheel with temporary
 output from the same revision. A check against the repository copy during
