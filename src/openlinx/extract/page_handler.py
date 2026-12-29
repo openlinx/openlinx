@@ -28,7 +28,7 @@ _NEXT = frozenset({"next"})
 _PREVIOUS = frozenset({"prev", "previous"})
 
 
-def page_rows(result: UrlResult) -> Iterable[PageRow]:
+def page_rows(result: UrlResult, *, rc1_http: bool = False) -> Iterable[PageRow]:
     page = _page_response(result)
     if page is None:
         return ()
@@ -38,7 +38,7 @@ def page_rows(result: UrlResult) -> Iterable[PageRow]:
     url_path, url_query = path_and_query(address)
     robots = _robots_columns(result, response.directives)
     canonical = _canonical_columns(result)
-    redirect = _redirect(result, data)
+    redirect = _redirect(result, data, rc1_http=rc1_http)
     reason = _non_indexable_reason(result, response.status_code, robots, redirect, canonical)
     return (
         PageRow(
@@ -123,9 +123,14 @@ class _OutlinkColumns(TypedDict, total=False):
     unique_external_outlinks: int
 
 
-def _redirect(result: UrlResult, data: PageData | None) -> _RedirectColumns:
+def _redirect(result: UrlResult, data: PageData | None, *, rc1_http: bool) -> _RedirectColumns:
     response = result.response
-    if response is not None and 300 <= response.status_code < 400:
+    # Keep the original interpretation throughout a resumed RC1 or pre-Health Crawl.
+    if (
+        response is not None
+        and 300 <= response.status_code < 400
+        and (rc1_http or response.status_code != 304)
+    ):
         return {"redirect_url": response.redirect_target, "redirect_type": "http_redirect"}
     # Discovery reads the Refresh header of a 2xx response and a prepared Page's meta refresh;
     # a refresh of the Page itself, as a live page reloads, is no redirect.
@@ -157,7 +162,7 @@ def _non_indexable_reason(
     # that was fetched anyway, under --ignore-robots.
     if result.blocked_by_robots_txt:
         return "blocked_by_robots_txt"
-    if 300 <= status_code < 400:
+    if redirect["redirect_type"] == "http_redirect":
         return "redirected"
     # A bot-block code such as 999 withholds the Page from crawlers as a 4xx does.
     if 400 <= status_code < 500 or status_code >= 600:

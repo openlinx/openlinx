@@ -248,6 +248,29 @@ def test_error_page_keeps_response_data(
     ) == [(404, None)]
 
 
+def test_not_modified_with_a_stray_location(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    server = fixture_site(
+        Site(
+            routes={
+                "/cached": Status(304, content_type="text/html", headers=[("Location", "/wrong")]),
+                "/wrong": Page(body="<title>Unexpected destination</title>"),
+            }
+        )
+    )
+
+    file = crawl_result(server.url("/cached")).crawl_file
+
+    assert query(
+        file,
+        "SELECT u.status_code, u.redirect_location, u.redirect_url_id, p.redirect_type, "
+        "p.redirect_url FROM urls u JOIN pages p ON p.url_id = u.id WHERE u.url = ?",
+        [server.url("/cached")],
+    ) == [(304, "/wrong", None, None, None)]
+    assert [request.path for request in server.requests if request.path == "/wrong"] == []
+
+
 def test_http_redirect_with_an_html_body(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:

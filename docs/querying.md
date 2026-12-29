@@ -39,6 +39,14 @@ the lookup. The default output is JSON. Use `--format table` for a table.
 | `html_stored` | Always `false` in this version. |
 | `headers` | Present with `--headers`. The list preserves the order, spelling and repeated entries of the recorded response headers. Cookie values are redacted. |
 
+Check `columns.status_code` even if `columns.indexability` is `indexable` or
+a separate reason such as `noindex` applies. For example, run
+`linx page https://example.com/part --headers`. A 206 with a `Content-Range`
+of `bytes 0-26/1362` reports just the first 27 bytes. A missing range header
+does not establish that the document was complete. A 204 or 205 has no
+content and a 304 has no body. See [Indexability](page-data.md#indexability)
+for the order of exclusions.
+
 `url_not_found` (exit 4) includes up to five suggested Page addresses in
 `details.suggestions`. `headers_not_stored` (exit 4) means the selected Page has
 no recorded response headers.

@@ -60,7 +60,7 @@ def _hooks(area: ContentArea, *, rc1_http: bool = False) -> Hooks:
     return Hooks(
         extractors=(page_data_extractor(area), PAGE_LINKS),
         handlers=(
-            handler("pages", page_rows, write_pages),
+            handler("pages", partial(page_rows, rc1_http=rc1_http), write_pages),
             handler("cookies", cookie_rows, write_cookies),
             handler("links", link_rows, write_links),
             handler("response_headers", _response_headers, write_response_headers),

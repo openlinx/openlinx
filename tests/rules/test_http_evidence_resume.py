@@ -141,13 +141,16 @@ def test_previous_classification_survives_continue(resumed_rc1: Path) -> None:
     ) == [(304, "http_redirect", "redirected")]
 
 
-@pytest.mark.parametrize(("changed", "titles"), [(False, 3), (True, 1)])
-def test_changing_a_disabled_query_changes_the_title_check(
+@pytest.mark.parametrize(
+    ("changed", "titles", "redirect"), [(False, 3, "http_redirect"), (True, 1, None)]
+)
+def test_a_disabled_query_participates_in_recognition(
     temp_workspace: TempWorkspace,
     fixture_site: StartSite,
     *,
     changed: bool,
     titles: int,
+    redirect: str | None,
 ) -> None:
     site = fixture_site(Site({"/c-cached": Status(304, content_type="text/html")}))
     file = temp_workspace.root / "disabled.sqlite"
@@ -174,11 +177,11 @@ def test_changing_a_disabled_query_changes_the_title_check(
     ) == [("title-missing", titles)]
     assert query(
         file,
-        "SELECT status_code FROM pages WHERE url_path = '/c-cached'",
-    ) == [(304,)]
+        "SELECT status_code, redirect_type FROM pages WHERE url_path = '/c-cached'",
+    ) == [(304, redirect)]
 
 
-def test_current_health_after_resume_with_a_disabled_rule(
+def test_current_classification_survives_continue_with_a_disabled_rule(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
     (temp_workspace.root / "openlinx.toml").write_text(
@@ -206,4 +209,8 @@ def test_current_health_after_resume_with_a_disabled_rule(
         file,
         "SELECT health_internal_page_count, health_affected_page_count, health_score FROM crawl",
     ) == [(4, 1, 75)]
-    assert query(file, "SELECT status_code FROM pages WHERE url_path = '/c-cached'") == [(304,)]
+    assert query(
+        file,
+        """SELECT status_code, redirect_type, indexability_status FROM pages
+           WHERE url_path = '/c-cached'""",
+    ) == [(304, None, None)]

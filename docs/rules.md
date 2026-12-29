@@ -223,6 +223,13 @@ Non-Indexable. For a target Page, the Rule reads the stored Indexability and use
 Indexability Status as `target_reason`. The possible reasons are `blocked_by_robots_txt`,
 `redirected`, `client_error`, `server_error`, `noindex` and `canonicalised`.
 
+A 204, 205, 206 or 304 alone gives no Issue for the source. A target Page
+with an independent exclusion still counts. For example, an HTML 304 with
+`X-Robots-Tag: noindex` gives the source `target_reason` `noindex`. The
+target has `urls.parsed` 0, so the `noindex` Rule itself reports no Issue on
+that target. A robots.txt block takes priority over the header. See
+[Page Indexability](page-data.md#indexability).
+
 For a target without a Page, the Rule uses the first applicable reason in this order.
 
 1. `blocked_by_robots_txt` applies when the Crawl records a robots.txt prohibition, including
@@ -444,7 +451,9 @@ Health fields is refused before Continue writes to it or sends an HTTP request.
 
 `linx rules list` and `linx rules show` describe the installed catalogue.
 `linx issues` uses the selected Crawl. Resume preserves the HTTP checks of a
-recognised 0.1.0rc1 Crawl or pre-Health preview. Start a fresh Crawl to apply
+recognised 0.1.0rc1 Crawl or pre-Health preview. Those Crawls still classify
+an HTML 304 as an HTTP redirect, even on a Page first fetched during Resume.
+Start a fresh Crawl to apply
 the updated document and redirect checks to every URL.
 
 For the [four HTML responses](#which-responses-can-support-a-page-check) with

@@ -322,7 +322,7 @@ def test_pre_health_preview_keeps_the_placeholder_results(
 
 
 @pytest.mark.parametrize("journal", ["wal", "delete"])
-def test_changed_preview_sql_selects_the_current_rule(
+def test_a_mixed_preview_cannot_supply_a_query(
     temp_workspace: TempWorkspace, fixture_site: StartSite, journal: str
 ) -> None:
     selected, server = _preview_copy(
@@ -340,7 +340,7 @@ def test_changed_preview_sql_selects_the_current_rule(
     assert query(file, "SELECT url_id FROM affected_urls WHERE rule_id = 'internal-3xx'") == []
     assert query(
         file,
-        """SELECT pages.status_code FROM pages JOIN urls ON urls.id = url_id
+        """SELECT pages.status_code, redirect_type FROM pages JOIN urls ON urls.id = url_id
            WHERE url = ?""",
         (server.url(_NEXT),),
-    ) == [(304,)]
+    ) == [(304, None)]

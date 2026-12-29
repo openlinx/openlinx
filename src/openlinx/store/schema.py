@@ -731,8 +731,8 @@ pages = public_table(
         "indexability",
         Text,
         nullable=False,
-        comment="Whether a search engine may index the Page, by the first reason in the "
-        "Indexability order that applies.",
+        comment="Indexable means no exclusion was observed. It does not guarantee a complete "
+        "document. HTTP 204 and 205 have no content, 206 is partial and 304 has no body.",
         info={"values": literal_values(Indexability)},
     ),
     Column(
@@ -773,8 +773,8 @@ pages = public_table(
     Column(
         "redirect_type",
         Text,
-        comment="How the Page redirects; http_redirect for every 3xx response, even when "
-        "redirect_url is NULL; NULL when it does not redirect. "
+        comment="How the Page redirects. A 3xx response except 304 gives http_redirect, even when "
+        "redirect_url is NULL. NULL when the Page does not redirect. "
         "javascript_redirect is filled from v1.1.",
         info={"values": literal_values(RedirectType)},
     ),
