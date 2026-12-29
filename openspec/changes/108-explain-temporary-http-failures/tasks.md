@@ -41,7 +41,7 @@ group's commits and refactor only with green checks.
 - [ ] 3.7 Drive "Windows path and console" at seam 1 using a native subprocess. Check the path with spaces, UTF-8 output and LF. Leave native evidence pending until Windows runs it.
 - [x] 3.8 Drive "The installed Skill explains the offline Command" at seams 1 and 8. Install in a temporary project and verify both generated references. Leave the released copy in `skills/openlinx/` unchanged.
 - [x] 3.9 Document the Command in `docs/cli.md` and update the test map in `docs/testing.md`. Execute both examples on the fixture at seam 1 and compare with discovery.
-- [ ] 3.10 Review the group's commits for Standards and Spec. Check existing query Commands, paging, platform results and generated references. Recheck affected cases after any fix.
+- [x] 3.10 Review the group's commits for Standards and Spec. Check existing query Commands, paging, platform results and generated references. Recheck affected cases after any fix.
 
 ## 4. Give conditional advice and verify the retest
 
