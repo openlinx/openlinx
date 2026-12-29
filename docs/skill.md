@@ -8,7 +8,7 @@ bundled references the agent can read as needed. New SEO topics follow
 [the same design](adr/0007-one-openlinx-skill.md). The Skill generated
 from this checkout can [investigate a saved Crawl](#investigate-a-saved-crawl).
 These three [audit recipes](../ROADMAP.md#seo-guidance-in-the-skill) are
-unreleased. The pinned archive and the release candidate predate them.
+in development. The pinned archive and `v0.1.0rc1` predate them.
 
 ## Install in a new project
 
@@ -142,13 +142,23 @@ URL request budget can be reached before that many Pages are stored.
 
 ## Investigate a saved Crawl
 
+**Development preview.** The Skill bundled with `v0.1.0rc1` lacks the three
+recipes below. To read them without replacing your installed Skill, run this
+from the root of a checkout that includes the [pilot](../openspec/changes/107-add-seo-audit-recipes/proposal.md).
+Replace `PREVIEW_DIR` with a new directory outside the Skill search paths.
+
+```sh
+uv run --locked python scripts/generate_skill.py PREVIEW_DIR
+```
+
+Open `PREVIEW_DIR/references/recipes.md` or point your agent to that file.
 Give your agent the Workspace, Crawl ID, entrance URL, a dated list of
 expected URLs and the XML sitemap files you have. For example, suppose a
 shop lists `/boots` and `/new` as its two product URLs. Ask your agent
 from the project directory.
 
 > Why can't I find both products in Crawl `CRAWL_ID`? Start at `/`.
-> Use the OpenLinx Skill, the saved Crawl and the files I supplied.
+> Use the recipes I supplied, the saved Crawl and the local files.
 > Check the Links, robots.txt and sitemap coverage. Work offline.
 > Tell me what you can establish, what is missing and how to retest.
 
@@ -177,7 +187,7 @@ missing URLs. Here is how to read the example.
   Without a Crawl observation, the HTTP status of `/new` remains unknown.
 
 The [source inventory](skill-sources.md) records the guides behind these
-examples. The installed Skill contains all three recipes.
+examples.
 
 ## Run the Commands yourself
 
