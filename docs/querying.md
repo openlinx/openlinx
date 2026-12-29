@@ -315,6 +315,42 @@ leave stdout empty and report the count on [stderr](cli.md#cursors).
 The `--type`, `--priority` and `--category`
 filters apply to [`linx issues` without a Rule ID](#list-issues).
 
+## Compare two saved Crawls
+
+The [Crawl Diff service](../src/openlinx/services/crawl_diff.py) is an internal
+Python interface. Pass explicit paths to two distinct Crawls, even outside
+a Workspace. Order them as baseline and candidate, regardless of date.
+A renamed copy or the same Crawl after Resume still has the same id.
+
+```python
+from pathlib import Path
+
+from openlinx.services.crawl_diff import CrawlDiffRequest, crawl_diff
+
+expected = ("https://example.org/p",)
+result = crawl_diff(CrawlDiffRequest(Path("a.sqlite"), Path("b.sqlite"), expected))
+```
+
+Use a nonempty list of absolute HTTP or HTTPS URLs without userinfo or
+fragments. The result gives both ids and Crawl States, then one row per
+distinct exact URL in binary order. Case, escapes, ports, slashes and query
+strings matter. A canonical or parameter setting cannot merge two keys.
+
+For each side, check `coverage` in this order.
+
+1. `absent` means the URL has no row. `outside_scope` covers External URLs
+   and URLs outside Scope.
+2. `queued`, `skipped` and `error` retain the fetch outcome. Check `skip_reason`
+   on a skip. `no_response` covers any other missing fetch or status code.
+3. `other_status` means the status differs from 200. A 200 with a missing
+   Page, unsuccessful parse or truncated body gives `incomplete_page`.
+4. `measured` means a complete, parsed Page with a 200.
+
+A 200 followed by a 206 gives `http="changed"` and candidate coverage
+`other_status`. Two equal codes give `same`. A missing code gives `unknown`.
+The service reads one snapshot per file without making requests or changing
+the data. The snapshots may represent different times.
+
 ## Read-only SQL
 
 Use `linx sql` to read one snapshot of a Crawl. Run `linx schema` to list tables

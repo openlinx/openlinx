@@ -10,12 +10,12 @@ only the documented boundaries. Keep related documentation in the same
 outcome. Follow the [focused checks](../../../CONTRIBUTING.md#checks)
 for each commit and affected consumers. CI runs the full suite on PRs.
 
-- [ ] 1.1 Drive "Reverse the file order" and "A partial response still changes the HTTP result" at seam 2 with inputs from seams 3+6. Introduce the service, share the Store's explicit path selection and pin both reads. Verify the ordered ids, states and 200 → 206 result. Run the existing selection and reading tests.
-- [ ] 1.2 Drive "Exact keys survive validation" and "Missing on both sides" at seam 2. Join by exact URL and check the ordered distinct rows, including keys without a match.
-- [ ] 1.3 Drive "A skipped URL has a cause", "Coverage takes precedence over fetch state", "No response code", and "Incomplete evidence on a 200" at seam 2. Read the stored fields and check coverage precedence, nullable codes, skip reason and independent HTTP result.
-- [ ] 1.4 Drive "Copies of one Crawl before and after Resume", "Empty inventory", and "Reject ambiguous input without disclosure" at seam 2. Check both a repeated path and a renamed copy. Verify the error code, no partial result and no reflected marker.
-- [ ] 1.5 Drive "Read-only offline Crawl Diff" at seams 2 and 3+6. Compare explicit paths outside a Workspace. Check the request log, input bytes and returned fields.
-- [ ] 1.6 Document the service inputs and coverage in `docs/querying.md`. Add the test modules to `docs/testing.md` and check the example against the seam 2 results.
+- [x] 1.1 Drive "Reverse the file order" and "A partial response still changes the HTTP result" at seam 2 with inputs from seams 3+6. Introduce the service, share the Store's explicit path selection and pin both reads. Verify the ordered ids, states and 200 → 206 result. Run the existing selection and reading tests.
+- [x] 1.2 Drive "Exact keys survive validation" and "Missing on both sides" at seam 2. Join by exact URL and check the ordered distinct rows, including keys without a match.
+- [x] 1.3 Drive "A skipped URL has a cause", "Coverage takes precedence over fetch state", "No response code", and "Incomplete evidence on a 200" at seam 2. Read the stored fields and check coverage precedence, nullable codes, skip reason and independent HTTP result.
+- [x] 1.4 Drive "Copies of one Crawl before and after Resume", "Empty inventory", and "Reject ambiguous input without disclosure" at seam 2. Check both a repeated path and a renamed copy. Verify the error code, no partial result and no reflected marker.
+- [x] 1.5 Drive "Read-only offline Crawl Diff" at seams 2 and 3+6. Compare explicit paths outside a Workspace. Check the request log, input bytes and returned fields.
+- [x] 1.6 Document the service inputs and coverage in `docs/querying.md`. Add the test modules to `docs/testing.md` and check the example against the seam 2 results.
 - [ ] 1.7 Review this group's commits for Standards and Spec. Check file identity, Store errors, exact keys and existing selection consumers. Refactor with green checks.
 
 ## 2. Distinguish an observed change from a missing Page

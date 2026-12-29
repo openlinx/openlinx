@@ -39,19 +39,22 @@ def resolve_crawl(
     return selected
 
 
+def select_path(path: Path) -> CrawlFile:
+    # Checked first: a read-only open of a missing file fails like a broken one.
+    if not _is_crawl_file(path):
+        raise OpenLinxError(
+            CRAWL_NOT_FOUND,
+            f"No crawl file exists at {path}.",
+            hint=f"Check the path, or leave out --crawl to read the {LATEST} Crawl.",
+            details={"file": str(path)},
+        )
+    # Copied and renamed files are allowed: the row, not the name, says which Crawl it is.
+    return replace(_selected(path)[0], by_path=True)
+
+
 def _resolve(reference: str, workspace: Workspace, cwd: Path) -> CrawlFile:
     if _is_path(reference):
-        path = cwd / reference
-        # Checked first: a read-only open of a missing file fails like a broken one.
-        if not _is_crawl_file(path):
-            raise OpenLinxError(
-                CRAWL_NOT_FOUND,
-                f"No crawl file exists at {path}.",
-                hint=f"Check the path, or leave out --crawl to read the {LATEST} Crawl.",
-                details={"file": str(path)},
-            )
-        # Copied and renamed files are allowed: the row, not the name, says which Crawl it is.
-        return replace(_selected(path)[0], by_path=True)
+        return select_path(cwd / reference)
     if reference == LATEST:
         return _latest(workspace)
     if is_crawl_id(reference):
