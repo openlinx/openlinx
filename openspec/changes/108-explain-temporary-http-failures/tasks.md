@@ -45,10 +45,10 @@ group's commits and refactor only with green checks.
 
 ## 4. Give conditional advice and verify the retest
 
-- [ ] 4.1 Drive "Four conditional instructions" at seams 1 and 6. Update only the four catalogue messages. Check each condition precedes the general remedy and the saved guidance agrees with the catalogue.
-- [ ] 4.2 Drive "Recorded instructions are preserved" at seams 1, 3 and 6. Check a stopped Crawl's saved text before and after the reads and Resume.
-- [ ] 4.3 Drive "Two targets recover and a third stays unavailable" at seams 1 and 3. Compare the two ordered lists using explicit Crawl selection.
-- [ ] 4.4 Drive "Recovery removes four specific matches" and "An image URL returns HTML" at seams 3 and 6. Verify unchanged sources, the four exact pairs and the image Link with its observed media type.
-- [ ] 4.5 Drive "Independent outcomes survive recovery" at seams 3 and 6. Check the independent matches and run the existing reproducing SQL and Health Score guards.
-- [ ] 4.6 Document the retest in `docs/rules.md`. Check the example against both Crawls and explain the External URL, stopped Crawl and HTML image limits.
+- [x] 4.1 Drive "Four conditional instructions" at seams 1 and 6. Update only the four catalogue messages. Check each condition precedes the general remedy and the saved guidance agrees with the catalogue.
+- [x] 4.2 Drive "Recorded instructions are preserved" at seams 1, 3 and 6. Check a stopped Crawl's saved text before and after the reads and Resume.
+- [x] 4.3 Drive "Two targets recover and a third stays unavailable" at seams 1 and 3. Compare the two ordered lists using explicit Crawl selection.
+- [x] 4.4 Drive "Recovery removes four specific matches" and "An image URL returns HTML" at seams 3 and 6. Verify unchanged sources, the four exact pairs and the image Link with its observed media type.
+- [x] 4.5 Drive "Independent outcomes survive recovery" at seams 3 and 6. Check the independent matches and run the existing reproducing SQL and Health Score guards.
+- [x] 4.6 Document the retest in `docs/rules.md`. Check the example against both Crawls and explain the External URL, stopped Crawl and HTML image limits.
 - [ ] 4.7 Review the group's commits for Standards and Spec. Run `scripts/scenario_coverage.py` for both delta specs per `docs/testing.md`, require one collected test per scenario and distinguish collection from native results. Run strict OpenSpec validation and recheck affected cases after any fix.

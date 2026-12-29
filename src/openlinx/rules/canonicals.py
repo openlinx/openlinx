@@ -1,5 +1,6 @@
 """Declare the Rules for Page canonicals."""
 
+from openlinx.rules.guidance import HTTP_RECHECK
 from openlinx.rules.model import Rule
 
 CANONICAL_MISSING = Rule(
@@ -51,7 +52,11 @@ CANONICAL_TO_NON_INDEXABLE = Rule(
     applies_to="internal_pages",
     description="A Page declares a Non-Indexable canonical URL.",
     why_it_matters="Search engines cannot index that URL as the preferred version of the Page.",
-    how_to_fix="Point the canonical declaration directly to the preferred, Indexable URL.",
+    how_to_fix=(
+        "On 429 or 503, verify the canonical target before changing the declaration. "
+        f"{HTTP_RECHECK} "
+        "Point the canonical declaration directly to the preferred, Indexable URL."
+    ),
     reproduce_sql="""\
 WITH canonical_targets AS (
     SELECT source_page.url_id, source_page.canonical_url,

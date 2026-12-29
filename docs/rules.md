@@ -58,6 +58,50 @@ In the same read snapshot as the Issues reader, the default source is the materi
 source as `affected`, with columns `url_id` and `rule_id`. An empty Segment has zero counts
 and a NULL score.
 
+## Retest a 429 or 503 before editing a Page
+
+Use [`linx http-rechecks`](querying.md#find-http-responses-to-recheck) to trace a
+saved response to its source Pages. Reduce the request rate after a 429. For
+a 503, check availability, maintenance and server logs. A 503 alone does
+not establish rate limiting. Respect applicable Retry-After instructions
+and the site's load limits before making a fresh Crawl.
+
+Compare two completed Crawls with the same Seed, Scope, Rule settings and
+source declarations. In this example both have retries disabled. The two
+Commands only read the saved files.
+
+```sh
+linx http-rechecks --crawl ./before.sqlite --fields url,status_code
+linx http-rechecks --crawl ./after.sqlite --fields url,status_code
+```
+
+The first list contains `/busy.png` (429), `/fail` (503) and `/limit` (429).
+Only `/fail` (503) remains in the second. Check what the second Crawl
+actually received, including the media type of the image.
+
+```sh
+linx sql --crawl ./after.sqlite \
+  "SELECT u.url, u.status_code, u.content_type, p.indexability
+   FROM urls AS u LEFT JOIN pages AS p ON p.url_id = u.id ORDER BY u.url"
+```
+
+| Unchanged source | Second response | Rule matches that disappear |
+|---|---|---|
+| `/` embeds `/busy.png` | 200, `image/png` | `internal-4xx` and `image-broken` on `/busy.png` |
+| `/to-limit` declares `/limit` as canonical | 200, Indexable HTML | `internal-4xx` on `/limit` and `canonical-to-non-indexable` on `/to-limit` |
+
+The `canonicalised` match on `/to-limit` remains. Investigate the persistent
+503 separately. A 404 for another image, a 410 and a canonical pointing to
+a noindex Page still need their own checks.
+
+- A 200 HTML sign-in Page can clear `image-broken`. Verify the intended image.
+- A checked External URL can trigger `image-broken`. The recheck list covers
+  only Internal URLs. Check `linx issues image-broken --crawl ./after.sqlite`.
+- A stopped Crawl can leave URLs queued. Resume can add source Pages without
+  another request to the target. Check the [request time](querying.md#check-the-request-time-and-rule-settings)
+  and the actual response. Reading or resuming a Crawl preserves its saved
+  Rule guidance, which can differ from `linx rules show`.
+
 ## Rules evaluated by a Crawl
 
 The response-code Rules belong to `response_codes`, and the `http-url` Rule belongs to

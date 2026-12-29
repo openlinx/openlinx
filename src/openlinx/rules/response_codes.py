@@ -1,5 +1,6 @@
 """Declare the response-code Rules over Internal URLs."""
 
+from openlinx.rules.guidance import HTTP_RECHECK
 from openlinx.rules.model import Rule, Threshold
 
 INTERNAL_4XX = Rule(
@@ -14,8 +15,11 @@ INTERNAL_4XX = Rule(
         "content, and the Links that point to it lead nowhere."
     ),
     how_to_fix=(
-        "Restore the content, redirect the URL with a 301 to the closest equivalent Page, or "
-        "change the Links that point to it. Answer 410 only for content that is gone for good."
+        "On 429, reduce the request rate and verify the target before removing Links or "
+        "redirecting the URL. "
+        f"{HTTP_RECHECK} "
+        "For confirmed missing content, restore it, redirect the URL with a 301 to the closest "
+        "equivalent Page or update the Links. Return 410 only for permanently retired content."
     ),
     reproduce_sql="""\
 SELECT id AS url_id, json_object('status_code', status_code) AS detail
@@ -36,8 +40,11 @@ INTERNAL_5XX = Rule(
         "answers with server errors more slowly, and drop URLs that keep failing from their index."
     ),
     how_to_fix=(
-        "Find the failure in the server's error log for the URL, fix it, then request the URL "
-        "again. A 503 during maintenance should carry a Retry-After header."
+        "On 503, check service availability, maintenance and server logs. "
+        "A 503 alone does not establish rate limiting. "
+        f"{HTTP_RECHECK} "
+        "Fix the underlying server error and verify the response. During maintenance, "
+        "send a Retry-After header with the 503 response."
     ),
     reproduce_sql="""\
 SELECT id AS url_id, json_object('status_code', status_code) AS detail
