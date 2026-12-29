@@ -194,6 +194,16 @@ Verify their execution on Windows in the next CI run.
 uv run pytest --no-cov tests/rules/test_http_evidence_rc1.py::test_previous_final_pass_stays_readable tests/cli/test_encoding.py::test_page_json_on_windows
 ```
 
+The [Crawl Diff service](querying.md#compare-two-saved-crawls) compares two
+explicit crawl files against a caller's list of URLs. It preserves coverage
+and reports changes to `noindex`, declared canonicals, Content Area hashes
+and Exact Duplicate membership separately. The service is available to
+Python callers. A CLI and a pass or fail policy are separate work.
+
+The [111 checklist](../openspec/changes/111-compare-crawl-evidence/tasks.md)
+covers the 70 scenarios. Both reader-release checks passed locally on
+Linux. Task 4.10 requires confirmation on native Windows in CI.
+
 ## Historical checkpoints
 
 ### Integration review on 28 December 2026
