@@ -1,13 +1,14 @@
 """Read the recorded observations for a Crawl Diff from an open Store snapshot."""
 
+import json
 from dataclasses import dataclass
 from itertools import batched
 from typing import Literal
 
-from sqlalchemy import Connection, RowMapping, select
+from sqlalchemy import Connection, RowMapping, func, select
 
 from openlinx.store.records import SkipReason
-from openlinx.store.schema import pages, urls
+from openlinx.store.schema import affected_urls, pages, rules, urls
 
 type Coverage = Literal[
     "absent",
@@ -27,6 +28,34 @@ class Observation:
     coverage: Coverage
     status_code: int | None = None
     skip_reason: SkipReason | None = None
+    meta_robots_noindex: int | None = None
+    x_robots_tag_noindex: int | None = None
+    noindex_hits: int = 0
+    canonical_count: int | None = None
+    canonical_url: str | None = None
+    content_hash: str | None = None
+
+
+@dataclass(frozen=True)
+class SavedRule:
+    applies_to: str
+    thresholds: str
+    reproduce_sql: str
+
+
+def saved_rule(connection: Connection, rule_id: str) -> SavedRule | None:
+    statement = select(rules.c.applies_to, rules.c.thresholds, rules.c.reproduce_sql).where(
+        rules.c.id == rule_id, rules.c.enabled == 1
+    )
+    row = connection.execute(statement).one_or_none()
+    if row is None:
+        return None
+    # Compare typed values. Python equality alone equates true, 1 and 1.0.
+    try:
+        thresholds = json.dumps(json.loads(row.thresholds), sort_keys=True)
+    except (ValueError, TypeError, RecursionError):
+        thresholds = row.thresholds
+    return SavedRule(row.applies_to, thresholds, row.reproduce_sql)
 
 
 def _coverage(row: RowMapping) -> Coverage:
@@ -63,6 +92,16 @@ _RESPONSES = select(
     urls.c.parse_error,
     urls.c.body_truncated,
     pages.c.url_id,
+    pages.c.canonical_count,
+    pages.c.canonical_url,
+    pages.c.content_hash,
+    pages.c.meta_robots_noindex,
+    pages.c.x_robots_tag_noindex,
+    select(func.count())
+    .select_from(affected_urls)
+    .where(affected_urls.c.rule_id == "noindex", affected_urls.c.url_id == urls.c.id)
+    .scalar_subquery()
+    .label("noindex_hits"),
 ).outerjoin(pages, pages.c.url_id == urls.c.id)
 
 
@@ -75,5 +114,11 @@ def observations(connection: Connection, keys: tuple[str, ...]) -> dict[str, Obs
                 coverage=_coverage(row),
                 status_code=row["status_code"],
                 skip_reason=row["skip_reason"],
+                meta_robots_noindex=row["meta_robots_noindex"],
+                x_robots_tag_noindex=row["x_robots_tag_noindex"],
+                noindex_hits=row["noindex_hits"],
+                canonical_count=row["canonical_count"],
+                canonical_url=row["canonical_url"],
+                content_hash=row["content_hash"],
             )
     return found

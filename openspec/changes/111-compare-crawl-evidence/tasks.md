@@ -16,18 +16,18 @@ for each commit and affected consumers. CI runs the full suite on PRs.
 - [x] 1.4 Drive "Copies of one Crawl before and after Resume", "Empty inventory", and "Reject ambiguous input without disclosure" at seam 2. Check both a repeated path and a renamed copy. Verify the error code, no partial result and no reflected marker.
 - [x] 1.5 Drive "Read-only offline Crawl Diff" at seams 2 and 3+6. Compare explicit paths outside a Workspace. Check the request log, input bytes and returned fields.
 - [x] 1.6 Document the service inputs and coverage in `docs/querying.md`. Add the test modules to `docs/testing.md` and check the example against the seam 2 results.
-- [ ] 1.7 Review this group's commits for Standards and Spec. Check file identity, Store errors, exact keys and existing selection consumers. Refactor with green checks.
+- [x] 1.7 Review this group's commits for Standards and Spec. Check file identity, Store errors, exact keys and existing selection consumers. Refactor with green checks.
 
 ## 2. Distinguish an observed change from a missing Page
 
-- [ ] 2.1 Drive "Equal counts hide a moved directive" and "Missing evidence and a confirmed addition coexist" at seam 2 with real Crawls from seams 3+6. Read the saved pass and directive flags. Check all five counts as well as the ordered results.
-- [ ] 2.2 Drive "A partial response cannot clear a directive", "HTML becomes a PDF", and "A media type change hides a saved Issue" at seams 3+6 and 2. Verify responses, Page presence and saved hits before checking zero confirmed removals.
-- [ ] 2.3 Drive "A changed canonical with unchanged text", "Missing and conflicting declarations", and "No text was measured" at seam 2. Check canonical pairs, the measured null target and independent hash results.
-- [ ] 2.4 Drive "No directive measurement", "A reduced export drops a match", and "A stale match survives the flags" at seam 2. Check each prepared flag and hit count at seam 6 on separate fixture copies. Verify null qualification and independent canonical evidence.
-- [ ] 2.5 Drive "A disabled Rule cannot demonstrate removal", "Different Rule implementation under the same id", and "Matching unrecognised definitions" at seam 2. Qualify definitions as data and assert each reason, including a stored statement that could not execute.
-- [ ] 2.6 Drive "The measured origin switches between Crawls" at seams 3+6 and 2. Verify the two ports and undiscovered leaves, then the four coverage values and five counts.
-- [ ] 2.7 Drive "One committed view throughout a read" at seam 2. Interleave a Writer commit between batches in WAL as in [D6](design.md#d6-exercise-real-saved-crawls-through-existing-seams). Verify the three pending URLs and the next call's 103 measurements.
-- [ ] 2.8 Add the moved directive and media type examples to `docs/querying.md`. Check each outcome against the seam 2 tests and update the test map.
+- [x] 2.1 Drive "Equal counts hide a moved directive" and "Missing evidence and a confirmed addition coexist" at seam 2 with real Crawls from seams 3+6. Read the saved pass and directive flags. Check all five counts as well as the ordered results.
+- [x] 2.2 Drive "A partial response cannot clear a directive", "HTML becomes a PDF", and "A media type change hides a saved Issue" at seams 3+6 and 2. Verify responses, Page presence and saved hits before checking zero confirmed removals.
+- [x] 2.3 Drive "A changed canonical with unchanged text", "Missing and conflicting declarations", and "No text was measured" at seam 2. Check canonical pairs, the measured null target and independent hash results.
+- [x] 2.4 Drive "No directive measurement", "A reduced export drops a match", and "A stale match survives the flags" at seam 2. Check each prepared flag and hit count at seam 6 on separate fixture copies. Verify null qualification and independent canonical evidence.
+- [x] 2.5 Drive "A disabled Rule cannot demonstrate removal", "Different Rule implementation under the same id", and "Matching unrecognised definitions" at seam 2. Qualify definitions as data and assert each reason, including a stored statement that could not execute.
+- [x] 2.6 Drive "The measured origin switches between Crawls" at seams 3+6 and 2. Verify the two ports and undiscovered leaves, then the four coverage values and five counts.
+- [x] 2.7 Drive "One committed view throughout a read" at seam 2. Interleave a Writer commit between batches in WAL as in [D6](design.md#d6-exercise-real-saved-crawls-through-existing-seams). Verify the three pending URLs and the next call's 103 measurements.
+- [x] 2.8 Add the moved directive and media type examples to `docs/querying.md`. Check each outcome against the seam 2 tests and update the test map.
 - [ ] 2.9 Review this group's commits for Standards and Spec. Check real inputs, pass evidence, snapshot boundaries and counts. Refactor with green checks.
 
 ## 3. Check how each measurement was made

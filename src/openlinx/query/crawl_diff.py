@@ -1,0 +1,135 @@
+"""Qualify saved Page observations independently in a Crawl Diff."""
+
+from dataclasses import dataclass
+from typing import Literal
+
+from openlinx.rules.directives import NOINDEX
+from openlinx.store.crawl_diff import Observation, SavedRule
+
+_NOINDEX = SavedRule(NOINDEX.applies_to, "{}", NOINDEX.reproduce_sql)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Measurement[T]:
+    baseline: T | None
+    candidate: T | None
+    result: Literal["same", "changed", "added", "removed", "unknown", "method_changed"]
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DiffRow:
+    url: str
+    baseline: Observation
+    candidate: Observation
+    http: Literal["same", "changed", "unknown"]
+    noindex: Measurement[bool]
+    canonical: Measurement[tuple[int, str | None]]
+    content_hash: Measurement[str]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Counts:
+    requested: int
+    measured_twice: int
+    added: int
+    removed: int
+    unresolved: int
+
+
+def counts(rows: tuple[DiffRow, ...]) -> Counts:
+    return Counts(
+        requested=len(rows),
+        measured_twice=sum(r.baseline.coverage == r.candidate.coverage == "measured" for r in rows),
+        added=sum(r.noindex.result == "added" for r in rows),
+        removed=sum(r.noindex.result == "removed" for r in rows),
+        unresolved=sum(r.noindex.result in ("unknown", "method_changed") for r in rows),
+    )
+
+
+def _canonical(side: Observation) -> tuple[int, str | None] | None:
+    if side.canonical_count is None:
+        return None
+    return side.canonical_count, side.canonical_url
+
+
+def _values[T](left: T | None, right: T | None, reason: str | None) -> Measurement[T]:
+    if reason:
+        return Measurement(baseline=left, candidate=right, result="unknown", reason=reason)
+    if left is None or right is None:
+        return Measurement(baseline=left, candidate=right, result="unknown", reason="unmeasured")
+    return Measurement(
+        baseline=left, candidate=right, result="same" if left == right else "changed"
+    )
+
+
+def _has_flags(side: Observation) -> bool:
+    return side.meta_robots_noindex in (0, 1) and side.x_robots_tag_noindex in (0, 1)
+
+
+def _membership(side: Observation, available: bool) -> bool | None:
+    if not available or side.coverage != "measured":
+        return None
+    expected = int(bool(side.meta_robots_noindex or side.x_robots_tag_noindex))
+    if not _has_flags(side) or side.noindex_hits != expected:
+        return None
+    return bool(side.noindex_hits)
+
+
+def _noindex(
+    a: Observation,
+    b: Observation,
+    passes: tuple[SavedRule | None, SavedRule | None],
+    reason: str | None,
+) -> Measurement[bool]:
+    left = _membership(a, passes[0] == _NOINDEX)
+    right = _membership(b, passes[1] == _NOINDEX)
+    if reason:
+        return Measurement(baseline=left, candidate=right, result="unknown", reason=reason)
+    if not all(passes):
+        reason = "rule_unavailable"
+    elif passes[0] != passes[1]:
+        reason = "rule_definition"
+    elif passes[0] != _NOINDEX or not _has_flags(a) or not _has_flags(b):
+        reason = "unmeasured"
+    elif left is None or right is None:
+        reason = "inconsistent"
+    if reason:
+        return Measurement(
+            baseline=left,
+            candidate=right,
+            result="method_changed" if reason == "rule_definition" else "unknown",
+            reason=reason,
+        )
+    return Measurement(
+        baseline=left,
+        candidate=right,
+        result="same" if left == right else "added" if right else "removed",
+    )
+
+
+def compare(
+    url: str,
+    a: Observation,
+    b: Observation,
+    passes: tuple[SavedRule | None, SavedRule | None],
+    *,
+    complete: bool,
+) -> DiffRow:
+    reason = None
+    if not complete:
+        reason = "incomplete_crawl"
+    elif a.coverage != "measured" or b.coverage != "measured":
+        reason = "coverage"
+    http: Literal["same", "changed", "unknown"] = "unknown"
+    if a.status_code is not None and b.status_code is not None:
+        http = "same" if a.status_code == b.status_code else "changed"
+    return DiffRow(
+        url=url,
+        baseline=a,
+        candidate=b,
+        http=http,
+        noindex=_noindex(a, b, passes, reason),
+        canonical=_values(_canonical(a), _canonical(b), reason),
+        content_hash=_values(a.content_hash, b.content_hash, reason),
+    )

@@ -351,6 +351,36 @@ A 200 followed by a 206 gives `http="changed"` and candidate coverage
 The service reads one snapshot per file without making requests or changing
 the data. The snapshots may represent different times.
 
+### Read the Page results independently
+
+A comparison needs two completed Crawls and two measured Pages. Check
+each result and its `reason` alongside the raw observations. For example,
+the declared canonical can change while the Content Area hash stays the
+same. The canonical measurement is the saved count and resolved target.
+Zero declarations and two conflicting ones can both have a null target.
+A missing count or hash gives `unmeasured` for that measurement.
+
+For `noindex`, inspect the saved flags and hit count. Both sides need
+a saved pass, an enabled Rule and a recognised definition. The service
+compares stored definitions as data and never executes their SQL. A lone
+hit requires at least one set flag. A missing hit with a set flag or a
+hit with both flags clear gives `inconsistent`. A missing flag gives
+`unmeasured`.
+
+Read `counts` as requested URLs, measured twice, confirmed additions,
+confirmed removals and unresolved `noindex` results.
+
+| Example | Observations in URL order | Counts |
+|---|---|---|
+| A has `noindex` on `/archive` and `/deny`. B has it on `/deny` and `/landing`. | `removed`, `same`, `added` | 3, 3, 1, 1, 0 |
+| Both responses at `/print` have status 200 and `X-Robots-Tag: noindex`. A is HTML and B is PDF. | HTTP `same`, B `incomplete_page`, `noindex` unknown due to `coverage` | 1, 0, 0, 0, 1 |
+
+A saved Issue can disappear when a media type changes. For example,
+two 205 responses can have the same header and only the HTML one a Page.
+Both have `other_status`. No removal is confirmed. An unfinished Crawl
+takes precedence over coverage and gives `incomplete_crawl`, even when
+it has saved hits.
+
 ## Read-only SQL
 
 Use `linx sql` to read one snapshot of a Crawl. Run `linx schema` to list tables

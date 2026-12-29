@@ -2,13 +2,13 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 from urllib.parse import urlsplit
 
 from openlinx.crawl.urls import InvalidUrl, normalize_url
 from openlinx.output.codes import INVALID_VALUE
 from openlinx.output.diagnostics import OpenLinxError
-from openlinx.store.crawl_diff import Observation, observations
+from openlinx.query.crawl_diff import Counts, DiffRow, compare, counts
+from openlinx.store.crawl_diff import Observation, observations, saved_rule
 from openlinx.store.reading import metadata_in, reading_selected
 from openlinx.store.records import CrawlState
 from openlinx.store.selection import select_path
@@ -27,34 +27,12 @@ class CrawlSnapshot:
     state: CrawlState
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class DiffRow:
-    url: str
-    baseline: Observation
-    candidate: Observation
-    http: Literal["same", "changed", "unknown"]
-
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CrawlDiff:
     baseline: CrawlSnapshot
     candidate: CrawlSnapshot
     rows: tuple[DiffRow, ...]
-
-
-def _row(url: str, a: Observation, b: Observation) -> DiffRow:
-    return DiffRow(
-        url=url,
-        baseline=a,
-        candidate=b,
-        http=(
-            "unknown"
-            if a.status_code is None or b.status_code is None
-            else "same"
-            if a.status_code == b.status_code
-            else "changed"
-        ),
-    )
+    counts: Counts
 
 
 def _valid_key(url: str) -> bool:
@@ -87,8 +65,20 @@ def crawl_diff(request: CrawlDiffRequest) -> CrawlDiff:
         first = observations(a, keys)
         second = observations(b, keys)
         missing = Observation(coverage="absent")
+        passes = (
+            saved_rule(a, "noindex") if left.get("health_calculated_at") is not None else None,
+            saved_rule(b, "noindex") if right.get("health_calculated_at") is not None else None,
+        )
+        complete = left["state"] == right["state"] == "completed"
+        rows = tuple(
+            compare(
+                url, first.get(url, missing), second.get(url, missing), passes, complete=complete
+            )
+            for url in keys
+        )
         return CrawlDiff(
-            CrawlSnapshot(left["id"], left["state"]),
-            CrawlSnapshot(right["id"], right["state"]),
-            tuple(_row(url, first.get(url, missing), second.get(url, missing)) for url in keys),
+            baseline=CrawlSnapshot(left["id"], left["state"]),
+            candidate=CrawlSnapshot(right["id"], right["state"]),
+            rows=rows,
+            counts=counts(rows),
         )
