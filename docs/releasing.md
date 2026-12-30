@@ -80,11 +80,17 @@ uv run --locked python scripts/release.py verify-source --tag "$TAG" --event-sha
 uv run --locked python scripts/release.py verify-skill
 uv run --locked pytest
 uv run --locked python scripts/release.py build --tag "$TAG" --event-sha "$EVENT_SHA" \
-  --backend-version 0.12.24 --out-dir "$BUNDLE"
+  --backend-version 0.13.4 --out-dir "$BUNDLE"
 uv run --locked python scripts/release.py build --tag "$TAG" --event-sha "$EVENT_SHA" \
-  --backend-version 0.12.24 --out-dir "$REBUILD"
+  --backend-version 0.13.4 --out-dir "$REBUILD"
 diff -r "$BUNDLE" "$REBUILD"
 ```
+
+Keep the `uv_build` pin in the project, lockfile, release workflow and
+TestPyPI template in sync. Version 0.13.4 writes source distributions in
+[pax format](https://docs.pypi.org/archives/#source-distributions-must-be-in-pax-format).
+The older backend used for 0.1.0rc1 wrote GNU headers. PyPI accepted that
+archive and will keep serving it.
 
 Retain the source SHA and all five SHA-256 digests from the first build
 before handing off the bundle. Keep `build.json` internal. The public
@@ -252,6 +258,12 @@ GitHub job with the original bundle and event SHA. For an existing draft of a
 release candidate, confirm that GitHub shows it as a prerelease before resuming.
 Correct its state with the release owner before retrying if needed.
 
+If the log says `GitHub did not return the draft`, creation may have
+succeeded. With an account that can see drafts, check all pages of the
+repository's release list for the exact tag. Resume only after you can
+identify a single matching draft and verify any assets against the original
+bundle. Do not create another draft. See the [RC1 recovery](development-state.md#publication-and-public-installs).
+
 If GitHub reports an empty `starter` asset, an authorized maintainer confirms
 the expected draft, filename, asset ID, zero size and empty digest, then
 removes just that placeholder. Leave uploaded assets in place. Stop for
@@ -339,8 +351,8 @@ On one of these hosts, check the
 in a separate disposable profile. Run `linx` from the directory
 reported by `uv tool dir --bin`.
 
-1. Use the [release checkout's README](../README.md#install) to install
-   the `4e319a93` archive. Confirm that `linx --help` in a terminal has no
+1. Use the [tagged README](https://github.com/openlinx/openlinx/blob/v0.1.0rc1/README.md#install)
+   to install the `4e319a93` archive. Confirm that `linx --help` in a terminal has no
    `First Crawl` section. Run `linx skill install --target claude`, edit
    `SKILL.md` and save a copy of the user Skill for comparison.
 2. Preview the verified installer with `--dry-run` or `-DryRun`. The default

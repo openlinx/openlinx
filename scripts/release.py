@@ -373,7 +373,7 @@ def _build_release(tag: str, event_sha: str, backend_version: str, output: Path)
     if git is None or uv is None:
         raise ValueError("Git and uv are required to build a release")
     if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", backend_version) is None:
-        raise ValueError("specify an exact uv_build version such as 0.12.24")
+        raise ValueError("specify an exact uv_build version such as 0.13.4")
     uv_version = _require_output(
         subprocess.run([uv, "--version"], capture_output=True, text=True, check=False, timeout=10),
         "uv --version",

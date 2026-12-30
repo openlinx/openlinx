@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased — 0.1.0rc1
+## 0.1.0rc1
 
-The first public pre-release is in qualification. These are changes since
+Published on 29 December 2026 on [PyPI](https://pypi.org/project/openlinx/0.1.0rc1/)
+and [GitHub](https://github.com/openlinx/openlinx/releases/tag/v0.1.0rc1).
+
+This first public pre-release includes changes since
 the [6 December source baseline](https://github.com/openlinx/openlinx/tree/c0162dc3).
 
 ### Added
@@ -96,4 +99,4 @@ the [6 December source baseline](https://github.com/openlinx/openlinx/tree/c0162
   patterns.
 
 See the [candidate notes](docs/releases/v0.1.0rc1.md) for trial instructions,
-known risks and outstanding checks.
+known risks and release checks.

@@ -99,7 +99,7 @@
   entry points.
 - [x] 5.3 Review the workflow commits on Standards and Spec axes. Apply
   fixes and rerun the project suite.
-- [ ] 5.4 After the scale record, [installer checks](../100-add-installers/tasks.md)
+- [x] 5.4 After the scale record, [installer checks](../100-add-installers/tasks.md)
   and the preceding checks are accepted, verify
   the real release candidate with the exact revision and version, two matching
   builds of all five files, passing tests and tag and Skill checks.
@@ -114,5 +114,11 @@
   destinations” against the two PyPI distributions and five GitHub assets.
   Compare their hashes with the independent build outputs and resolve the
   published GitHub tag back to the original push commit.
-- [ ] 5.5 Review the complete candidate and its acceptance evidence on
+  The [RC1 build](../../../docs/development-state.md#release-build-and-installation-checks)
+  and [published downloads](../../../docs/development-state.md#publication-and-public-installs)
+  matched the qualified commit `f37e832d` on 29 December 2026.
+- [x] 5.5 Review the complete candidate and its acceptance evidence on
   Standards and Spec axes. Record the verdict and evidence by release revision.
+  [Standards and Spec verdicts](../../../docs/development-state.md#acceptance-of-f37e832d)
+  cover the release candidate, including the recovery of the GitHub job
+  with the original bundle.

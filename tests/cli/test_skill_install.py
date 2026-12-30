@@ -20,7 +20,7 @@ from openlinx.output.writer import Document, Output
 from tests.support.cli import CliResult, run_cli, run_cli_process
 from tests.support.permissions import unwritable_folder
 from tests.support.processes import python_command
-from tests.support.skill import skill_files
+from tests.support.skill import generate_skill_into, skill_files
 
 _FILES = [
     "SKILL.md",
@@ -129,13 +129,8 @@ def test_require_missing_creates_a_skill(locations: tuple[Path, Path]) -> None:
             }
         ],
     }
-    generator = Path(__file__).resolve().parents[2] / "scripts/generate_skill.py"
     reference = project.parent / "generated"
-    command = python_command(str(generator), str(reference))
-    generation = subprocess.run(
-        command.argv, env=command.env, capture_output=True, check=False, timeout=30
-    )
-    assert generation.returncode == 0, generation.stderr
+    generate_skill_into(reference)
 
     installed = skill_files(folder)
     assert sorted(installed) == _FILES

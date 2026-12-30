@@ -7,10 +7,12 @@ missing title and inspect the affected Page. The web server only listens on
 ## Get the CLI
 
 [Install the CLI from GitHub](../README.md#install) and check that
-`linx --version` prints `OpenLinx 0.1.0rc1`. If it does, you can
+`linx --version` prints `OpenLinx 0.1.0rc1`. If you installed the GitHub
+archive, [upgrade it first](installation.md#switch-from-the-github-archive)
+even if the version matches. You can then
 [start the local site](#start-a-local-site) without activating an environment.
 
-To run the unpublished candidate from a checkout instead, start in the
+To run the CLI from a checkout instead, start in the
 repository root. With [uv](https://docs.astral.sh/uv/) installed, run
 
 ```sh
@@ -65,8 +67,8 @@ linx crawl http://127.0.0.1:8000/ --max-urls 10
 `init` creates `openlinx.toml` and `.openlinx/` in this Workspace. Save
 the `crawl_id` from the Crawl result and use it in place of `CRAWL_ID`
 throughout this example. The `crawl_file` field gives the full path to
-the SQLite file. The pinned archive uses `<id>.sqlite`. In this checkout,
-the same example creates `127.0.0.1-<id>.sqlite` under `.openlinx/crawls/`.
+the SQLite file. This example creates `127.0.0.1-<id>.sqlite` under
+`.openlinx/crawls/`.
 
 ```sh
 linx summary --crawl CRAWL_ID --top 3
@@ -132,6 +134,30 @@ linx issues title-missing --crawl NEW_CRAWL_ID --fields address --limit 10
 Check the new title and confirm that `total` for `title-missing` is now `0`.
 Use the first Crawl's ID to inspect the original result. Stop the local web server
 with Ctrl+C in its terminal.
+
+## Find the Link with the server offline
+
+Which Page linked to the sale, and what did the Link say? Leave the server
+off. Save this [read-only query](querying.md#read-only-sql) as `links.sql`
+in the Workspace. Use the same port as in the original Crawl.
+
+```sql
+SELECT source.url, link.anchor_text
+FROM links AS link
+JOIN urls AS source ON source.id = link.source_url_id
+JOIN urls AS target ON target.id = link.target_url_id
+WHERE link.type = 'hyperlink'
+  AND target.url = 'http://127.0.0.1:8000/sale.html'
+```
+
+Use the first Crawl's ID. The query reads the saved SQLite file.
+
+```sh
+linx sql --crawl CRAWL_ID --file links.sql
+```
+
+The `rows` array contains one row, `["http://127.0.0.1:8000/", "Sale"]`.
+You can trace the Link back to the home Page even after changing the site.
 
 ## Try a site you control
 

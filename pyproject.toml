@@ -1,9 +1,9 @@
 [project]
 name = "openlinx"
 version = "0.1.0rc1"
-description = "Agent-first SEO crawler CLI."
+description = "Open-source SEO crawler CLI with local SQLite files, read-only SQL and JSON for agents"
 readme = "docs/package.md"
-license = "Apache-2.0 AND OFL-1.1-RFN AND Unicode-3.0"
+license = "Apache-2.0 AND MIT AND OFL-1.1-RFN AND Unicode-3.0"
 license-files = ["LICENSE", "licenses/*.txt"]
 requires-python = ">=3.12,<3.15"
 classifiers = [
@@ -38,7 +38,7 @@ linx = "openlinx.cli.app:main"
 openlinx = "openlinx.cli.app:main"
 
 [build-system]
-requires = ["uv_build==0.12.24"]
+requires = ["uv_build==0.13.4"]
 build-backend = "uv_build"
 
 [dependency-groups]
@@ -56,7 +56,7 @@ dev = [
     "trustme>=1.2.1",
     "types-psutil>=7.2.2.20260906",
     "types-pyyaml>=6.0.12.20261206",
-    "uv-build==0.12.24",
+    "uv-build==0.13.4",
 ]
 
 [tool.ruff]

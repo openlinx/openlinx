@@ -42,7 +42,9 @@ Output `document`. Formats `json`, `table`.
 - `--exclude` (string, repeatable). Default `[]`. A regular expression, searched for in each normalised URL; a URL it matches is never requested. Give it more than once for several patterns.
 - `--in-process` (boolean). Default `false`. Prepare Pages in the Crawl process for comparison.
 - `--detach` (boolean). Default `false`. Run the Crawl as a separate background process.
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--crawl-name` (string). Default `null`. Use this label before the Crawl id in the filename. Defaults to the Seed host.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `table`. Output format.
 
 ## linx doctor
@@ -51,19 +53,21 @@ Check the local installation and diagnose Crawl setup.
 
 Output `document`. Formats `json`, `table`.
 
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--url` (string). Default `"https://example.com/"`. HTTP or HTTPS target for network checks.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `table`. Output format.
 
 ## linx init
 
-Make the current folder, or the --workspace folder, a Workspace.
+Initialise the current folder, a chosen folder or a named Workspace.
 
 Creates only what is missing: the data folder with its .gitignore and crawls folder, and a commented settings file. It never changes an existing file, and it checks an existing settings file first.
 
 Output `document`. Formats `json`, `table`.
 
 - `--workspace` (path). Default `null`. Folder to initialise as a Workspace. Defaults to the current folder.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `table`. Output format.
 
 ## linx issues
@@ -76,7 +80,8 @@ Output `list`. Formats `json`, `jsonl`, `table`.
 - `--type` (string, repeatable). Default `[]`. Only these Issue Types: issue, warning or opportunity. Comma-separated or repeated.
 - `--priority` (string, repeatable). Default `[]`. Only these Priorities: high, medium or low. Comma-separated or repeated.
 - `--category` (string, repeatable). Default `[]`. Only these Rule categories. Comma-separated or repeated.
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--crawl` (string). Default `"latest"`. The Crawl to read: latest (the Crawl that started last), a crawl id, or the path of a crawl file.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `jsonl`, `table`. Output format.
 - `--limit` (integer). Default `50`. Minimum `0`. Maximum `1000`. The most items to print, from 0 to 1000.
@@ -92,7 +97,8 @@ Show the columns, Issues, redirects and Link counts of a Page.
 Output `document`. Formats `json`, `table`.
 
 - Argument `url` (string, required). URL of the recorded Page.
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--crawl` (string). Default `"latest"`. The Crawl to read: latest (the Crawl that started last), a crawl id, or the path of a crawl file.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `table`. Output format.
 - `--headers` (boolean). Default `false`. Show recorded response headers.
@@ -103,7 +109,8 @@ List the Pages of a Crawl.
 
 Output `list`. Formats `json`, `jsonl`, `table`.
 
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--crawl` (string). Default `"latest"`. The Crawl to read: latest (the Crawl that started last), a crawl id, or the path of a crawl file.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `jsonl`, `table`. Output format.
 - `--limit` (integer). Default `50`. Minimum `0`. Maximum `1000`. The most items to print, from 0 to 1000.
@@ -123,7 +130,8 @@ Output `document`. Formats `json`, `table`.
 - `--concurrency` (integer). Default `null`. Minimum `1`. Maximum `50`. Change requests in flight per host.
 - `--rate` (number). Default `null`. Change request starts per second per host.
 - `--detach` (boolean). Default `false`. Resume in a separate background process.
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `table`. Output format.
 
 ## linx rules list
@@ -136,7 +144,8 @@ Output `list`. Formats `json`, `jsonl`, `table`.
 - `--limit` (integer). Default `50`. Minimum `0`. Maximum `1000`. The most items to print, from 0 to 1000.
 - `--cursor` (string). Default `null`. The next_cursor of the previous page.
 - `--fields` (string). Default `null`. Comma-separated fields of each item.
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 
 ## linx rules show
 
@@ -146,7 +155,8 @@ Output `document`. Formats `json`, `table`.
 
 - Argument `rule_id` (string, required). The Rule id.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `table`. Output format.
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 
 ## linx schema
 
@@ -169,6 +179,7 @@ Output `document`. Formats `json`.
 - `--target` (choice). Default `"all"`. Accepted values `claude`, `codex`, `all`. Agent to install for.
 - `--project` (boolean). Default `false`. Install into the current project.
 - `--force` (boolean). Default `false`. Replace a newer or hand-made Skill.
+- `--require-missing` (boolean). Default `false`. Fail if the destination already exists. Cannot be used with --force.
 - `--format` (choice). Default `"json"`. Accepted values `json`. Output format.
 
 ## linx sql
@@ -179,7 +190,8 @@ Output `document`. Formats `json`, `table`.
 
 - Argument `query` (string, optional). SQL to run.
 - `--file` (path). Default `null`. Read the query from a UTF-8 file.
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--crawl` (string). Default `"latest"`. The Crawl to read: latest (the Crawl that started last), a crawl id, or the path of a crawl file.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `table`. Output format.
 - `--limit` (integer). Default `1000`. Minimum `1`. Maximum `100000`. Maximum result rows.
@@ -191,7 +203,8 @@ Show the recorded state of a Crawl.
 
 Output `document`. Formats `json`.
 
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--crawl` (string). Default `"latest"`. The Crawl to read: latest (the Crawl that started last), a crawl id, or the path of a crawl file.
 - `--format` (choice). Default `"json"`. Accepted values `json`. Output format.
 
@@ -201,7 +214,8 @@ Request a graceful stop of a Crawl through its crawl file.
 
 Output `document`. Formats `json`.
 
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--crawl` (string). Default `"latest"`. The Crawl to read: latest (the Crawl that started last), a crawl id, or the path of a crawl file.
 - `--wait` (integer). Default `60`. Minimum `0`. Seconds to wait for the Crawl to stop. Use 0 to return after the request commits.
 - `--format` (choice). Default `"json"`. Accepted values `json`. Output format.
@@ -212,7 +226,8 @@ Summarise the Pages, responses, Health Score and Issues of a Crawl.
 
 Output `document`. Formats `json`, `table`.
 
-- `--workspace` (path). Default `null`. The Workspace folder. Without it, the nearest folder upwards that holds .openlinx/ or openlinx.toml, else the global Workspace ~/.openlinx.
+- `--workspace` (path). Default `null`. The Workspace folder. With neither Workspace flag, use the nearest named Workspace or folder with .openlinx/ or openlinx.toml. Fall back to the global Workspace ~/.openlinx.
+- `--workspace-name` (string). Default `null`. Select a named Workspace under ~/.openlinx/workspaces/ instead of using --workspace.
 - `--crawl` (string). Default `"latest"`. The Crawl to read: latest (the Crawl that started last), a crawl id, or the path of a crawl file.
 - `--format` (choice). Default `"json"`. Accepted values `json`, `table`. Output format.
 - `--top` (integer). Default `10`. Minimum `0`. Maximum `100`. Number of top Issues.

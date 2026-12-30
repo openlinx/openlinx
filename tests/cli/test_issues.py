@@ -1,6 +1,8 @@
 """Exercise list filters, paging and discovery through the public Issues Command."""
 
 import os
+import re
+import shlex
 import sqlite3
 from contextlib import closing
 from datetime import timedelta
@@ -478,6 +480,41 @@ def test_issue_table_shows_the_recorded_rule_before_affected_urls(
         assert table.index("how_to_fix") < table.index(first_url)
     else:
         assert first_url not in table
+
+
+@pytest.mark.parametrize(
+    ("enabled", "current", "expected"), [("false", "true", 0), ("true", "false", 1)]
+)
+def test_issue_guide_checks_the_rule_saved_with_the_crawl(
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    enabled: str,
+    current: str,
+    expected: int,
+) -> None:
+    settings = temp_workspace.root / "openlinx.toml"
+    settings.write_text(f"[rules.noindex]\nenabled = {enabled}\n", encoding="utf-8")
+    page = Page(body="<title>Private</title>", headers=(("X-Robots-Tag", "noindex"),))
+    site = fixture_site(Site({"/": page}))
+    crawl = run_cli("crawl", site.url("/"), "--max-urls", "1")
+    assert crawl.exit_code == 0, crawl.stderr
+    crawl_id = crawl.json()["crawl_id"]
+    settings.write_text(f"[rules.noindex]\nenabled = {current}\n", encoding="utf-8")
+
+    guide = Path(__file__).resolve().parents[2] / "docs" / "querying.md"
+    section = guide.read_text(encoding="utf-8").split("## List Affected URLs of a Rule", 1)[1]
+    section = section.split("\n## ", 1)[0]
+    example = section.split("```sh\n", 1)[1].split("\n```", 1)[0]
+    detail, lookup = example.replace("20260927-140312-k3f9", crawl_id).splitlines()
+    issues = run_cli(*shlex.split(detail.removeprefix("linx ")))
+    assert issues.exit_code == 0, issues.stderr
+    assert issues.json()["total"] == expected
+    fields = re.findall(r"`rule\.(\w+)`", section)
+    assert set(fields) <= issues.json()["rule"].keys()
+
+    recorded = run_cli(*shlex.split(lookup.removeprefix("linx ")))
+    assert recorded.exit_code == 0, recorded.stderr
+    assert recorded.json()["rows"] == [["noindex", expected]]
 
 
 def test_issue_detail_preserves_a_wide_recorded_threshold(temp_workspace: TempWorkspace) -> None:

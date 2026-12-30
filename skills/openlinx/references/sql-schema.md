@@ -3,13 +3,18 @@
 Schema version: 1
 
 Use SQLite 3.37 or later because every table is `STRICT`.
-`linx sql` reads the Crawl and takes only `SELECT` and `WITH` statements.
+`linx sql` is read-only and accepts only `SELECT` and `WITH` statements.
 
 ## URL and address
 
-`urls.url` and `pages.url_encoded_address` store the normalised URL. The host uses IDNA and
-non-ASCII characters use UTF-8 percent encoding with uppercase hex. `pages.address` decodes
-non-ASCII characters and keeps ASCII escapes. `url_path` and `url_query` come from `address`.
+`urls.url` and `pages.url_encoded_address` store the same normalised URL the Crawl uses for
+lookups. The host uses IDNA and percent escapes use uppercase hex. A Link's path uses UTF-8.
+Its query uses the source Page's encoding, except that UTF-16 Pages use UTF-8 for queries.
+On a windows-1251 Page, `/й?q=й` becomes `/%D0%B9?q=%E9`.
+
+`pages.address` displays the Unicode host and decodes visible non-ASCII UTF-8 characters.
+ASCII escapes and invalid UTF-8 bytes such as `%E9` above stay escaped.
+`url_path` and `url_query` come from `address`.
 To look up a URL as typed by a user, use `linx page <url>`, which normalises it.
 
 ## Pages and Resources
@@ -19,11 +24,17 @@ A Page has a row in `pages`. A Resource has a row in `urls` and is the target of
 
 ## Cost of queries
 
-- `issues` and `affected_urls` hold the materialised result for a completed or stopped Crawl.
-  During a Crawl, `linx issues` reads live results using its recorded Rule settings.
-- Poll `linx status` while a Crawl runs. `linx summary` counts stored rows on each call.
-- A filter or sort on a column that no index starts with can scan the whole table. On a
-  large Crawl that can take seconds. The table sections list the available indexes.
+- The `issues` view and `affected_urls` reflect the last Issues Pass. Trust them only when
+  `crawl.state` is `completed` or `stopped`. In other states they can be empty or stale.
+  Each call to `linx issues` then reruns every enabled Rule's query with the Crawl's
+  recorded settings. For one Rule, check `rules.enabled = 1` before using `rules.reproduce_sql`.
+  The SQL itself can return matches even for a disabled Rule.
+- Poll `linx status` while a Crawl runs. `linx summary` counts stored rows
+  on each call.
+- A filter or sort on a column that no index starts with scans the whole table.
+  This can take seconds on a large Crawl. Each table lists its indexes below.
+- An aggregate with `GROUP BY` and `LIMIT` costs one scan. Paging through the results
+  costs one scan per page.
 
 ## Joins
 

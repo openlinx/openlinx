@@ -13,6 +13,7 @@ from tests.fixture_site.routes import Page, Redirect, Site, Status
 from tests.fixture_site.server import ServerHandle
 from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli, run_cli_process
 from tests.support.skill import (
+    AUDIT_RECIPE_HEADINGS,
     check_upgrade_advice,
     install_project_skill,
     installed_instructions,
@@ -87,11 +88,13 @@ def test_recipe_sql_returns_the_expected_rows(recipe_crawl: tuple[ServerHandle, 
         "URLs with an X-Robots-Tag response header": [[site.url("/noindex-header"), "noindex"]],
     }
     assert expected
-    assert len(headings_and_sql) == len(expected) == len(re.findall(r"^```sql$", recipes, re.M))
-    assert {heading for heading, _ in headings_and_sql} == expected.keys()
-    for heading, query in headings_and_sql:
+    # The audit recipes need a different site with repeated Links and a robots.txt skip.
+    queries = dict(headings_and_sql)
+    assert len(queries) == len(re.findall(r"^```sql$", recipes, re.M))
+    assert queries.keys() == expected.keys() | set(AUDIT_RECIPE_HEADINGS)
+    for heading in expected:
         assert expected[heading], heading
-        result = run_cli("sql", query, "--crawl", crawl_id)
+        result = run_cli("sql", queries[heading], "--crawl", crawl_id)
         assert result.exit_code == 0, (heading, result.stderr)
         assert result.json()["rows"] == expected[heading], heading
 
@@ -396,6 +399,10 @@ def test_description_names_the_trigger_topics(installed_skill: str) -> None:
         "canonical",
         "indexability",
         "seo report",
+        "saved crawl",
+        "internal links",
+        "robots.txt",
+        "xml sitemaps",
     ):
         assert topic in description.lower()
 

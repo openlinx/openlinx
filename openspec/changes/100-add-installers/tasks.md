@@ -203,7 +203,19 @@ is outside the active workflows. Record the TestPyPI run for 7.1 when
 authorized. Use the [published installer mode](../../../docs/releasing.md#confirm-the-public-commands)
 for 7.2 after the production files match the original build.
 
-- [ ] 7.1 Drive "Rehearsal stays separate" at seam 8. Verify a fork-only TestPyPI rehearsal with a matching version, Skill, tag and OIDC binding. Disable production publication in the fork before pushing any rehearsal tag. Keep production credentials and destinations inaccessible. Record evidence when an external rehearsal is authorized.
-- [ ] 7.2 Drive "Published commands select the tag" at seam 8 on three platforms. Start without an installed CLI in an empty profile and check the exact release URLs with `--yes --no-skill` or `-Yes -NoSkill`, then the installed version. Only this post-publication job may be non-blocking.
+- [x] 7.1 Drive "Rehearsal stays separate" at seam 8. Verify a fork-only TestPyPI rehearsal with a matching version, Skill, tag and OIDC binding. Disable production publication in the fork before pushing any rehearsal tag. Keep production credentials and destinations inaccessible. Record evidence when an external rehearsal is authorized.
+  On 29 December 2026 the [fork rehearsal](https://github.com/bogzak/openlinx-rehearsal/actions/runs/52442590559)
+  ran on tag `v0.1.0rc1` at `3dca911d`. The fork replaced the production workflow
+  with the TestPyPI template before tagging. The tag and Skill checks passed.
+  The `testpypi` environment published the wheel and sdist via OIDC to
+  [TestPyPI](https://test.pypi.org/project/openlinx/0.1.0rc1/). Both downloads
+  matched artifact `18111258020` and the two files built from
+  [qualified commit `f37e832d`](https://github.com/openlinx/openlinx/actions/runs/52320084575) byte for byte.
+- [x] 7.2 Drive "Published commands select the tag" at seam 8 on three platforms. Start without an installed CLI in an empty profile and check the exact release URLs with `--yes --no-skill` or `-Yes -NoSkill`, then the installed version. Only this post-publication job may be non-blocking.
+  On 29 December 2026 all [three public installs](../../../docs/development-state.md#publication-and-public-installs)
+  returned exit 0 and `OpenLinx 0.1.0rc1` with no Skill in the fresh profile.
 - [x] 7.3 Add the rehearsal, comparison with the build outputs and post-release failure procedure to `docs/releasing.md`.
-- [ ] 7.4 Review the group and the whole change on Standards and Spec axes. Refactor with affected checks green. Leave final release acceptance with 085.
+- [x] 7.4 Review the group and the whole change on Standards and Spec axes. Refactor with affected checks green. Leave final release acceptance with 085.
+  [Standards and Spec review for `f37e832d`](../../../docs/development-state.md#acceptance-of-f37e832d)
+  passed. The guide test caught the archive command in the previous README.
+  Both tagged commands and the archive migration instructions passed review.

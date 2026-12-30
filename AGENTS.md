@@ -14,6 +14,9 @@ OpenLinx is an open-source, agent-first SEO crawler, run as the `linx` command: 
 
 ## The loop
 
+For every PR and update, run focused checks locally. GitHub Actions runs
+the full suite before merge. A full local run is optional.
+
 **During development of `100-add-installers`**, use the
 [focused installer rule](CONTRIBUTING.md#checks) in place of the check
 schedule in steps 3–5. Keep group reviews. A new commit, session or agent
@@ -31,7 +34,7 @@ does not trigger a full run, a matrix or a push.
    [matrix and rerun rules](CONTRIBUTING.md#after-an-installer-feature-block).
 5. Review each task group for Standards and Spec. Use the [review criteria](CONTRIBUTING.md#test-driven-development)
    to check that each safeguard earns its complexity. Follow the
-   [check schedule](CONTRIBUTING.md#checks) for when to run or reuse a full check.
+   [check schedule](CONTRIBUTING.md#checks) for affected tests and reuse.
 6. When a check fails, fix the cause it points at. Never weaken a test, a guard or a lint rule to get green.
 
 ## Rules a check enforces (its message says the fix)
