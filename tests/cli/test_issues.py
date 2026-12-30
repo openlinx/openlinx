@@ -319,7 +319,10 @@ def test_issues_is_described_as_a_list_command() -> None:
             "default": ["url", "detail"],
         },
     }
-    assert all("fields_by_argument" not in command for command in commands if command is not entry)
+    assert {c["name"] for c in commands if "fields_by_argument" in c} == {
+        "issues",
+        "http-rechecks",
+    }
     assert all(command["name"] != "issue" for command in commands)
     options = {option["name"]: option for option in entry["options"]}
     assert options.keys() == {

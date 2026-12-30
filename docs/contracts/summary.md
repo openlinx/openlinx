@@ -112,7 +112,7 @@ redirects and error responses. `--top` limits only `issues.top` and accepts
         "issue_type": "issue",
         "priority": "high",
         "affected_count": 1,
-        "description": "A Page has no title, or its first title is empty."
+        "description": "A Page has no title, or its first title is empty. This check skips source Pages with HTTP status 204, 205, 206 or 304."
       }
     ]
   },

@@ -11,7 +11,9 @@ from openlinx.output.paging import (
     Fields,
     Page,
     decode_cursor,
+    encode_offset_cursor,
     fingerprint,
+    invalid_cursor,
     paginate,
     project,
     select_fields,
@@ -26,6 +28,25 @@ if TYPE_CHECKING:
     from openlinx.query.summary import SummaryModel
     from openlinx.store.sql import SqlResult
 
+_TARGET_ITEM = (
+    "url",
+    "status_code",
+    "attempt_count",
+    "retry_after",
+    "next_step",
+    "http_rule_id",
+    "image_broken",
+    "canonical_issue_count",
+    "source_count",
+)
+RECHECK_FIELDS = Fields(
+    available=(*_TARGET_ITEM, "fetched_at", "latest_run_started_at", "latest_run_ended_at"),
+    default=_TARGET_ITEM,
+)
+_SOURCE_ITEM = ("source_url", "role", "rule_id", "target_reason")
+SOURCE_FIELDS = Fields(available=_SOURCE_ITEM, default=_SOURCE_ITEM)
+
+HTTP_RECHECKS = "http-rechecks"
 ISSUES = "issues"
 PAGES = "pages"
 DEFAULT_SUMMARY_TOP = 10
@@ -69,9 +90,8 @@ def issue_list(
     fields: str | None = None,
 ) -> Page:
     """Return one page of matching Issues from the selected Crawl's snapshot."""
-    from openlinx.rules.registry import RULES
-    from openlinx.store.query import ordered_issues_in
-    from openlinx.store.reading import reading_selected
+    from openlinx.rules.registry import rules_for
+    from openlinx.store.query import ordered_issues_in, reading_issues
 
     chosen = select_fields(fields, ISSUE_FIELDS)
     types = _filter_values(issue_types, "--type", get_args(IssueType.__value__))
@@ -85,11 +105,10 @@ def issue_list(
     # Check the cursor before a live read runs the enabled Rules.
     if cursor is not None:
         decode_cursor(cursor, bound, legacy_fingerprint=legacy)
-    with reading_selected(crawl_file) as connection:
+    with reading_issues(crawl_file) as (connection, recorded):
         items = ordered_issues_in(
             connection,
-            crawl_file.path,
-            RULES,
+            rules_for(recorded),
             issue_types=types,
             priorities=priority,
             categories=category,
@@ -119,9 +138,8 @@ def issue_detail(
     """Read a recorded Rule and page its Affected URLs within one snapshot."""
     from openlinx.query.page_cursor import decode_page_cursor, encode_page_cursor
     from openlinx.query.where import parse
-    from openlinx.rules.registry import RULES
-    from openlinx.store.query import issue_detail_in
-    from openlinx.store.reading import reading_selected
+    from openlinx.rules.registry import rules_for
+    from openlinx.store.query import issue_detail_in, reading_issues
 
     chosen = select_fields(fields, AFFECTED_URL_FIELDS)
     expression = parse(where) if where is not None else None
@@ -135,12 +153,11 @@ def issue_detail(
     if cursor is not None:
         after = decode_page_cursor(cursor, bound, 1, legacy_fingerprint=legacy)
 
-    with reading_selected(crawl_file) as connection:
+    with reading_issues(crawl_file) as (connection, recorded):
         rule, total, items, anchor = issue_detail_in(
             connection,
-            crawl_file.path,
             rule_id,
-            RULES,
+            rules_for(recorded),
             after=after,
             limit=limit,
             fields=chosen,
@@ -227,20 +244,26 @@ def sql_query(request: QueryRequest, statement: str, *, limit: int, timeout: flo
 
 def page(request: QueryRequest, url: str, *, headers: bool = False) -> dict[str, Any]:
     """Read one Page and its related data from the selected Crawl."""
-    from openlinx.rules.registry import RULES
+    from openlinx.rules.registry import rules_for
+    from openlinx.store.query import reading_issues
     from openlinx.store.query_page import page_in
-    from openlinx.store.reading import reading_selected
 
     crawl_file = _crawl_file(request)
-    with reading_selected(crawl_file) as connection:
-        return page_in(connection, crawl_file.path, url, RULES, headers=headers)
+    with reading_issues(crawl_file) as (connection, recorded):
+        return page_in(
+            connection,
+            crawl_file.path,
+            url,
+            rules_for(recorded),
+            headers=headers,
+        )
 
 
 def summary(request: QueryRequest, *, top: int = DEFAULT_SUMMARY_TOP) -> "SummaryModel":
     """Summarise the committed rows of the selected Crawl."""
-    from openlinx.rules.registry import RULES
+    from openlinx.rules.registry import rules_for
+    from openlinx.store.query import reading_issues
     from openlinx.store.query_summary import summary_in
-    from openlinx.store.reading import reading_selected
 
     if not 0 <= top <= MAX_SUMMARY_TOP:
         raise OpenLinxError(
@@ -249,8 +272,12 @@ def summary(request: QueryRequest, *, top: int = DEFAULT_SUMMARY_TOP) -> "Summar
             hint=SUMMARY_TOP_HINT,
         )
     crawl_file = _crawl_file(request)
-    with reading_selected(crawl_file) as connection:
-        return summary_in(connection, crawl_file.path, RULES, top=top)
+    with reading_issues(crawl_file) as (connection, recorded):
+        return summary_in(
+            connection,
+            rules_for(recorded),
+            top=top,
+        )
 
 
 def _crawl_file(request: QueryRequest) -> CrawlFile:
@@ -271,3 +298,32 @@ def _filter_values(values: Sequence[str], flag: str, accepted: tuple[str, ...]) 
                 details={"flag": flag, "value": value, "accepted": list(accepted)},
             )
     return tuple(sorted(set(normalized)))
+
+
+def http_rechecks(
+    request: QueryRequest,
+    target: str | None = None,
+    *,
+    limit: int = 50,
+    cursor: str | None = None,
+    fields: str | None = None,
+) -> Page:
+    """List recorded HTTP failures or the direct source Pages of one exact target."""
+    from openlinx.store.http_rechecks import rechecks_in
+    from openlinx.store.reading import reading_selected
+
+    chosen = select_fields(fields, RECHECK_FIELDS if target is None else SOURCE_FIELDS)
+    selected = _crawl_file(request)
+    bound, _ = _cursor_fingerprints(HTTP_RECHECKS, selected, {"target": target})
+    start = decode_cursor(cursor, bound) if cursor is not None else 0
+    if start >= 2**63:
+        raise invalid_cursor()
+    with reading_selected(selected) as connection:
+        state, total, items = rechecks_in(
+            connection, selected.path, target, start=start, limit=limit, fields=chosen
+        )
+    end = start + len(items)
+    more = encode_offset_cursor(bound, end) if limit > 0 and end < total else None
+    return Page(
+        project(items, chosen), total, more, header={"crawl_id": selected.id, "state": state}
+    )

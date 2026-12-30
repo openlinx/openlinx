@@ -27,3 +27,4 @@ class Rule:
     how_to_fix: str
     reproduce_sql: str
     thresholds: tuple[Threshold, ...] = ()
+    rc1_sql: str | None = None

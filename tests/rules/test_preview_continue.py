@@ -7,6 +7,7 @@ from contextlib import closing
 import pytest
 
 from openlinx.clock import SystemClock
+from openlinx.crawl.pages.preparation import InProcessExecutor
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.reporter import Collected
 from openlinx.query.sort import SortKey
@@ -14,10 +15,10 @@ from openlinx.services.crawling import CrawlOverrides, continue_crawl
 from openlinx.services.hooks import default_hooks
 from openlinx.services.query import QueryRequest, pages
 from openlinx.store.reading import read_metadata
-from openlinx.store.records import CrawlFile
+from openlinx.store.records import CrawlFile, RunLaunch
 from openlinx.store.transitions import CrawlStateError
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Site
+from tests.fixture_site.routes import Page, Site, Status
 from tests.fixture_site.server import ServerHandle
 from tests.support.cli import run_cli, run_cli_process
 from tests.support.crawls import crawl_row, query, sha256_of
@@ -35,13 +36,13 @@ _RULES = "SELECT * FROM rules ORDER BY id"
 
 
 def _preview_copy(
-    workspace: TempWorkspace, fixture_site: StartSite, journal: str
+    workspace: TempWorkspace, fixture_site: StartSite, journal: str, *, guide: Status | None = None
 ) -> tuple[CrawlFile, ServerHandle]:
     server = fixture_site(
         Site(
             {
                 "/": Page(body='<title>Index</title><a href="/guide?p=1">Guide</a>'),
-                "/guide": Page(body=f"<title>{'X' * 71}</title><main>one two</main>"),
+                "/guide": guide or Page(body=f"<title>{'X' * 71}</title><main>one two</main>"),
             }
         )
     )
@@ -251,3 +252,95 @@ def test_continue_refuses_an_unrecognised_preview_before_writing(
     assert server.requests == ()
     with closing(sqlite3.connect(selected.path)) as db:
         assert tuple(db.iterdump()) == before
+
+
+def _continue_preview(selected: CrawlFile, server: ServerHandle, journal: str) -> None:
+    schema = query(selected.path, _SCHEMA)
+    rules = query(selected.path, _RULES)
+    result = continue_crawl(
+        selected,
+        CrawlOverrides(max_urls=2),
+        SystemClock(),
+        Collected(),
+        None,
+        pages=InProcessExecutor,
+        resume=RunLaunch(),
+    )
+    assert (result.summary.state, result.failure) == ("completed", None)
+    assert [request.path for request in server.requests] == ["/robots.txt", _NEXT]
+    assert query(selected.path, "PRAGMA journal_mode") == [(journal,)]
+    assert query(selected.path, _SCHEMA) == schema
+    assert query(selected.path, _RULES) == rules
+    assert not any(name.startswith("health_") for name in crawl_row(selected.path))
+
+
+@pytest.mark.parametrize("journal", ["wal", "delete"])
+@pytest.mark.parametrize(("status", "rule_id"), [(204, "title-missing"), (304, "internal-3xx")])
+def test_pre_health_preview_keeps_the_original_response_checks(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, journal: str, status: int, rule_id: str
+) -> None:
+    selected, server = _preview_copy(
+        temp_workspace, fixture_site, journal, guide=Status(status, content_type="text/html")
+    )
+    _continue_preview(selected, server, journal)
+    assert query(
+        selected.path,
+        """SELECT url, pages.status_code FROM affected_urls JOIN pages USING (url_id)
+           JOIN urls ON urls.id = pages.url_id WHERE rule_id = ?""",
+        (rule_id,),
+    ) == [(server.url(_NEXT), status)]
+    if status == 304:
+        assert query(
+            selected.path,
+            """SELECT redirect_type, indexability_status FROM pages JOIN urls ON urls.id = url_id
+               WHERE url = ?""",
+            (server.url(_NEXT),),
+        ) == [("http_redirect", "redirected")]
+
+
+@pytest.mark.parametrize("journal", ["wal", "delete"])
+def test_pre_health_preview_keeps_the_placeholder_results(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, journal: str
+) -> None:
+    selected, server = _preview_copy(
+        temp_workspace, fixture_site, journal, guide=Status(204, content_type="text/html")
+    )
+    _continue_preview(selected, server, journal)
+    assert query(
+        selected.path,
+        """SELECT pages.status_code, parsed FROM urls JOIN pages ON pages.url_id = urls.id
+           WHERE url = ?""",
+        (server.url(_NEXT),),
+    ) == [(204, 1)]
+    assert query(
+        selected.path,
+        """SELECT rules.id, count(affected_urls.url_id) FROM rules
+           LEFT JOIN affected_urls ON affected_urls.rule_id = rules.id
+           WHERE rules.id IN ('h2-missing', 'low-word-count', 'url-parameters')
+           GROUP BY rules.id ORDER BY rules.id""",
+    ) == [("h2-missing", 0), ("low-word-count", 0), ("url-parameters", 0)]
+
+
+@pytest.mark.parametrize("journal", ["wal", "delete"])
+def test_a_mixed_preview_cannot_supply_a_query(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, journal: str
+) -> None:
+    selected, server = _preview_copy(
+        temp_workspace, fixture_site, journal, guide=Status(304, content_type="text/html")
+    )
+    file = selected.path
+    with closing(sqlite3.connect(file)) as db, db:
+        edited = db.execute(
+            "UPDATE rules SET reproduce_sql = ? WHERE id = 'internal-3xx'",
+            ("SELECT id AS url_id, NULL AS detail FROM urls WHERE 1",),
+        )
+        assert edited.rowcount == 1
+
+    _continue_preview(selected, server, journal)
+    assert query(file, "SELECT url_id FROM affected_urls WHERE rule_id = 'internal-3xx'") == []
+    assert query(
+        file,
+        """SELECT pages.status_code, redirect_type FROM pages JOIN urls ON urls.id = url_id
+           WHERE url = ?""",
+        (server.url(_NEXT),),
+    ) == [(304, None)]

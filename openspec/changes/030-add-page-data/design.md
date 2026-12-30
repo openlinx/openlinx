@@ -57,8 +57,22 @@ The motivation is in proposal.md. The exact column definitions are in `specs/pag
 ### D3. Indexability order and search-engine alignment
 **In short:** robots.txt, then the status class, then noindex, then a refresh redirect, then canonicalised, in the order a search engine meets them.
 
-The order is: robots.txt, then status class, then noindex, then a refresh redirect, then canonicalised. A search engine first needs to be allowed to fetch the URL, then needs a usable response, then reads the directives. Four choices follow Google's documented behaviour rather than a simpler reading:
-- All 2xx responses can be indexed, not only 200.
+Indexability records the first observed exclusion. An Indexable Page may still
+lack an indexable document. A 204 or 205 has no content, a 206 can describe a
+fragment and a 304 has no body. None of those statuses alone is an exclusion.
+The Crawl keeps the status and any received `Content-Range` so a reader can
+check the evidence even when another reason takes priority.
+
+Classify the HTTP redirect once for both the redirect columns and Indexability.
+A 304 retains the raw `Location` on the URL without a target. It can still carry
+`X-Robots-Tag: noindex`. A robots.txt block takes precedence over either.
+The same recorded hooks that choose the final Rule queries on Resume select
+the Page interpretation before any new Page is written. For recognised RC1 and
+pre-Health preview snapshots, keep the old 3xx test, including 304. This keeps
+one interpretation throughout the Crawl without rewriting earlier Pages.
+
+The remaining choices follow the stored response and declarations.
+
 - A status of 600 or more is a `client_error`, as a 4xx is. A bot-block code such as 999 withholds the Page from crawlers, and leaving it indexable would hide that. *Alternative:* a status value of its own, which changes the column's enumeration for a rare case. Rejected.
 - Canonical declarations are read only from `<head>`, as the parser builds it, by the head or body placement that `020` gives each Link. A stray `<img>` in `<head>` moves later elements into `<body>`, and a scenario pins that case. `020` still discovers `canonical` Links wherever they appear, so those are stored as Links but are not declarations.
 - Conflicting canonical declarations give `canonical_url` NULL, which leaves the Page indexable.

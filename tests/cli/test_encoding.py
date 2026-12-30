@@ -17,7 +17,7 @@ import psutil
 import pytest
 
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Site
+from tests.fixture_site.routes import Page, Site, Status
 from tests.support.cli import (
     CLI_PROCESS_TIMEOUT,
     CRAWL_PROCESS_TIMEOUT,
@@ -26,6 +26,7 @@ from tests.support.cli import (
     run_cli_process,
 )
 from tests.support.crawl_store import crawl_store
+from tests.support.crawling import crawled
 from tests.support.crawls import query
 from tests.support.processes import console_process, python_command
 from tests.support.workspace import TempWorkspace
@@ -252,6 +253,38 @@ def test_non_ascii_title_on_a_windows_console(
     code_page, document = pages.stdout.split(b"\n", 1)
     assert b"1251" in code_page
     assert json.loads(document.decode("utf-8"))["items"] == [{"title_1": "Привет, мир"}]
+
+
+@pytest.mark.slow
+def test_page_json_on_windows(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = temp_workspace.root / "Café X"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    initialized = run_cli("init")
+    assert initialized.exit_code == 0, initialized.stderr
+    site = fixture_site(Site({"/cached": Status(304, content_type="text/html")}))
+    url = site.url("/cached")
+    file = crawled(url, "--in-process")
+    [only] = (workspace / ".openlinx" / "crawls").glob("*.sqlite")
+    assert only.samefile(file)
+
+    if sys.platform == "win32":
+        result = _run_in_cp1251_console("page", url, timeout=CLI_PROCESS_TIMEOUT)
+        code_page, _, document = result.stdout.partition(b"\n")
+        assert b"1251" in code_page, result.stderr
+    else:
+        result = run_cli_process("page", url)
+        document = result.stdout
+
+    assert result.exit_code == 0, result.stderr
+    page = json.loads(document.decode("utf-8"))
+    columns = page["columns"]
+    assert columns["status_code"] == 304
+    assert columns["redirect_type"] is None
+    assert columns["indexability_status"] is None
+    assert page["redirect_chain"] == []
 
 
 def _run_in_cp1251_console(*args: str, timeout: float) -> CliResult:

@@ -125,3 +125,37 @@ def test_the_order_decides_between_two_reasons() -> None:
         "noindex and a meta refresh": "noindex",
         "a meta refresh and a canonical elsewhere": "redirected",
     }
+
+
+def test_no_independent_exclusion() -> None:
+    pages = (
+        page_row("", status_code=204),
+        page_row("<p>Part", status_code=206),
+        unprepared_page_row(status_code=304),
+    )
+
+    assert [(row.indexability, row.indexability_status) for row in pages] == [
+        ("indexable", None),
+        ("indexable", None),
+        ("indexable", None),
+    ]
+
+
+def test_header_still_excludes_the_cached_page() -> None:
+    row = unprepared_page_row(status_code=304, headers=(("X-Robots-Tag", "noindex"),))
+
+    assert (row.indexability, row.indexability_status) == ("non_indexable", "noindex")
+
+
+def test_reset_content_preserves_an_independent_header_exclusion() -> None:
+    plain = page_row("", status_code=205)
+    excluded = page_row("", status_code=205, headers=(("X-Robots-Tag", "noindex"),))
+
+    assert (plain.indexability, plain.indexability_status) == ("indexable", None)
+    assert (excluded.indexability, excluded.indexability_status) == ("non_indexable", "noindex")
+
+
+def test_moved_permanently_remains_a_redirect() -> None:
+    row = unprepared_page_row(status_code=301, headers=(("Location", "/new"),))
+
+    assert (row.indexability, row.indexability_status) == ("non_indexable", "redirected")

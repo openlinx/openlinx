@@ -25,7 +25,8 @@ Crawl Store (one SQLite file per Crawl, with a public versioned schema)
 - The [Crawl Service](../src/openlinx/services/crawling.py) starts and continues
   Crawls. Separate services handle detach, Status and Stop. The
   [Query Service](../src/openlinx/services/query.py) backs `summary`, `pages`,
-  `page`, both forms of `issues` and `sql`.
+  `page`, `sql`, and both forms of `issues` and
+  [`http-rechecks`](querying.md#find-http-responses-to-recheck).
 - The services are plain Python with typed inputs and outputs. The Command
   boundaries make these services reusable by the planned MCP server.
 - The tool never calls an LLM. [ADR-0004](adr/0004-tool-never-calls-an-llm.md)

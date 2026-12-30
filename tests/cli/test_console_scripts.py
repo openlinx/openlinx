@@ -102,8 +102,8 @@ def test_redirected_help_is_complete(
     commands = pipe.stdout.decode().split("\nCommands:\n")[1]
     names = " ".join(sorted(line.split()[0] for line in commands.splitlines()))
     assert names == (
-        "commands crawl doctor init issues page pages resume rules schema skill sql status stop "
-        "summary"
+        "commands crawl doctor http-rechecks init issues page pages resume rules schema skill sql "
+        "status stop summary"
     )
 
 

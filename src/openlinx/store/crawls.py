@@ -34,7 +34,7 @@ from openlinx.store.ids import Choice, crawl_log_path, crawl_path, new_crawl_id
 from openlinx.store.journal import JournalChoice, confirm_journal_mode
 from openlinx.store.locations import has_crawl, reserve_id
 from openlinx.store.pages import discard_seed_pages, reconcile_seed_pages
-from openlinx.store.preview import is_historical_preview, missing_health_columns
+from openlinx.store.preview import is_historical_preview, missing_health_columns, recorded_queries
 from openlinx.store.reading import decode_crawl_mode, reading, reading_selected
 from openlinx.store.records import (
     CrawlFile,
@@ -241,7 +241,9 @@ def settle_seed_chain(
 
 
 def read_recorded(path: Path, *, selected: CrawlFile | None = None) -> RecordedCrawl:
-    with reading(path, identity=selected.identity if selected is not None else None) as connection:
+    with reading(
+        path, identity=selected.identity if selected is not None else None, snapshot=True
+    ) as connection:
         row = connection.execute(
             select(
                 crawl.c.id,
@@ -279,6 +281,7 @@ def read_recorded(path: Path, *, selected: CrawlFile | None = None) -> RecordedC
             command_argv=_read_crawl_value(row.command_argv, _ARGV.decode, path, "command_argv"),
             crawl_mode=decode_crawl_mode(row.crawl_mode),
             config=config,
+            rule_queries=recorded_queries(connection, config),
             scope=_read_crawl_value(row.scope, _decode_scope, path, "scope"),
             seeds=tuple(urls),
             warnings=_read_crawl_value(row.warnings, decode_recorded_warnings, path, "warnings"),

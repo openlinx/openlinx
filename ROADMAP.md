@@ -443,3 +443,12 @@ and `linx sql`. It needs no new Command, Rule or Crawl Mode.
 Use the pilot to choose the next topic. If several topics need the same
 calculation, specify and test it in OpenLinx before replacing the recipes
 that duplicate it.
+
+### Recheck temporary HTTP failures
+
+[108-explain-temporary-http-failures](openspec/changes/108-explain-temporary-http-failures/proposal.md)
+adds [`linx http-rechecks`](docs/querying.md#find-http-responses-to-recheck)
+to the development CLI. It reads a saved Crawl offline and lists Internal
+URLs that returned 429 or 503, with their direct source Pages. Four Rules
+explain [when to retest](docs/rules.md#retest-a-429-or-503-before-editing-a-page).
+The Crawl keeps the same retry policy. No release has been assigned.

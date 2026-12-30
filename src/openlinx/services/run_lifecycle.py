@@ -118,7 +118,7 @@ def prepare_continuation(
         plan=plan,
         config=config,
         warnings=recorded.warnings,
-        hooks=hooks if hooks is not None else recorded_hooks(recorded.config, path),
+        hooks=hooks if hooks is not None else recorded_hooks(recorded, path),
     )
 
 

@@ -78,7 +78,7 @@ The number of Links followed from the Seed to reach a URL.
 _Avoid_: click depth, level
 
 **Indexability**:
-Whether search engines are allowed to index a URL: *Indexable* or *Non-Indexable*. The **Indexability Status** gives the reason when it is not, such as noindex, canonicalised, blocked by robots.txt or a non-2xx response.
+A Page is *Indexable* when the Crawl observed no exclusion. For a *Non-Indexable* Page, the **Indexability Status** gives the first applicable reason, such as noindex, canonicalised, blocked by robots.txt or a server error. An Indexable Page may still lack a complete document.
 _Avoid_: indexation (that is what a search engine did, not what the page allows)
 
 ### Content

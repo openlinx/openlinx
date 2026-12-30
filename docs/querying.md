@@ -2,7 +2,7 @@
 
 ## Choose a Crawl
 
-`linx summary`, `linx pages`, `linx page`, `linx issues` and `linx sql` all
+`linx summary`, `linx pages`, `linx page`, `linx issues`, `linx http-rechecks` and `linx sql`
 default to `--crawl latest`. In the global Workspace that can select a Crawl
 from another site. Use `--workspace-name NAME` or `--workspace PATH` to
 choose a [Workspace](workspace.md#finding-the-workspace).
@@ -38,6 +38,14 @@ the lookup. The default output is JSON. Use `--format table` for a table.
 | `link_counts` | `inlinks`, `unique_inlinks`, `outlinks`, `unique_outlinks`, `external_outlinks` and the `partial` flag for a Section Crawl. |
 | `html_stored` | Always `false` in this version. |
 | `headers` | Present with `--headers`. The list preserves the order, spelling and repeated entries of the recorded response headers. Cookie values are redacted. |
+
+Check `columns.status_code` even if `columns.indexability` is `indexable` or
+a separate reason such as `noindex` applies. For example, run
+`linx page https://example.com/part --headers`. A 206 with a `Content-Range`
+of `bytes 0-26/1362` reports just the first 27 bytes. A missing range header
+does not establish that the document was complete. A 204 or 205 has no
+content and a 304 has no body. See [Indexability](page-data.md#indexability)
+for the order of exclusions.
 
 `url_not_found` (exit 4) includes up to five suggested Page addresses in
 `details.suggestions`. `headers_not_stored` (exit 4) means the selected Page has
@@ -114,6 +122,108 @@ linx pages --where "title_1 = 'It''s here'" --fields address,title_1
 explains an incompatible literal type. `unknown_column` names a column
 the filter cannot use and suggests close matches.
 
+## Find HTTP responses to recheck
+
+`linx http-rechecks` reads one saved Crawl offline. It makes no requests to
+the site. Use it before changing a Link, an image or a canonical declaration
+because the target returned 429 or 503.
+
+```sh
+linx http-rechecks --crawl ./shop.sqlite
+linx http-rechecks --crawl ./shop.sqlite https://shop.example/s/busy
+```
+
+The first form lists each Internal URL whose last attempt received 429 or
+503, in stored URL order. This includes Checked URLs without a Page. The
+second form takes the exact `url` from that list. A different query string
+can give an empty result. OpenLinx uses the recorded keys and applies no
+further normalisation. Check the Crawl's parameter settings if several
+declarations appear to share a target.
+
+Suppose two Pages use `https://shop.example/s/busy` in eight places. One
+request returned 429 and the control URL `/s/busy?ref=mail` returned 200.
+The first form returns one item.
+
+```json
+{
+  "url": "https://shop.example/s/busy",
+  "status_code": 429,
+  "attempt_count": 1,
+  "retry_after": ["0", "bad", "0"],
+  "next_step": "reduce_load_and_recheck",
+  "http_rule_id": "internal-4xx",
+  "image_broken": true,
+  "canonical_issue_count": 2,
+  "source_count": 2
+}
+```
+
+The second form returns five distinct pairs, ordered by `source_url` and
+`role`. Paths below share the same origin. A dash represents JSON `null`.
+
+| Source Page | Role | `rule_id` | `target_reason` |
+|---|---|---|---|
+| `/s/a` | canonical | `canonical-to-non-indexable` | `client_error` |
+| `/s/a` | hyperlink | — | — |
+| `/s/a` | image | `image-broken` | — |
+| `/s/b` | canonical | `canonical-to-non-indexable` | `client_error` |
+| `/s/b` | hyperlink | — | — |
+
+Repeated Links on one Page count once per role. The list includes nofollow
+hyperlinks and image Links from `srcset` and `poster`. An image Issue belongs
+to the target. A canonical Issue belongs to the source Page and must name the
+selected target. Its saved reason can reflect a robots.txt block. Only the
+Page's resolved canonical counts. Conflicting declarations, self references
+and indirect paths through redirects add no source.
+
+For 429, reduce the request rate before a fresh Crawl. For 503,
+`check_service_and_recheck` means to check service availability, maintenance
+and logs. A 503 alone does not establish rate limiting. Respect applicable
+Retry-After instructions and the site's allowed load. Investigate persistent
+failures before deciding what to edit.
+
+### Check the request time and Rule settings
+
+`attempt_count` includes retries. Only the last response supplies the status
+and `retry_after`. The array preserves repeated and invalid values in order.
+An empty array means the recorded headers contain no Retry-After field.
+`null` means the headers are unavailable. A retry that succeeded, a 429 on
+robots.txt alone and a redirect with Retry-After do not put a target on
+this list.
+
+```sh
+linx http-rechecks --crawl ./shop.sqlite \
+  --fields url,status_code,fetched_at,latest_run_started_at,latest_run_ended_at
+```
+
+`fetched_at` is the UTC start of the last attempt. The other times belong
+to the run with the highest recorded ID. Each missing time is `null`.
+Timestamps alone cannot tell you which run requested the target.
+
+For example, the Seed links to `/a-busy` and `/b-later`. The Crawl stops
+after one request to `/a-busy` returns 429. During Resume, `/b-later` uses
+that URL as both its canonical and an image. The source count rises from
+one to two, the image flag becomes true and the canonical Issue count
+rises from zero to one. The target still has its original `fetched_at`
+and a single attempt. Only a fresh request can show whether it recovered.
+
+Check `state` in the JSON result. Only a completed or stopped Crawl supplies
+recorded Issues. On a running, interrupted or failed Crawl the Issue fields
+are `null`, even if an earlier run recorded a match. Source Pages and roles
+remain available. A stopped Crawl can still have queued URLs.
+
+An older catalogue can lack a Rule. Its Issue fields are also `null`.
+A disabled Rule gives the same result as one without a match, including
+`false` for `image_broken` and zero for `canonical_issue_count`. Check the
+saved settings in the same file before interpreting those values.
+
+```sh
+linx sql --crawl ./shop.sqlite \
+  "SELECT id, enabled FROM rules
+   WHERE id IN ('internal-4xx', 'internal-5xx', 'image-broken', 'canonical-to-non-indexable')
+   ORDER BY id"
+```
+
 ## List Issues
 
 `linx issues` lists one item per Rule that fired. It orders Issues by Issue
@@ -152,12 +262,17 @@ linx sql --crawl 20260927-140312-k3f9 "SELECT id, enabled FROM rules WHERE id = 
 If `enabled` is `0`, the Rule was disabled for that Crawl. Issues reports no
 Affected URLs even if the saved query finds matches. If it is `1`, run
 `rule.reproduce_sql` against the same Crawl to inspect the matches.
-[`linx rules show noindex`](rules.md#read-one-rule) shows the current settings,
-which may have changed since the Crawl started.
+[`linx rules show noindex`](rules.md#read-one-rule) shows the current settings
+and the installed query. Both may have changed since the Crawl started.
+Only run saved SQL from a file you trust, using a read-only connection.
 
 Completed and stopped Crawls read the Affected URLs recorded by the Issues Pass.
-Running, failed and interrupted Crawls evaluate the Rule against the committed
-rows each time.
+Running, failed and interrupted Crawls evaluate installed queries against
+the committed rows each time. Live reads and Resume use the earlier HTTP
+checks for recognised 0.1.0rc1 and pre-Health Crawls. Start a fresh Crawl to
+apply the [updated checks](rules.md#comparing-crawls-across-versions). For
+example, a 304 still contributes to `status_classes.internal.3xx` for an
+Internal URL, while the updated `internal-3xx` Rule omits it.
 
 Affected URLs are ordered by decreasing Unique Inlinks, with `NULL` last and
 ties broken by `url`. Use `--where` with the same
@@ -199,6 +314,148 @@ when no URL matches the filter. With `--limit 0`, both `jsonl` and `table`
 leave stdout empty and report the count on [stderr](cli.md#cursors).
 The `--type`, `--priority` and `--category`
 filters apply to [`linx issues` without a Rule ID](#list-issues).
+
+## Compare two saved Crawls
+
+The [Crawl Diff service](../src/openlinx/services/crawl_diff.py) is an internal
+Python interface. Pass explicit paths to two distinct Crawls, even outside
+a Workspace. Order them as baseline and candidate, regardless of date.
+A renamed copy or the same Crawl after Resume still has the same id.
+
+```python
+from pathlib import Path
+
+from openlinx.services.crawl_diff import CrawlDiffRequest, crawl_diff
+
+expected = ("https://example.org/p",)
+result = crawl_diff(CrawlDiffRequest(Path("a.sqlite"), Path("b.sqlite"), expected))
+```
+
+Use a nonempty list of absolute HTTP or HTTPS URLs without userinfo or
+fragments. The result gives both ids and Crawl States, then one row per
+distinct exact URL in binary order. Case, escapes, ports, slashes and query
+strings matter. A canonical or parameter setting cannot merge two keys.
+
+For each side, check `coverage` in this order.
+
+1. `absent` means the URL has no row. `outside_scope` covers External URLs
+   and URLs outside Scope.
+2. `queued`, `skipped` and `error` retain the fetch outcome. Check `skip_reason`
+   on a skip. `no_response` covers any other missing fetch or status code.
+3. `other_status` means the status differs from 200. A 200 with a missing
+   Page, unsuccessful parse or truncated body gives `incomplete_page`.
+4. `measured` means a complete, parsed Page with a 200.
+
+A 200 followed by a 206 gives `http="changed"` and candidate coverage
+`other_status`. Two equal codes give `same`. A missing code gives `unknown`.
+The service reads one snapshot per file without making requests or changing
+the data. The snapshots may represent different times.
+
+### Read the Page results independently
+
+A comparison needs two completed Crawls and two measured Pages. Check
+each result and its `reason` alongside the raw observations. For example,
+the declared canonical can change while the Content Area hash stays the
+same. The canonical measurement is the saved count and resolved target.
+Zero declarations and two conflicting ones can both have a null target.
+A missing count or hash gives `unmeasured` for that measurement.
+
+For `noindex`, inspect the saved flags and hit count. Both sides need
+a saved pass, an enabled Rule and a recognised definition. The service
+compares stored definitions as data and never executes their SQL. A lone
+hit requires at least one set flag. A missing hit with a set flag or a
+hit with both flags clear gives `inconsistent`. A missing flag gives
+`unmeasured`.
+
+Read `counts` as requested URLs, measured twice, confirmed additions,
+confirmed removals and unresolved `noindex` results.
+
+| Example | Observations in URL order | Counts |
+|---|---|---|
+| A has `noindex` on `/archive` and `/deny`. B has it on `/deny` and `/landing`. | `removed`, `same`, `added` | 3, 3, 1, 1, 0 |
+| Both responses at `/print` have status 200 and `X-Robots-Tag: noindex`. A is HTML and B is PDF. | HTTP `same`, B `incomplete_page`, `noindex` unknown due to `coverage` | 1, 0, 0, 0, 1 |
+
+A saved Issue can disappear when a media type changes. For example,
+two 205 responses can have the same header and only the HTML one a Page.
+Both have `other_status`. No removal is confirmed. An unfinished Crawl
+takes precedence over coverage and gives `incomplete_crawl`, even when
+it has saved hits.
+
+### Check how the Pages were measured
+
+If a required input is missing, malformed or ambiguous, the measurement
+is `unknown` with reason `missing_method`. Otherwise `method_changed` gives
+the first difference in this order.
+
+1. Crawl Mode. The Store reads the [earlier Follow links value](schema.md#compatibility-with-earlier-crawl-files)
+   as `links`.
+2. Resolved Scope, including hosts, folder and include and exclude lists.
+3. `strip_params`, `ignore_robots` and `robots_user_agent`.
+4. Effective User-Agent for Internal URLs, as selected by the saved policy.
+5. Effective Host and Accept-Language for this URL (`request_headers`).
+6. Content Area include and exclude lists for text and Exact Duplicate
+   membership only.
+
+A generated Host includes a non-default port. An omitted Accept-Language,
+an empty field and two values in a different order are distinct even
+without a `Vary` header. The comparison does not expose header values or
+verify credentials, proxy behaviour or what the server actually received.
+
+A version-dependent User-Agent default needs evidence of a single run
+with a known creating version. A missing run history or Resume can leave
+that default unknown. A recorded explicit choice can still be compared.
+Resume can also retain earlier skips and Pages after robots.txt changes.
+For example, two Crawls can finish with the same robots.txt and all 42
+Rule totals equal while only two of six expected URLs were measured twice.
+
+Changing the Content Area to include a header can change both Page hashes
+in a two-Page Crawl. Both get reason `content_area`. An added `noindex`
+on one of them can still be confirmed and its canonical can still be `same`.
+
+### Check the other Pages in a duplicate group
+
+A change of text and a change of group are separate observations. If two
+Pages with identical text get the same rewrite, both Content Area hashes
+change and the group stays the same. If only one gets the rewrite, both
+URLs can lose their Exact Duplicate hits together.
+
+Check `row.duplicates` for each requested URL. Each side gives the full
+set of matching URLs in binary order, including the URL itself. An empty
+tuple means a verified eligible Page had no hit. A null means membership
+could not be established. The raw `duplicate_hits` counts stay visible.
+A missing hit, a contradictory group size or a hit without its Page can
+make the saved group `inconsistent`. The service never fills in a missing hit.
+
+The check includes direct members from both sets, even outside the list.
+For example, A groups `/a` and `/b`. B measures only `/a`. Requesting just
+`/a` gives sets of two and zero, but `member` points to `/b` with reason
+`coverage`. A Page that gained `noindex` can also leave a group. Check its
+Indexability before interpreting the change.
+
+The service checks the saved Rule on each side. Both definitions require
+parsed, Indexable Pages with the same non-null Content Area hash. RC1
+includes all statuses. The current definition requires a known status
+outside 204, 205, 206 and 304. For example, two 200s and a matching 206
+give three members under RC1 and two today. Comparing those groups gives
+`method_changed` with reason `rule_definition`. Two current Crawls can
+agree on the two members. Two RC1 Crawls can agree on the saved members
+and still give `unknown` if one peer now has a 206. An independent
+`noindex` addition on a fourth Page can still be confirmed.
+
+Read the two levels in `result.duplicates` separately.
+
+- `comparable`, `own_unresolved` and `peer_unresolved` count requested
+  URLs. `added` and `removed` count individual hit changes on comparable
+  URLs only.
+- `appeared`, `disappeared`, `membership_changed`, `same` and `unresolved`
+  count distinct pairs of sets in `result.groups`. Each pair needs at
+  least one known nonempty set. Splitting four members into two pairs
+  gives two `membership_changed` results and zero individual hit changes.
+
+Each group lists the requested URLs it represents. Their own evidence
+takes precedence over other members, in binary URL order. Checks stop
+at direct peers. They do not follow a peer's other groups recursively.
+Keep unresolved pairs separate when counting fixes.
 
 ## Read-only SQL
 

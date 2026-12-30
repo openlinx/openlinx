@@ -3,7 +3,6 @@
 from collections import Counter
 from collections.abc import Sequence
 from itertools import pairwise
-from pathlib import Path
 from typing import Any, get_args
 
 from sqlalchemy import Connection, case, func, literal, select
@@ -114,9 +113,7 @@ _RANKED = (
 )
 
 
-def summary_in(
-    connection: Connection, path: Path, catalogue: Sequence[RuleQuery], *, top: int
-) -> SummaryModel:
+def summary_in(connection: Connection, catalogue: Sequence[RuleQuery], *, top: int) -> SummaryModel:
     """Read the metadata and compute each summary section from the same snapshot."""
     metadata = metadata_in(connection)
     info = _crawl_info(connection, metadata)
@@ -129,7 +126,7 @@ def summary_in(
         crawl_depth=_depth(connection, info.section_crawl),
         response_time_ms=_response_times(connection),
         health_score=_health(connection, metadata, catalogue),
-        issues=_issues(ordered_issues_in(connection, path, catalogue), top),
+        issues=_issues(ordered_issues_in(connection, catalogue), top),
     )
 
 

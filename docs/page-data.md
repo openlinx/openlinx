@@ -163,13 +163,16 @@ The `X-Robots-Tag` flags are set for every Page. Without the header, `x_robots_t
 
 `redirect_type` and `redirect_url` describe the first redirect that applies, in this order:
 
-- **`http_redirect`**: every 3xx Page, including one with no target. The Crawl core supplies the normalized target used for `urls.redirect_url_id`; the Page handler copies that same target in the URL's own unit. A missing `Location`, an unsupported target such as `mailto:`, or a status the core does not follow, such as 300, leaves `redirect_url` NULL while the type remains `http_redirect`. An HTTP redirect to the Page's own URL keeps that target; the core records the loop and avoids fetching it again.
+- **`http_redirect`**: every 3xx Page except a 304, including one with no target. The Crawl core supplies the normalized target used for `urls.redirect_url_id`; the Page handler copies that same target in the URL's own unit. A missing `Location`, an unsupported target such as `mailto:`, or a status the core does not follow, such as 300, leaves `redirect_url` NULL while the type remains `http_redirect`. An HTTP redirect to the Page's own URL keeps that target; the core records the loop and avoids fetching it again.
 - **`http_refresh`**: a 2xx Page whose `Refresh` header names a URL, such as `Refresh: 0; url=/new`.
 - **`meta_refresh`** for an analysed Page without an HTTP Refresh redirect. After successful Page extraction, the `meta_refresh` column holds the first refresh `<meta>` element's `content`. If that content contains a URL reference, the redirect uses the first `meta_refresh` Link the Crawl discovers. A first element that only sets a reload delay (`content="300"`) leaves the Page without a meta refresh redirect even if a later element names a URL. If the Page extractor fails (`urls.parse_error` is `extractor_error`), `meta_refresh` is NULL and the first discovered `meta_refresh` Link can supply `redirect_url`.
 
 For example, if an otherwise indexable Page declares `0; url=http://[::1` and then `0; url=/next`, the first reference yields no Link. The `meta_refresh` column keeps the first element's text, `redirect_url` points to `/next`, and the Page is non-indexable with reason `redirected`.
 
 Refresh targets come from the Crawl core's discovered Links. A Refresh that names the Page's own normalized URL, as a live page reloads, is no redirect; a self-targeting HTTP Refresh can therefore fall through to a meta refresh. Without a redirect both columns are NULL.
+
+A 304 (Not Modified) keeps any raw `Location` in `urls.redirect_location`.
+The Crawl does not follow it. Both Page redirect columns stay NULL.
 
 `javascript_redirect` is filled from v1.1, by JavaScript rendering.
 
@@ -189,16 +192,31 @@ These columns are populated only for analysed Pages, including the columns for
 
 ## Indexability
 
-`indexability` says whether a search engine may index the Page, and `indexability_status` gives the first reason it may not, in the order a search engine meets them:
-1. `blocked_by_robots_txt`: robots.txt disallows the URL, which a Crawl fetches anyway only under `--ignore-robots`.
-2. `redirected`: a 3xx response.
-3. `client_error`: a 4xx response, or a status of 600 or more, such as the 999 some sites send to bots.
-4. `server_error`: a 5xx response.
-5. `noindex`: the robots `<meta>` or the `X-Robots-Tag` says noindex.
-6. `redirected`: a meta refresh or HTTP Refresh redirect (see [Redirects](#redirects)).
-7. `canonicalised`: the canonical URL is another URL.
+An Indexable Page has no observed exclusion. A Non-Indexable Page has an
+`indexability_status` giving the first reason that applies in this order.
 
-A search engine first has to be allowed to fetch the URL, then needs a usable response, and only then reads the directives. Every 2xx can be indexed, not only 200. A self-referencing canonical keeps a Page indexable, and so do canonicals that disagree, since they leave `canonical_url` NULL.
+1. `blocked_by_robots_txt` applies when robots.txt disallows the URL and the Crawl fetched it under `--ignore-robots`.
+2. `redirected` applies to a 3xx response other than 304.
+3. `client_error` applies to a 4xx response or a status of 600 or more, such as the 999 some sites send to bots.
+4. `server_error` applies to a 5xx response.
+5. `noindex` applies when the robots `<meta>` or `X-Robots-Tag` says noindex.
+6. `redirected` also applies to a [meta refresh or HTTP Refresh redirect](#redirects).
+7. `canonicalised` applies when the canonical URL is another URL.
+
+Check `status_code` alongside `indexability` before drawing conclusions about
+the document. A 204 or 205 has no content, a 206 can be a fragment and a 304
+has no body. None of these statuses alone excludes a Page. A recorded
+`X-Robots-Tag: noindex` still applies, even on a 304. A robots.txt block takes
+precedence. [Inspect the Page and its headers](querying.md#inspect-a-page)
+to check what the server sent.
+
+A self-referencing canonical supplies no exclusion. Conflicting canonicals
+leave `canonical_url` NULL and supply no exclusion either.
+
+Resume keeps the original classification for
+[recognised 0.1.0rc1 and pre-Health Crawls](rules.md#comparing-crawls-across-versions).
+In those Crawls a 304 keeps `http_redirect` and, unless robots.txt wins,
+`redirected`. This also applies to Pages fetched during Resume.
 
 ## Links
 

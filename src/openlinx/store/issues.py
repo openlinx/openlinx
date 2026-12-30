@@ -108,7 +108,7 @@ _RULE_EVALUABLE = select(_EVALUABLE).where(rules.c.id == bindparam("rule_id"))
 _RECORDED_IDS = select(rules.c.id)
 
 
-def _materialised(connection: Connection) -> bool:
+def issues_are_stored(connection: Connection) -> bool:
     state: CrawlState = connection.execute(_ISSUE_STATE).scalar_one()
     return state in ("completed", "stopped")
 
@@ -127,7 +127,7 @@ def issues_in(
     rule_ids: frozenset[str] | None = None,
 ) -> Select[Any]:
     """A composable issues view on a reading() connection."""
-    if _materialised(connection):
+    if issues_are_stored(connection):
         if rule_ids is None:
             return _STORED_ISSUES
         # Filter the count by the primary key prefix. A filter on the grouped view's
@@ -180,7 +180,7 @@ def affected_urls_in(
 ) -> Select[Any]:
     """One Rule's url_id and raw JSON detail on a reading() connection."""
     evaluable = _recorded_rule_is_evaluable(connection, rule_id)
-    if _materialised(connection):
+    if issues_are_stored(connection):
         return _AFFECTED.where(affected_urls.c.rule_id == rule_id)
     if not evaluable:
         return _AFFECTED.where(false())
@@ -238,7 +238,7 @@ def url_issues_in(
     connection: Connection, url_id: int, catalogue: Sequence[RuleQuery]
 ) -> list[UrlIssue]:
     """Read the URL's Issue details within the caller's snapshot."""
-    if _materialised(connection):
+    if issues_are_stored(connection):
         statement = select(affected_urls.c.rule_id, affected_urls.c.detail).where(
             affected_urls.c.url_id == url_id
         )

@@ -65,7 +65,7 @@ def page_in(
         "url": columns["address"],
         "segment": None,
         "columns": columns,
-        "issues": page_issues_in(connection, path, catalogue, url_id),
+        "issues": page_issues_in(connection, catalogue, url_id),
         "redirect_chain": _redirect_chain(connection, url_id),
         "link_counts": link_counts,
         "html_stored": False,

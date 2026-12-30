@@ -1,10 +1,12 @@
-"""Recognise the shipped pre-Health Rules preview without changing its schema."""
+"""Recognise recorded Rule catalogues without changing the Crawl schema."""
 
+from collections.abc import Mapping
 from hashlib import sha256
 
 from sqlalchemy import Connection, select
 
 from openlinx.json_numbers import decode_json_object
+from openlinx.store.records import RecordedQueries
 from openlinx.store.schema import crawl, rules
 
 PREVIEW_PLACEHOLDER_IDS = ("h2-missing", "low-word-count", "url-parameters")
@@ -75,3 +77,27 @@ def is_historical_preview(connection: Connection, missing_health: tuple[str, ...
     return {row.id for row in queries} == _PREVIEW_RULE_IDS and all(
         row.reproduce_sql == PREVIEW_NO_ROWS for row in queries if row.id in PREVIEW_PLACEHOLDER_IDS
     )
+
+
+def recorded_queries(
+    connection: Connection, config: Mapping[str, object] | None = None
+) -> RecordedQueries | None:
+    """Require the same ids in both snapshots, including any disabled Rules."""
+    if config is None:
+        try:
+            config = decode_json_object(connection.execute(select(crawl.c.config)).scalar_one())
+        except ValueError:
+            return None
+    recorded = config.get("rules")
+    if not isinstance(recorded, dict):
+        return None
+    pairs = tuple((row.id, row.reproduce_sql) for row in connection.execute(_RULE_QUERIES))
+    if recorded.keys() != {rule_id for rule_id, _ in pairs}:
+        return None
+    preview = recorded.keys() == _PREVIEW_RULE_IDS
+    if preview:
+        if not is_historical_preview(connection, missing_health_columns(connection)):
+            return None
+        # The schema check above verified the three historical no-op queries.
+        pairs = tuple(pair for pair in pairs if pair[0] not in PREVIEW_PLACEHOLDER_IDS)
+    return RecordedQueries(pairs, preview)

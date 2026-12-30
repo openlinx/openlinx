@@ -273,6 +273,22 @@ def test_canonical_to_a_non_html_200_response(fixture_site: StartSite) -> None:
     )
 
 
+@pytest.mark.usefixtures("temp_workspace")
+def test_a_non_html_304_does_not_establish_a_redirect_or_a_page_directive(
+    fixture_site: StartSite,
+) -> None:
+    _assert_indexable_target(
+        fixture_site,
+        "/cached",
+        Status(
+            304,
+            content_type="text/plain",
+            headers=[("Location", "/wrong"), ("X-Robots-Tag", "noindex")],
+        ),
+        (304, "text/plain", 1, 0, None, None),
+    )
+
+
 def _assert_indexable_target(
     fixture_site: StartSite, path: str, route: Page | Status, expected_target: tuple[object, ...]
 ) -> None:

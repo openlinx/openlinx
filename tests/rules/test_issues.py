@@ -3,9 +3,7 @@
 import json
 import threading
 from dataclasses import replace
-from decimal import Decimal
 from http.client import HTTPConnection
-from operator import itemgetter
 from pathlib import Path
 from time import monotonic, sleep
 from typing import Any
@@ -28,7 +26,7 @@ from tests.support.cli import await_event, start_cli_process
 from tests.support.clock import FakeClock
 from tests.support.crawling import crawl_result, crawled
 from tests.support.crawls import query
-from tests.support.rules import PREVIEW_NO_ROWS, V01_RULE_IDS
+from tests.support.rule_results import assert_all_rules_reproduce, decoded_details
 from tests.support.workspace import TempWorkspace
 from tests.support.writer import replay_now
 
@@ -109,7 +107,7 @@ def test_detail_is_stored_as_json(fixture_site: StartSite) -> None:
     assert isinstance(detail, str)
     assert json.loads(detail) == {"length": 61}
     [(sql,)] = query(file, "SELECT reproduce_sql FROM rules WHERE id = 'title-too-long'")
-    assert _decoded_details(query(file, sql)) == _decoded_details([(url_id, detail)])
+    assert decoded_details(query(file, sql)) == decoded_details([(url_id, detail)])
 
 
 @pytest.fixture
@@ -303,22 +301,6 @@ def test_replay_replaces_only_the_affected_urls_of_one_rule(
     ) == [(root + "titled",)]
 
 
-def _json_number(token: str) -> tuple[Decimal]:
-    # A tuple keeps JSON numbers distinct from booleans. JSON arrays decode as lists.
-    return (Decimal(token),)
-
-
-def _decoded_details(rows: list[tuple[Any, ...]]) -> list[tuple[int, object]]:
-    decoded = []
-    for url_id, detail in sorted(rows, key=itemgetter(0)):
-        value = None
-        if detail is not None:
-            value = json.loads(detail, parse_int=_json_number, parse_float=_json_number)
-            assert isinstance(value, dict), f"expected a JSON object in detail, got {detail!r}"
-        decoded.append((url_id, value))
-    return decoded
-
-
 @pytest.mark.usefixtures("temp_workspace")
 def test_a_rule_s_query_returns_its_stored_affected_urls(fixture_site: StartSite) -> None:
     server = fixture_site(RULE_PAGES)
@@ -326,19 +308,12 @@ def test_a_rule_s_query_returns_its_stored_affected_urls(fixture_site: StartSite
 
     assert query(file, "SELECT state FROM crawl") == [("completed",)]
     assert (server.url("/rules/untitled"), None) in stored_missing_titles(file)
-    rules = dict(query(file, "SELECT id, reproduce_sql FROM rules WHERE enabled = 1"))
-    assert rules.keys() == V01_RULE_IDS
     assert query(
         file,
         "SELECT url FROM affected_urls JOIN urls ON urls.id = affected_urls.url_id "
         "WHERE rule_id = 'internal-4xx'",
     ) == [(server.url("/rules/gone"),)]
-    for rule_id, sql in rules.items():
-        assert sql.strip() != PREVIEW_NO_ROWS, rule_id
-        stored = query(
-            file, "SELECT url_id, detail FROM affected_urls WHERE rule_id = ?", (rule_id,)
-        )
-        assert _decoded_details(query(file, sql)) == _decoded_details(stored), rule_id
+    assert_all_rules_reproduce(file)
 
 
 @pytest.fixture

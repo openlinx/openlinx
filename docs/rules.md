@@ -58,6 +58,50 @@ In the same read snapshot as the Issues reader, the default source is the materi
 source as `affected`, with columns `url_id` and `rule_id`. An empty Segment has zero counts
 and a NULL score.
 
+## Retest a 429 or 503 before editing a Page
+
+Use [`linx http-rechecks`](querying.md#find-http-responses-to-recheck) to trace a
+saved response to its source Pages. Reduce the request rate after a 429. For
+a 503, check availability, maintenance and server logs. A 503 alone does
+not establish rate limiting. Respect applicable Retry-After instructions
+and the site's load limits before making a fresh Crawl.
+
+Compare two completed Crawls with the same Seed, Scope, Rule settings and
+source declarations. In this example both have retries disabled. The two
+Commands only read the saved files.
+
+```sh
+linx http-rechecks --crawl ./before.sqlite --fields url,status_code
+linx http-rechecks --crawl ./after.sqlite --fields url,status_code
+```
+
+The first list contains `/busy.png` (429), `/fail` (503) and `/limit` (429).
+Only `/fail` (503) remains in the second. Check what the second Crawl
+actually received, including the media type of the image.
+
+```sh
+linx sql --crawl ./after.sqlite \
+  "SELECT u.url, u.status_code, u.content_type, p.indexability
+   FROM urls AS u LEFT JOIN pages AS p ON p.url_id = u.id ORDER BY u.url"
+```
+
+| Unchanged source | Second response | Rule matches that disappear |
+|---|---|---|
+| `/` embeds `/busy.png` | 200, `image/png` | `internal-4xx` and `image-broken` on `/busy.png` |
+| `/to-limit` declares `/limit` as canonical | 200, Indexable HTML | `internal-4xx` on `/limit` and `canonical-to-non-indexable` on `/to-limit` |
+
+The `canonicalised` match on `/to-limit` remains. Investigate the persistent
+503 separately. A 404 for another image, a 410 and a canonical pointing to
+a noindex Page still need their own checks.
+
+- A 200 HTML sign-in Page can clear `image-broken`. Verify the intended image.
+- A checked External URL can trigger `image-broken`. The recheck list covers
+  only Internal URLs. Check `linx issues image-broken --crawl ./after.sqlite`.
+- A stopped Crawl can leave URLs queued. Resume can add source Pages without
+  another request to the target. Check the [request time](querying.md#check-the-request-time-and-rule-settings)
+  and the actual response. Reading or resuming a Crawl preserves its saved
+  Rule guidance, which can differ from `linx rules show`.
+
 ## Rules evaluated by a Crawl
 
 The response-code Rules belong to `response_codes`, and the `http-url` Rule belongs to
@@ -69,7 +113,7 @@ The response-code Rules belong to `response_codes`, and the `http-url` Rule belo
 | `internal-5xx` | `issue` | `high` | An Internal URL has a recorded HTTP status from 500 through 599. | JSON object with `status_code` |
 | `internal-no-response` | `issue` | `high` | An Internal URL has `fetch_state = 'error'` and a recorded `fetch_error` other than `record_failed`. | JSON object with `error`, the recorded `fetch_error` |
 | `internal-blocked-by-robots-txt` | `warning` | `medium` | An Internal URL has `blocked_by_robots_txt` set to 1 because robots.txt disallows it for the Crawl's robots user-agent token, including with `--ignore-robots`. | SQL `NULL` |
-| `internal-3xx` | `warning` | `low` | An Internal URL has a recorded HTTP status from 300 through 399. | JSON object with `status_code` and `redirect_url`, the absolute Internal or External URL referenced by `redirect_url_id` or JSON `null` when no target was recorded. |
+| `internal-3xx` | `warning` | `low` | An Internal URL has a recorded HTTP status from 300 through 399 except 304 (Not Modified). | JSON object with `status_code` and `redirect_url`, the absolute Internal or External URL referenced by `redirect_url_id` or JSON `null` when no target was recorded. |
 | `redirect-chain` | `warning` | `medium` | An Internal URL's Redirect Chain exceeds its recorded `max_hops` threshold (default 1 hop). | JSON object with `hops` and the absolute `final_url` where the walk stopped |
 | `redirect-loop` | `issue` | `high` | An Internal URL has `in_redirect_loop` set to 1. | JSON object with `hops`, the number of distinct URLs in that loop, including any External URLs. A self-redirect counts as one URL. |
 | `http-url` | `warning` | `high` | An Internal URL with scheme `http` has a recorded response status from 200 through 299. A redirect from HTTP to HTTPS falls outside that range. | JSON object with `status_code` |
@@ -106,9 +150,18 @@ robots.txt timeout can record a fetch error for an Internal URL before the Crawl
 When the Crawl receives a response but cannot record it, the `record_failed` warning reports
 the write failure. The `internal-no-response` Rule excludes that case.
 
+A 304 validates a cached response. `linx summary` counts it in the 3xx status class.
+Even with a Location header it causes no `internal-3xx` warning and adds no redirect
+hop. A 301 without a Location header still gives a warning with `redirect_url` set
+to JSON `null`.
+
 The Redirect Chain walk follows recorded targets, including External URLs. It counts each
-recorded 3xx response once, including a terminal 3xx without a target, and stops at the first
-non-3xx or unrequested URL, a 3xx without a target, or the first repeated URL.
+3xx response except 304 once, including a redirect without a target. It stops at a 304,
+a non-3xx or unrequested URL, a redirect without a target or the first repeated URL.
+For example, if `/a` and `/b` each redirect with 301 and `/cached` returns 304, the
+path `/a` → `/b` → `/cached` has two hops. At the default threshold only `/a` appears
+in `redirect-chain`, with the absolute URL of `/cached` in `final_url`.
+
 `--max-redirects` limits how many consecutive redirects the Crawl follows. For example,
 with `--max-redirects 1`, the Crawl can record two consecutive 301 responses and skip the
 second response's target with `max_redirects`. The walk counts both responses (`hops = 2`)
@@ -120,8 +173,26 @@ requested separately. `redirect-chain` fires when `hops` exceeds the recorded Ru
 The `redirect-loop` Rule requires a recorded `in_redirect_loop = 1` for each Affected URL,
 even when the recorded targets form a closed loop.
 
-The title, meta description and heading Rules apply to analysed Pages (`urls.parsed = 1`).
+### Which responses can support a Page check?
+
+The 23 Rules in `titles`, `meta_descriptions`, `headings`, `canonicals` and `content`
+check analysed Pages (`urls.parsed = 1`). They skip **source** Pages with status
+204, 205, 206 or 304. Those responses provide no document or only a range of bytes.
+A 206 stays outside the checks even if `Content-Range` appears to cover the full file
+or `body_truncated = 0`. That flag describes how much of this response the Crawl read.
+The same restriction applies when counting duplicates and listing group members.
+
+A short or empty 200 can still need a title. So can a 202 or 203.
 Missing measurements from a failed extractor do not trigger these Rules on their own.
+
+For example, Crawl four HTML URLs over HTTP. The Seed at `/` returns 200 with a short
+paragraph and Links to `/a-empty` (204), `/b-part` (206) and `/c-cached` (304).
+The Seed has no title, meta description, headings or canonical. Only `/` appears in
+`title-missing`, `meta-description-missing`, `h1-missing`, `h2-missing`,
+`canonical-missing` and `low-word-count`. The separate `http-url` check still
+lists `/`, `/a-empty` and `/b-part`.
+
+### Titles, meta descriptions and headings
 
 In v0.1, `title-too-long` uses the title's recorded character count and returns `length`.
 `meta-description-too-long` reads the first description's stored character count and pixel
@@ -136,8 +207,13 @@ that helps people recognise the Page in search results.
 
 Read a Rule's guidance and reproducing SQL with [`linx rules show`](#read-one-rule).
 
-The `canonicals`, `directives` and `content` categories apply to analysed Pages
-(`internal_pages`, with `urls.parsed = 1`). `canonicalised` reads the stored Indexability
+### Canonicals
+
+A 206 can record a canonical Link. You can still find the source in
+[`linx http-rechecks`](#retest-a-429-or-503-before-editing-a-page) when its target
+returns 429 or 503, even though no canonical Rule reports that source.
+
+`canonicalised` reads the stored Indexability
 Status, so a self-canonical or a higher-priority status such as `noindex` gives no Issue
 for that Rule. `canonical-missing` exempts Pages with a noindex directive from either source.
 
@@ -147,11 +223,18 @@ Non-Indexable. For a target Page, the Rule reads the stored Indexability and use
 Indexability Status as `target_reason`. The possible reasons are `blocked_by_robots_txt`,
 `redirected`, `client_error`, `server_error`, `noindex` and `canonicalised`.
 
+A 204, 205, 206 or 304 alone gives no Issue for the source. A target Page
+with an independent exclusion still counts. For example, an HTML 304 with
+`X-Robots-Tag: noindex` gives the source `target_reason` `noindex`. The
+target has `urls.parsed` 0, so the `noindex` Rule itself reports no Issue on
+that target. A robots.txt block takes priority over the header. See
+[Page Indexability](page-data.md#indexability).
+
 For a target without a Page, the Rule uses the first applicable reason in this order.
 
 1. `blocked_by_robots_txt` applies when the Crawl records a robots.txt prohibition, including
    when the target was skipped and has zero requests.
-2. `redirected` applies to a recorded 3xx response.
+2. `redirected` applies to a recorded 3xx response except 304 (Not Modified).
 3. `client_error` applies to a recorded 4xx response or a status of 600 or above.
 4. `server_error` applies to a recorded 5xx response.
 5. `no_response` requires a failed request to the target URL itself (`fetch_state = 'error'`
@@ -159,8 +242,11 @@ For a target without a Page, the Rule uses the first applicable reason in this o
    The Rule excludes `fetch_error = 'record_failed'` from this reason because it describes a
    Store write failure, even with a positive attempt count.
 
-An allowed 200 PDF gives no Issue. A skipped or queued target gives no Issue when the Crawl
-has recorded neither a robots.txt prohibition nor a request outcome for it.
+An allowed 200 PDF gives no Issue. An allowed plain text 304 also gives no
+Issue, even with a Location or X-Robots-Tag header. Check `response_headers`
+for the fields sent by the server. A target without a Page has no Page
+directives to evaluate. A skipped or queued target gives no Issue when the
+Crawl has recorded neither a robots.txt prohibition nor a request outcome for it.
 
 If the target `https://example.test/b` has the stored Indexability Status `redirected`,
 the detail is `{"canonical_url": "https://example.test/b", "target_reason": "redirected"}`.
@@ -170,6 +256,9 @@ A timeout requesting the target gives
 `{"canonical_url": "https://example.test/b", "target_reason": "no_response"}`.
 Run `linx rules show canonical-to-non-indexable` for the guidance and reproducing SQL.
 
+### Directives
+
+The `directives` Rules check analysed Pages, including parsed 206 responses.
 For `noindex`, each source is listed when its stored flag is 1. If only the applicable
 HTTP `X-Robots-Tag` header gives noindex, the detail is `{"sources": ["x_robots_tag"]}`.
 When both sources apply, `meta_robots` comes first, as in
@@ -178,9 +267,16 @@ the Page's Indexability Status is `blocked_by_robots_txt`.
 Run `linx rules show noindex` for the guidance and reproducing SQL.
 [Robots directives](crawling.md#robots-directives)
 
+Compare the recorded headers when the number of Issues changes. For example, `/print`
+returns 200 with `X-Robots-Tag: noindex` in two fresh Crawls. The HTML response gives
+one Page and one `noindex` match. When the same URL returns a PDF, both counts drop
+to zero. The header remains in `response_headers` in both Crawls.
+
 `nofollow` uses the Page-wide directive flags. `meta-refresh` reads the recorded HTML
 declaration, including a timed reload with no target. The `redirect_url` is the Page's
 recorded redirect target.
+
+### Content
 
 Both Content Rules require Indexable Pages. `low-word-count` counts words in the Content
 Area and skips unmeasured counts. `exact-duplicate` excludes Pages without a hash. It
@@ -273,10 +369,10 @@ the same fields in each item by default.
   "applies_to": "internal_pages",
   "enabled": true,
   "thresholds": {"max_chars": {"value": 60, "default": 60, "unit": "characters"}},
-  "description": "A Page's first title is longer than max_chars characters.",
+  "description": "A Page's first title is longer than max_chars characters. This check skips source Pages with HTTP status 204, 205, 206 or 304.",
   "why_it_matters": "Search engines cut a long title short in their results, so its end, often the brand or what sets the Page apart, is not shown.",
   "how_to_fix": "Shorten the title to the limit, with the words that describe the Page first.",
-  "reproduce_sql": "SELECT pages.url_id, json_object('length', pages.title_1_length) AS detail\nFROM pages\nJOIN urls ON urls.id = pages.url_id\nWHERE urls.parsed = 1 AND pages.title_1_length > (\n    SELECT json_extract(thresholds, '$.max_chars') FROM rules WHERE id = 'title-too-long'\n)"
+  "reproduce_sql": "SELECT pages.url_id, json_object('length', pages.title_1_length) AS detail\nFROM pages\nJOIN urls ON urls.id = pages.url_id\nWHERE urls.parsed = 1\n  -- No content, a partial response or a 304 cannot establish a whole document.\n  AND urls.status_code NOT IN (204, 205, 206, 304) AND pages.title_1_length > (\n    SELECT json_extract(thresholds, '$.max_chars') FROM rules WHERE id = 'title-too-long'\n)"
 }
 ```
 
@@ -351,6 +447,26 @@ The pre-Health exception applies to the original preview schema with its 18 Rule
 snapshots and the exact shipped SQL of all three placeholders. A Crawl that lost any of its
 Health fields is refused before Continue writes to it or sends an HTTP request.
 
+### Comparing Crawls across versions
+
+`linx rules list` and `linx rules show` describe the installed catalogue.
+`linx issues` uses the selected Crawl. Resume preserves the HTTP checks of a
+recognised 0.1.0rc1 Crawl or pre-Health preview. Those Crawls still classify
+an HTML 304 as an HTTP redirect, even on a Page first fetched during Resume.
+Start a fresh Crawl to apply
+the updated document and redirect checks to every URL.
+
+For the [four HTML responses](#which-responses-can-support-a-page-check) with
+default Rules, all four Pages count towards the Health Score in both versions.
+
+| Crawl | `title-missing` Affected URLs | `internal-3xx` Affected URLs | Health Score |
+|---|---|---|---|
+| 0.1.0rc1, including after Resume | `/`, `/a-empty`, `/b-part` | `/c-cached` | 25 |
+| Fresh Crawl with the updated checks | `/` | None | 75 |
+
+The site can return identical responses in these two Crawls. Check the recorded
+Rule definitions before attributing a score change to a site fix.
+
 ## Read Issues from a crawl file
 
 Run these queries against the SQLite file of a Crawl with `title-missing` enabled.
@@ -396,8 +512,9 @@ show stored rows. A resumed Crawl can still have rows from its previous pass.
 
 ## Reproducing queries
 
-Both Rules Commands include `reproduce_sql`, a read-only SELECT that returns `url_id`
-and `detail` from a crawl file. If you saved the JSON result of `linx crawl`
+The installed `reproduce_sql` from `linx rules show` is a read-only SELECT that
+returns `url_id` and `detail`. Use it to see which rows **today's** Rule would
+match in a crawl file. If you saved the JSON result of `linx crawl`
 as `crawl.json`, use its `crawl_file` directly. Run this example from the
 Crawl's Workspace. It uses `jq` and the SQLite CLI.
 
@@ -407,8 +524,15 @@ crawl_file=$(jq -er '.crawl_file' crawl.json) &&
   sqlite3 -readonly -header -column "$crawl_file" "$query"
 ```
 
-To compare this query with the definition recorded at Crawl creation, inspect
-`rules.reproduce_sql` in the crawl file. The recorded `enabled` value shows whether
-the Rule was enabled for that Crawl. The SQL can return matches for a disabled
-Rule. Issues includes only enabled Rules. To reproduce the recorded result,
-use the saved query for a Rule with `enabled = 1`.
+To reproduce an earlier result, inspect `rule.reproduce_sql` in the JSON from
+`linx issues title-missing --crawl "$crawl_file"`. It comes from the Crawl's
+`rules` table. Check `enabled = 1` there, since a disabled Rule's SQL can still
+match rows. Only replay saved SQL from a trusted file, using a read-only
+connection. For example, on the 0.1.0rc1 file above, the installed query
+returns one row and the saved query returns three.
+
+For live reads and Resume, OpenLinx compares the saved Rule ids and the
+affected SQL texts, including disabled Rules, to identify the catalogue.
+It runs only queries shipped with the installed package. A supported file
+with a mixture of query versions uses the current checks. Reading a finished
+Crawl leaves the saved results intact.

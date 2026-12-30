@@ -1,5 +1,6 @@
 """Declare the Rules for image markup and the outcomes of requests to image targets."""
 
+from openlinx.rules.guidance import HTTP_RECHECK
 from openlinx.rules.model import Rule, Threshold
 
 # EXISTS keeps one result per target even when several Pages reference the same image.
@@ -78,6 +79,9 @@ IMAGE_BROKEN = Rule(
     description="A checked image returned a 4xx or 5xx status or its request failed.",
     why_it_matters="Visitors can miss content when an image cannot be loaded.",
     how_to_fix=(
+        "On 429 or 503, verify the target and image content before replacing or removing "
+        "the image. "
+        f"{HTTP_RECHECK} "
         "Restore the image at its URL, update the Page Links to the intended image, "
         "or remove the reference if the image is no longer needed."
     ),

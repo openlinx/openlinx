@@ -205,6 +205,19 @@ Task 12.4 moved to group 4 as task 4.0.
 - [x] 4.17 Before archiving, check the full guard list under Risks against the final tests. Give each guard its test name and the failure class it covers.
   - All 87 entries in [Risks](design.md#guard-tests-without-scenarios) identify one test each and name the failure it catches. All 107 parametrized cases passed in each of the nine jobs on `ea85c11e`. Reconcile any additions before archiving.
 
+## 4c. Page evidence for a 304 (v0.1)
+
+Coordinate these changes with [HTTP evidence in Rules](../109-qualify-http-page-evidence/tasks.md).
+Keep the existing schema, discovery policy and raw status counts.
+
+- [x] 4.18 Drive "Not Modified with a stray Location" at seam 3+6. Preserve the raw header, verify the recorded columns and check that the server receives no request for the stray target.
+- [x] 4.19 Drive "No independent exclusion" and "Header still excludes the cached Page" at seam 4. Use the same HTTP redirect decision in the columns and Indexability.
+- [x] 4.20 Guard "Reset Content preserves an independent header exclusion" and "Moved permanently remains a redirect" at seam 4. Retain the priority of a robots.txt block.
+- [x] 4.21 At seams 2 and 3+6, use the Resume scenarios in 109 group 3 to verify new Page writes for current, RC1, pre-Health preview and mixed snapshots. Check disabled Rules as well.
+- [x] 4.22 Drive "Evidence guidance is discoverable" and "Range is visible on the Page" at seams 1 and 6. Update the schema descriptions and the Page and query guides. Verify the schema keys, types and version stay unchanged.
+- [x] 4.23 Guard "Page JSON on Windows" at seam 1. Run the subprocess with the spaced path, including native Windows in CI.
+- [x] 4.24 Review Standards and Spec with 109 group 3. Check v0.1 scenario coverage and strict OpenSpec validation. Record native CI separately from the local checks.
+
 ## 13. SERP pixel widths
 
 Task 13.4 ships in v0.1. The remaining tasks follow in v0.2.

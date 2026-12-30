@@ -101,6 +101,7 @@ does not add it to the direct test seams.
 
 | Folder | Seam |
 |---|---|
+| [HTTP rechecks](../tests/cli/test_http_rechecks.py) | 1 and 8, discovery, output, diagnostics and installed Skill references. [Paging](../tests/cli/test_http_recheck_paging.py) covers both lists. [Offline reads](../tests/cli/test_http_recheck_offline.py) check for requests and writes and exercise the console. |
 | `tests/cli/` | 1, CLI, including [Page and Summary diagnostics](../tests/cli/test_page_summary_diagnostics.py) and [read-only Query Commands](../tests/cli/test_query_contract.py) |
 | `tests/diagnostics/` | 4, Doctor's check decisions; 1 and 3, the public report and [loopback probes](../tests/cli/test_doctor_network.py) through the CLI |
 | `tests/workspace/`, `tests/store/` | 2, the Workspace and its service, and the crawl-store API (including Writer [connection](../tests/store/writer/test_connections.py), [unit result](../tests/store/writer/test_unit_results.py) and [loop commit deadline](../tests/store/writer/test_loop_deadline.py) tests); 4, the store's pure logic, such as crawl ids |
@@ -108,6 +109,12 @@ does not add it to the direct test seams.
 | `tests/output/` | 4, the output layer's pure logic |
 | `tests/crawl/` | 4, the crawler's pure logic, such as URL normalisation; 3 and 3+6, Crawls of the fixture site; 2, the Crawl Service, and its reporter, the warning log (`test_warning_log.py`) |
 | `tests/rules/` | 2, Rule evaluation on real Crawl Stores, including [HTTP responses](../tests/rules/test_http_url.py); 3+6, Crawls of the fixture site read through the Rule tables, including stored and live [redirect loops](../tests/rules/test_redirect_loop.py) |
+| [HTTP Page evidence](../tests/rules/test_http_evidence.py) | 2 and 3+6, whole documents, [redirects ending at a 304](../tests/rules/test_http_cache_redirects.py), [duplicate groups](../tests/rules/test_partial_duplicates.py), [directive sources](../tests/rules/test_partial_directives.py) and [canonical observations](../tests/rules/test_partial_canonicals.py) including a recheck at seam 1 and [target evidence](../tests/rules/test_http_canonical_targets.py) |
+| [Page status and headers](../tests/cli/test_page_evidence.py) | 1, the public schema and a recorded range, [Page JSON in a non-ASCII path](../tests/cli/test_encoding.py), [stored redirect columns](../tests/extract/test_pages.py) at 3+6 and [Indexability](../tests/extract/test_indexability.py) at 4 |
+| [Recorded HTTP evidence](../tests/rules/test_http_evidence_rc1.py) | 1, 2 and 3+6, installed and recorded queries, [live and final results after Resume](../tests/rules/test_http_evidence_resume.py) on [RC1 producer files](../tests/rules/fixtures/README.md) |
+| [HTTP recheck guidance](../tests/cli/test_http_recheck_guidance.py) | 1, 3 and 6, the current catalogue, [saved guidance after Resume](../tests/cli/test_http_recheck_resume.py) and [Rule matches across two Crawls](../tests/rules/test_http_recheck_retest.py) |
+| [Crawl Diff](../tests/query/test_crawl_diff.py) | 2 and 3+6, exact keys, coverage and [offline file reads](../tests/query/test_diff_files.py), [Page changes](../tests/query/test_diff_pages.py), [saved passes](../tests/query/test_diff_rules.py) and [robots coverage](../tests/query/test_diff_robots.py). [Method](../tests/query/test_diff_method.py) covers settings, [request headers](../tests/query/test_diff_headers.py) and [run history](../tests/query/test_diff_history.py). [Exact Duplicate groups](../tests/query/test_diff_groups.py) cover peers, [incomplete exports](../tests/query/test_diff_exports.py) and [RC1 and current populations](../tests/query/test_diff_populations.py). |
+| [HTTP targets](../tests/query/test_http_rechecks.py) | 2, 3 and 6, [source roles](../tests/query/test_http_recheck_sources.py), [responses and retries](../tests/query/test_http_recheck_responses.py), [unavailable observations](../tests/query/test_http_recheck_evidence.py) and [request times after Resume](../tests/query/test_http_recheck_resume.py) |
 | `tests/query/` | 2, the Query Service reading the [Issue list](../tests/query/test_issue_list.py), [Rule detail](../tests/query/test_issue_detail.py), [Page listing](../tests/query/test_page_list.py), [Page sorting and cursors](../tests/query/test_page_sort.py), [Page detail](../tests/query/test_page_detail.py) and [Crawl summary](../tests/query/test_summary.py) from a real Crawl Store; 1 and 3+6, CLI output from the same queries after a Crawl of the fixture site |
 | `tests/extract/` | 4, the Page extractor and the Page handler; 3+6, Crawls of the fixture site read through the Page data tables |
 | `tests/contract/` | 6, the store contract (`test_schema.py`, which reads `docs/schema.md` with `openlinx.services.schema_doc.parse_tables`), and the hand-written expected JSON of the CLI contract tests (`commands/`) |
@@ -160,9 +167,10 @@ The [URL Rule tests](../tests/rules/test_urls.py) rerun the saved queries in pla
 The [image Rule tests](../tests/rules/test_images.py) exercise Link measurement, Resource
 requests and Store write failures using the fixture site.
 The [preview Continue tests](../tests/rules/test_preview_continue.py) use copies of Crawl
-files made by the original pre-Health producer in WAL and DELETE mode. They also verify
-the current Crawl Mode in typed output, the original value in SQL, and byte-for-byte
-preservation of the file during reads.
+files made by the original pre-Health producer in WAL and DELETE mode. They compare
+the recorded 204 and 304 checks with a copy where a single query changed, including the
+three inactive Rules and the original schema. They also verify the current Crawl Mode in
+typed output, the original value in SQL and byte-for-byte preservation during reads.
 
 The ALPN capability-probe tests in [tests/crawl/alpn/](../tests/crawl/alpn/)
 cover admission, deadlines, lifecycle and system DNS, plus the

@@ -203,6 +203,14 @@ class SecretNames:
     option_arities: Mapping[str, int] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class RecordedQueries:
+    """Comparison data from a Crawl. Never execute these strings."""
+
+    queries: tuple[tuple[str, str], ...]
+    preview: bool
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RuleRow:
     """The catalogue metadata and effective settings recorded when a Crawl starts."""
@@ -437,6 +445,7 @@ class RecordedCrawl:
     command_argv: tuple[str, ...]
     crawl_mode: CrawlMode
     config: dict[str, Any]
+    rule_queries: RecordedQueries | None
     scope: RecordedScope
     seeds: tuple[str, ...]
     warnings: tuple[Diagnostic, ...]
