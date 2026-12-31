@@ -681,22 +681,22 @@ Register hooks at the composition root; the crawl core takes them as inputs.
 
   | Module | Non-blank lines | Class (methods) | Next split, or why it stays together |
   |---|---:|---|---|
-  | `cli/crawl.py` | 404 | — | Keep mutually exclusive input selection ahead of file reads. Pass resolved requests to the Crawl Service. |
+  | `cli/crawl.py` | 434 | — | Keep mutually exclusive input selection ahead of file reads. Share planning between previews and starts before opening a Writer. |
   | `cli/runner.py` | 328 | — | Review invocation, help and failure handling together. They share the Command context and Output. |
-  | `crawl/engine/dispatch.py` | 570 | — | Review file traversal, depth barriers and URL admission together. The same Stop and network pause can interrupt either phase. |
+  | `crawl/engine/dispatch.py` | 571 | — | Review file traversal, depth barriers and URL admission together. The same Stop and network pause can interrupt either phase. |
   | `crawl/engine/pause.py` | 371 | `NetworkPause` (19) | Review outage state and redispatch together. Only eligible Seeds can probe the network. |
   | `crawl/engine/stop.py` | 124 | `StopSignal` (12) | Keep reason precedence and the first-stop notification with the signal whose state they govern. |
   | `crawl/engine/units.py` | 437 | — | Review each URL outcome with the handler rows and counters recorded by its Writer unit. |
   | `crawl/fetch/body.py` | 304 | — | Review decoding and truncation together. Every supported content coding goes through the same decoded-size limit. |
   | `crawl/fetch/politeness.py` | 178 | `RequestLimits` (18) | Review URL admission and host reservations together, including release and reacquisition during retry backoff. |
-  | `crawl/fetch/requester.py` | 416 | `Requester` (15) | Review retry and watchdog paths against slot acquisition, cancellation and release. |
+  | `crawl/fetch/requester.py` | 420 | `Requester` (15) | Check that uncounted attempts share retry, watchdog and cancellation paths without spending the URL limit. |
   | `crawl/pages/links.py` | 310 | — | Keep HTML Link discovery and DOM locations on the same traversal so Link ordinals agree. |
   | `crawl/pages/parse_pool.py` | 602 | `PoolExecutor` (27) | The pool owns workers and their assigned Pages. If the result protocol grows, separate frame reads and decoding from worker retirement. Check that a slow result cannot delay another worker’s deadline or block shutdown. |
   | `extract/serp_advances.py` | 972 | — | Generated glyph advances for one pinned font. Review the generator and font inputs when the table changes. |
   | `extract/serp_fallbacks.py` | 983 | — | Generated fallback advances for code points outside the font data. Review the Unicode inputs and fallback rules. |
   | `extract/unicode_scripts.py` | 1359 | — | Generated Unicode script and character-category ranges. Review the pinned Unicode inputs and generator. |
-  | `output/codes.py` | 484 | — | Keep diagnostic codes, levels and exit codes in one registry. Review new entries against the existing code families. |
-  | `services/crawl_planning.py` | 473 | — | Keep Workspace selection, Scope, depth and request policy resolution together for new and continued Crawls. |
+  | `output/codes.py` | 514 | — | Keep diagnostic codes, levels and exit codes in one registry. Review new entries against the existing code families. |
+  | `services/crawl_planning.py` | 477 | — | Keep Workspace selection, Scope, depth and request policy resolution together for new and continued Crawls. |
   | `services/crawling.py` | 525 | — | Review Writer admission, Engine shutdown and the final commit together to preserve the Crawl's lifecycle ordering. |
   | `store/crawls.py` | 642 | — | Review file creation, run admission and status writes against the same Crawl identity and transaction boundaries. |
   | `store/records.py` | 494 | — | Shared Store records and enumerations are usable without importing SQLAlchemy. Review their shape at the callers. |

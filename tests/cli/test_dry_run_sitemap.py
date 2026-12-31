@@ -3,6 +3,7 @@
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Redirect, Site, Sitemap, SitemapIndex, Status
 from tests.support.cli import run_cli
+from tests.support.preview_diagnostics import assert_incomplete
 from tests.support.workspace import TempWorkspace
 
 
@@ -83,7 +84,7 @@ def test_a_failed_file_still_spends_a_place_in_an_incomplete_inventory(
     assert estimate["basis"] == "sitemaps"
     assert estimate["sitemaps_read"] == estimate["sitemaps_failed"] == 1
     assert estimate["confidence"] == "low"
-    assert "incomplete" in estimate["explanation"].lower()
+    assert_incomplete(estimate["explanation"])
     assert [w["code"] for w in result["warnings"]] == ["estimate_exceeds_max_urls"]
     assert result["warnings"][0]["details"] == {"urls": 5, "max_urls": 4}
     assert [r.path for r in site.requests] == ["/robots.txt", "/missing", "/set"]
@@ -112,7 +113,7 @@ def test_the_file_limit_keeps_known_urls_and_marks_the_inventory_incomplete(
     assert estimate["urls_listed"] == 49
     assert estimate["urls"] == 1
     assert estimate["confidence"] == "low"
-    assert "incomplete" in estimate["explanation"].lower()
+    assert_incomplete(estimate["explanation"])
     assert [w["code"] for w in result["warnings"]] == ["estimate_exceeds_max_urls"]
     assert result["warnings"][0]["details"] == {"urls": 51, "max_urls": 50}
     assert [r.path for r in site.requests] == ["/robots.txt", "/index", *paths[:49]]

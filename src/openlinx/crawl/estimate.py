@@ -71,6 +71,9 @@ def sitemap_estimate(
         # A file, including a redirect hop, can itself be a Seed. Only subtract
         # from the smaller request set so we never copy a large list of Seeds.
         known += len(requested - urls)
+    if network_unavailable:
+        explanation = "No HTTP response arrived. The Crawl size is unknown. " + _FOLLOW
+    elif sitemap_mode:
         explanation = (
             f"The URL limit covers {known} distinct URLs including sitemap files and "
             f"their redirects. Only listed URLs contribute to the estimate. {_FOLLOW}"

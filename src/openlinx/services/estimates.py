@@ -87,6 +87,13 @@ class _Reader:
     robots: RobotsLoader
 
 
+async def _policy(robots: RobotsLoader, url: NormalizedUrl) -> OriginRobots:
+    origin = await robots.robots_of(url)
+    if isinstance(origin, NotStarted):
+        raise RuntimeError("A preview has no Crawl to stop")
+    return origin
+
+
 class _Inventory:
     """Bound the file queue even when a single index lists thousands of children."""
 
@@ -135,15 +142,9 @@ class _Inventory:
         self._scheduled.add(url)
         self._pending.append((url, depth))
 
-    async def _policy(self, robots: RobotsLoader, url: NormalizedUrl) -> OriginRobots:
-        origin = await robots.robots_of(url)
-        if isinstance(origin, NotStarted):
-            raise RuntimeError("A preview has no Crawl to stop")
-        return origin
-
     async def _discover(self, robots: RobotsLoader) -> None:
         seed = self._plan.seeds[0]
-        origin = await self._policy(robots, seed)
+        origin = await _policy(robots, seed)
         names = origin.rules.sitemaps if origin.rules else ()
         for name in names or (f"{url_origin(seed)}/sitemap.xml",):
             url = normalize_url(name, self._plan.strip_params)
@@ -217,7 +218,7 @@ class _Inventory:
         decision = self._plan.scope.decide(url)
         if decision.skip_reason is not None:
             return None
-        policy = await self._policy(reader.robots, url)
+        policy = await _policy(reader.robots, url)
         if policy.state == "unreachable" or not policy.allows(url):
             return None
         self._reading_file = True

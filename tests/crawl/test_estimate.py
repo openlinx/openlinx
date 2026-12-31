@@ -12,6 +12,7 @@ from openlinx.services.preflight import preview_crawl
 from tests.fixture_site.hosts import FixtureResolver
 from tests.support.clock import FakeClock
 from tests.support.fetcher import FakeFetcher, FakePage
+from tests.support.preview_diagnostics import assert_incomplete, assert_network_hint
 from tests.support.workspace import TempWorkspace
 
 
@@ -52,7 +53,7 @@ def test_the_reading_budget_includes_waiting_for_the_host(temp_workspace: TempWo
     estimate = result["estimate"]
     assert estimate["confidence"] == "low"
     assert estimate["urls"] == estimate["sitemaps_read"] == 2
-    assert "incomplete" in estimate["explanation"].lower()
+    assert_incomplete(estimate["explanation"])
 
 
 def test_a_dry_run_without_network_still_validates(temp_workspace: TempWorkspace) -> None:
@@ -83,7 +84,7 @@ def test_a_dry_run_without_network_still_validates(temp_workspace: TempWorkspace
     assert result["command"]["argv"] == ("linx", "crawl", seed)
     assert result["estimate"]["urls"] is None
     assert [w["code"] for w in result["warnings"]] == ["estimate_unavailable"]
-    assert "network" in result["warnings"][0]["hint"].lower()
+    assert_network_hint(result["warnings"][0]["hint"])
 
 
 @pytest.mark.parametrize(("status", "connection_fails_first"), [(429, False), (503, True)])
@@ -118,5 +119,5 @@ def test_waiting_for_a_retry_is_not_a_network_outage(
     assert clock.monotonic() == 60
     assert result["estimate"]["urls"] is None
     assert result["estimate"]["sitemaps_read"] == 0
-    assert "incomplete" in result["estimate"]["explanation"].lower()
+    assert_incomplete(result["estimate"]["explanation"])
     assert result["warnings"] == []

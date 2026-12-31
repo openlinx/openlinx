@@ -1,10 +1,13 @@
 """Measure the inventory and the HTTP requests of a Crawl preview together."""
 
+import re
+
 from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Robots, Site, Sitemap, SitemapIndex, Status
 from tests.support.cli import run_cli
 from tests.support.network import closed_port
+from tests.support.preview_diagnostics import assert_incomplete, assert_network_hint
 from tests.support.proxy import StartProxy
 from tests.support.workspace import TempWorkspace
 
@@ -43,8 +46,12 @@ def test_sitemaps_named_in_robots_txt_are_counted(
         "sitemaps_read": 1,
         "sitemaps_failed": 0,
     }
-    for term in ("Pages", "Resources", "External URLs"):
-        assert term in explanation
+    assert re.search(
+        r"Follow links (?:Crawl )?(?:usually|typically) (?:finds|discovers) more Pages "
+        r"than (?:its |the )?sitemaps",
+        explanation,
+    ), explanation
+    assert re.search(r"also (?:requests|fetches) Resources and External URLs", explanation)
 
 
 def test_only_robots_txt_and_sitemaps_are_requested(
@@ -106,7 +113,7 @@ def test_no_sitemap_means_no_estimate(
     assert estimate["basis"] == estimate["confidence"] == "none"
     assert estimate["sitemaps_read"] == 0
     assert estimate["sitemaps_failed"] == 1
-    assert "incomplete" in estimate["explanation"].lower()
+    assert_incomplete(estimate["explanation"])
 
 
 def test_a_list_is_counted_exactly(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
@@ -148,7 +155,7 @@ def test_too_many_sitemaps_lower_the_confidence(
     assert estimate["sitemaps_failed"] == 0
     assert estimate["urls"] == estimate["urls_listed"] == 49
     assert estimate["confidence"] == "low"
-    assert "incomplete" in estimate["explanation"].lower()
+    assert_incomplete(estimate["explanation"])
     assert [r.path for r in site.requests] == ["/robots.txt", "/index.xml", *paths[:49]]
 
 
@@ -251,6 +258,8 @@ def test_an_unreachable_sitemap_still_returns_the_plan(temp_workspace: TempWorks
     assert result["command"]["argv"] == ["linx", "crawl", "--sitemap", url, "--retries", "0"]
     assert result["estimate"]["urls"] is None
     assert result["estimate"]["confidence"] == "none"
+    explanation = result["estimate"]["explanation"]
+    assert re.search(r"\b(?:size|count) (?:is|remains) unknown\b", explanation, re.I), explanation
     assert [w["code"] for w in result["warnings"]] == ["estimate_unavailable"]
-    assert "network" in result["warnings"][0]["hint"].lower()
+    assert_network_hint(result["warnings"][0]["hint"])
     assert not list(temp_workspace.home.rglob("*.sqlite"))

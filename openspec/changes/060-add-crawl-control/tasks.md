@@ -204,7 +204,7 @@ Seams (docs/testing.md):
 - [x] 10.21a [CLI] Drive "Explicit defaults override the Workspace again". Replay the empty Auth and proxy flags along with the explicit concurrency and External request defaults.
 - [x] 10.21b [HTTP] Drive "The command preserves User-Agent precedence". Check the warning, the request policy and both origins on replay.
 - [x] 10.22 Docs: document the dry run, the estimate (basis, confidence, what it does not count, a null estimate) and the Hand-off command in `docs/crawl-control.md`.
-- [ ] 10.23 Review: run the code-review skill on group 10's commits, then refactor with affected checks green.
+- [x] 10.23 Review: run the code-review skill on group 10's commits, then refactor with affected checks green.
 
 ## 11. (v0.2) Listing, showing and removing Crawls
 

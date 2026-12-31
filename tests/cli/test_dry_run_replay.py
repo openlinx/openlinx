@@ -1,6 +1,7 @@
 """Replay a dry run in a Workspace where the origin of each setting matters."""
 
 import json
+import re
 from pathlib import Path
 
 from tests.fixture_site.hosts import FixtureResolver, StartHosts
@@ -8,6 +9,7 @@ from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.support.cli import run_cli
 from tests.support.crawls import crawl_row
+from tests.support.preview_diagnostics import assert_workspace_hint
 from tests.support.proxy import StartProxy
 from tests.support.workspace import TempWorkspace
 
@@ -105,8 +107,10 @@ def test_the_command_preserves_user_agent_precedence(
     [warning] = plan["warnings"]
     assert warning["code"] == "settings_not_in_command"
     assert warning["details"] == {"keys": ["crawl.user_agent"]}
-    assert "openlinx.toml" in warning["hint"]
-    assert "crawl.user_agent" in warning["hint"]
+    assert_workspace_hint(warning["hint"])
+    assert re.search(
+        r"\. (?:keep|leave) crawl\.user_agent (?:there|in the file)\b", warning["hint"], re.I
+    )
 
     started = run_cli(*argv[1:])
 

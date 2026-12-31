@@ -1,6 +1,7 @@
 """Check Crawl planning through the same Command that starts a real Crawl."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli, run_cli_process
 from tests.support.crawls import crawl_row
+from tests.support.preview_diagnostics import assert_workspace_hint
 from tests.support.proxy import StartProxy
 from tests.support.workspace import TempWorkspace
 
@@ -88,8 +90,7 @@ def test_settings_that_are_not_flags_are_reported(
     assert result["config"]["store"]["journal_mode"] == "delete"
     [warning] = [w for w in result["warnings"] if w["code"] == "settings_not_in_command"]
     assert warning["details"] == {"keys": ["store.journal_mode"]}
-    assert "openlinx.toml" in warning["hint"]
-    assert "Workspace" in warning["hint"]
+    assert_workspace_hint(warning["hint"])
 
 
 def test_proxy_variables_are_left_to_the_environment(
@@ -180,6 +181,7 @@ def test_a_list_from_standard_input_needs_the_original_input_again(
     assert result["command"]["argv"] == ["linx", "crawl", "--list", "-"]
     assert [w["code"] for w in result["warnings"]] == ["list_invalid_lines", "list_from_stdin"]
     hint = result["warnings"][1]["hint"]
+    assert re.match(r"(?:pipe|send|feed) (?:the )?(?:original )?(?:URLs|list|Seeds)\b", hint, re.I)
     assert "--list -" in hint
     assert "standard input" in hint
     assert not site.requests
@@ -249,8 +251,13 @@ def test_no_estimate_alone_cannot_start_a_crawl(
 
     assert reply.exit_code == 2, reply.stderr
     assert [error["code"] for error in reply.errors()] == ["option_conflict"]
-    assert "--dry-run" in reply.errors()[0]["message"]
-    assert "--no-estimate" in reply.errors()[0]["message"]
+    message = reply.errors()[0]["message"]
+    assert re.match(
+        r"(?:use --no-estimate (?:only )?with --dry-run|--no-estimate requires --dry-run"
+        r"|add --dry-run when (?:using|passing) --no-estimate)\b",
+        message,
+        re.I,
+    ), message
     assert not site.requests
     assert not (temp_workspace.root / ".openlinx").exists()
     assert not (temp_workspace.home / ".openlinx").exists()
