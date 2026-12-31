@@ -94,7 +94,7 @@ the Command and the fixture request log. Keep documentation with the behaviour.
 - [x] 4.11 [1+3] Drive "An oversized compressed sitemap is not expanded" through
   the Command. Check the 100 MiB reader cap and one `sitemap_too_large` warning.
 - [x] 4.12 Document formats, indexes, depth, limits and warnings in `docs/crawling.md`.
-- [ ] 4.13 Review group 4 and the whole change for Standards and Spec. Verify each
+- [x] 4.13 Review group 4 and the whole change for Standards and Spec. Verify each
   scenario has a named test and refactor with green checks.
 - [x] 4.14 [1+3+6] Drive "An index reaches the limit before the first Seed". Verify
   Workspace and filename selection from the first input, startup counts, queued child,

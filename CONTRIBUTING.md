@@ -679,27 +679,27 @@ Register hooks at the composition root; the crawl core takes them as inputs.
 
   | Module | Non-blank lines | Class (methods) | Next split, or why it stays together |
   |---|---:|---|---|
-  | `cli/crawl.py` | 339 | — | Keep Crawl options and their conversion to a service request with the Command that exposes them. |
-  | `cli/runner.py` | 320 | — | Review invocation, help and failure handling together. They share the Command context and Output. |
-  | `crawl/engine/dispatch.py` | 433 | — | Review depth traversal and URL task admission together, including Stop and redispatch after a network pause. |
-  | `crawl/engine/pause.py` | 353 | `NetworkPause` (17) | Failure counting, probe scheduling and redispatch share the outage state. Review them as one transition sequence. |
+  | `cli/crawl.py` | 404 | — | Keep mutually exclusive input selection ahead of file reads. Pass resolved requests to the Crawl Service. |
+  | `cli/runner.py` | 328 | — | Review invocation, help and failure handling together. They share the Command context and Output. |
+  | `crawl/engine/dispatch.py` | 570 | — | Review file traversal, depth barriers and URL admission together. The same Stop and network pause can interrupt either phase. |
+  | `crawl/engine/pause.py` | 371 | `NetworkPause` (19) | Review outage state and redispatch together. Only eligible Seeds can probe the network. |
   | `crawl/engine/stop.py` | 124 | `StopSignal` (12) | Keep reason precedence and the first-stop notification with the signal whose state they govern. |
-  | `crawl/engine/units.py` | 393 | — | Review each URL outcome with the handler rows and counters recorded by its Writer unit. |
+  | `crawl/engine/units.py` | 437 | — | Review each URL outcome with the handler rows and counters recorded by its Writer unit. |
   | `crawl/fetch/body.py` | 304 | — | Review decoding and truncation together. Every supported content coding goes through the same decoded-size limit. |
-  | `crawl/fetch/politeness.py` | 171 | `RequestLimits` (17) | Review URL admission and host reservations together, including release and reacquisition during retry backoff. |
-  | `crawl/fetch/requester.py` | 373 | `Requester` (15) | Review retry and watchdog paths against slot acquisition, cancellation and release. |
+  | `crawl/fetch/politeness.py` | 178 | `RequestLimits` (18) | Review URL admission and host reservations together, including release and reacquisition during retry backoff. |
+  | `crawl/fetch/requester.py` | 416 | `Requester` (15) | Review retry and watchdog paths against slot acquisition, cancellation and release. |
   | `crawl/pages/links.py` | 310 | — | Keep HTML Link discovery and DOM locations on the same traversal so Link ordinals agree. |
-  | `crawl/pages/parse_pool.py` | 584 | `PoolExecutor` (27) | The pool owns workers and their assigned Pages. If the result protocol grows, separate frame reads and decoding from worker retirement. Check that a slow result cannot delay another worker’s deadline or block shutdown. |
+  | `crawl/pages/parse_pool.py` | 602 | `PoolExecutor` (27) | The pool owns workers and their assigned Pages. If the result protocol grows, separate frame reads and decoding from worker retirement. Check that a slow result cannot delay another worker’s deadline or block shutdown. |
   | `extract/serp_advances.py` | 972 | — | Generated glyph advances for one pinned font. Review the generator and font inputs when the table changes. |
   | `extract/serp_fallbacks.py` | 983 | — | Generated fallback advances for code points outside the font data. Review the Unicode inputs and fallback rules. |
   | `extract/unicode_scripts.py` | 1359 | — | Generated Unicode script and character-category ranges. Review the pinned Unicode inputs and generator. |
-  | `output/codes.py` | 450 | — | Keep diagnostic codes, levels and exit codes in one registry. Review new entries against the existing code families. |
-  | `services/crawl_planning.py` | 408 | — | Keep Seed, Scope and request policy resolution together for new and continued Crawls. |
-  | `services/crawling.py` | 507 | — | Review Writer admission, Engine shutdown and the final commit together to preserve the Crawl's lifecycle ordering. |
-  | `store/crawls.py` | 599 | — | Review file creation, run admission and status writes against the same Crawl identity and transaction boundaries. |
-  | `store/records.py` | 475 | — | Shared Store records and enumerations are usable without importing SQLAlchemy. Review their shape at the callers. |
-  | `store/schema.py` | 1644 | — | Keep tables, views and constraints together. Separate metadata keeps Seed Redirect Chain snapshots out of the public schema. |
-  | `store/urls.py` | 550 | — | Review the frontier, URL outcomes, Scope reclassification and counts together for replay safety. |
+  | `output/codes.py` | 484 | — | Keep diagnostic codes, levels and exit codes in one registry. Review new entries against the existing code families. |
+  | `services/crawl_planning.py` | 473 | — | Keep Workspace selection, Scope, depth and request policy resolution together for new and continued Crawls. |
+  | `services/crawling.py` | 525 | — | Review Writer admission, Engine shutdown and the final commit together to preserve the Crawl's lifecycle ordering. |
+  | `store/crawls.py` | 642 | — | Review file creation, run admission and status writes against the same Crawl identity and transaction boundaries. |
+  | `store/records.py` | 494 | — | Shared Store records and enumerations are usable without importing SQLAlchemy. Review their shape at the callers. |
+  | `store/schema.py` | 1665 | — | Keep tables, views and constraints together. Private metadata isolates Seed Redirect Chains and sitemap overlap records. |
+  | `store/urls.py` | 756 | — | Review frontier changes and counts together for replay safety. Keep file and Seed overlap decisions in sitemap_roles.py. |
   | `store/writer.py` | 637 | `CrawlWriter` (42) | Review the submission window and batch replay as separate responsibilities within the Writer's thread and transaction lifecycle. |
   | `workspace/settings.py` | 432 | — | Review TOML decoding, validation and precedence together so diagnostics can identify the source of a value. |
 
