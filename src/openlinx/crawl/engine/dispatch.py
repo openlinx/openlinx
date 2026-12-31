@@ -16,7 +16,7 @@ from openlinx.crawl.engine.progress import RunActivity, UrlCounters, report_prog
 from openlinx.crawl.engine.seed_chain import SeedChain, end_seed_chain
 from openlinx.crawl.engine.stop import StopGrace
 from openlinx.crawl.engine.tasks import Run, TaskFailure
-from openlinx.crawl.engine.units import unit_of, via_resource
+from openlinx.crawl.engine.units import needs_request, unit_of, via_resource
 from openlinx.crawl.fetch.fetcher import ProbesHttpVersion
 from openlinx.crawl.fetch.politeness import RateGate, global_cap
 from openlinx.crawl.fetch.requester import Requester, RequestRate, watchdog_seconds
@@ -25,8 +25,10 @@ from openlinx.crawl.scope import ScopeDecision
 from openlinx.crawl.urls import NormalizedUrl
 from openlinx.store.origins import init_http_version_claims
 from openlinx.store.records import QueuedUrl
+from openlinx.store.redirects import init_redirect_waits
 from openlinx.store.urls import (
     next_depth,
+    next_sweep,
     queued_batch,
     requeue,
     seed_answered,
@@ -61,6 +63,7 @@ async def run_crawl(
     measure = fetcher.probe_http_version if isinstance(fetcher, ProbesHttpVersion) else None
     http_versions = HttpVersions(context.writer, context.fetch_policy, context.clock, measure)
     await context.writer.run_async(init_http_version_claims)
+    await context.writer.run_async(init_redirect_waits)
 
     requester = Requester(
         context.fetcher,
@@ -184,7 +187,10 @@ async def run_crawl(
                 if _stopping(run):
                     break
                 await run.outcomes.settled()
-                depth = await context.writer.run_async(next_depth(_ABOVE_NO_DEPTH))
+                depth, due = await context.writer.run_async(next_sweep(context.clock.monotonic()))
+                if due is not None:
+                    await _wait_until(run, due)
+                    depth = await context.writer.run_async(next_depth(_ABOVE_NO_DEPTH))
                 while depth is None and run.pause.paused:
                     # Nothing is left to request, but a pause may end in an outage, which
                     # re-queues the URLs of its count.
@@ -212,6 +218,17 @@ async def run_crawl(
     # Only once every outcome is in: a failure among them outranks the stop.
     if limit is not None and context.stop.reason == "max_urls":
         context.warnings.warn(url_limit_reached(context.crawl_file, limit))
+
+
+async def _wait_until(run: Run, due: float) -> None:
+    left = due - run.context.clock.monotonic()
+    if left > 0 and not _stopping(run):
+        await first_of(
+            run.context.clock.sleep(left),
+            run.context.stop.wait(),
+            run.limits.refused(),
+            wake_on=run.task_failure.checked_urls,
+        )
 
 
 async def _crawl_depth(run: Run, depth: int) -> None:
@@ -249,6 +266,7 @@ async def _start_depth(
     from the frontier in this pass."""
     context, limits = run.context, run.limits
     dispatched = False
+    earliest: float | None = None
     # The cursor of this pass: a URL in flight is never read twice.
     after = 0
     while limits.limit_reached() is None:
@@ -257,14 +275,37 @@ async def _start_depth(
         if started in {"stopped", "limit"}:
             return dispatched
         batch = await context.writer.run_async(
-            queued_batch(depth, after, _FRONTIER_BATCH, context.settings.max_redirects)
+            queued_batch(
+                depth, after, _FRONTIER_BATCH, context.settings.max_redirects, include_waits=True
+            )
         )
         if not batch:
             if started == "host_full" and await _wait_for_task_end(run, task_ended):
                 continue
+            if not dispatched and earliest is not None:
+                await _wait_until(run, earliest)
+                return True
             return dispatched
         after = batch[-1].id
-        started, attempted = await _start_batch(run, batch, running, checked_in_flight)
+        ready: list[QueuedUrl] = []
+        for queued in batch:
+            due = queued.redirect_at
+            if due is not None and due > context.clock.monotonic():
+                in_chain = run.seed_chain.holds(queued)
+                decision = run.seed_chain.decide(queued.url, in_chain=in_chain)
+                if not needs_request(run, queued, decision, in_chain):
+                    ready.append(queued)
+                    continue
+                if limits.refuse_if_full():
+                    return dispatched
+                # Like a running Checked URL, a waiting one can cross the depth
+                # barrier. The sweep after the last depth will pick it up.
+                if not in_chain and _is_checked_url(queued, decision):
+                    continue
+                earliest = due if earliest is None else min(earliest, due)
+            else:
+                ready.append(queued)
+        started, attempted = await _start_batch(run, ready, running, checked_in_flight)
         dispatched |= attempted
         if started != "go_on":
             return dispatched

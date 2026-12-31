@@ -42,7 +42,13 @@ from openlinx.store.records import (
     UrlCounts,
     UrlTally,
 )
-from openlinx.store.redirects import chain_via, link_redirect, redirect_chain
+from openlinx.store.redirects import (
+    chain_via,
+    link_redirect,
+    redirect_chain,
+    redirect_waits,
+    set_redirect_wait,
+)
 from openlinx.store.rows import write_rows
 from openlinx.store.schema import literal_values, one_of, origins, urls
 
@@ -225,6 +231,9 @@ _QUEUED = (
     .order_by(urls.c.id)
     .limit(bindparam("size"))
 )
+_SCHEDULED = _QUEUED.add_columns(redirect_waits.c.deadline).outerjoin(
+    redirect_waits, redirect_waits.c.target_id == urls.c.id
+)
 _COUNTS = select(
     func.count().label("discovered"),
     func.count().filter(urls.c.fetch_state == "fetched").label("fetched"),
@@ -245,6 +254,19 @@ _COUNTS_WITH_HISTORY = _COUNTS.add_columns(
 )
 _NEXT_DEPTH = select(func.min(urls.c.crawl_depth)).where(
     _IS_QUEUED, urls.c.crawl_depth > bindparam("depth")
+)
+_READY_DEPTH = (
+    select(func.min(urls.c.crawl_depth))
+    .outerjoin(redirect_waits, redirect_waits.c.target_id == urls.c.id)
+    .where(
+        _IS_QUEUED,
+        or_(redirect_waits.c.deadline.is_(None), redirect_waits.c.deadline <= bindparam("now")),
+    )
+)
+_FIRST_WAIT = (
+    select(func.min(redirect_waits.c.deadline))
+    .join_from(redirect_waits, urls, urls.c.id == redirect_waits.c.target_id)
+    .where(_IS_QUEUED)
 )
 
 
@@ -282,12 +304,13 @@ def insert_urls(
 
 
 def queued_batch(
-    depth: int, after: int, size: int, max_redirects: int
+    depth: int, after: int, size: int, max_redirects: int, *, include_waits: bool = False
 ) -> Callable[[Connection], tuple[QueuedUrl, ...]]:
     """A unit that only reads: the next queued URLs at `depth` whose id is above `after`."""
+    statement = _SCHEDULED if include_waits else _QUEUED
 
     def unit(connection: Connection) -> tuple[QueuedUrl, ...]:
-        rows = connection.execute(_QUEUED, {"depth": depth, "after": after, "size": size})
+        rows = connection.execute(statement, {"depth": depth, "after": after, "size": size})
         # The one place the frontier reads urls.url back.
         return tuple(
             QueuedUrl(
@@ -296,6 +319,7 @@ def queued_batch(
                 crawl_depth=row.crawl_depth,
                 discovered_via=row.discovered_via,
                 found_on_url_id=row.found_on_url_id,
+                redirect_at=row.deadline if include_waits else None,
                 chain_via=chain_via(
                     connection, row.discovered_via, row.found_on_url_id, max_redirects
                 ),
@@ -369,6 +393,18 @@ def next_depth(depth: int) -> Callable[[Connection], int | None]:
     def unit(connection: Connection) -> int | None:
         deeper: int | None = connection.execute(_NEXT_DEPTH, {"depth": depth}).scalar()
         return deeper
+
+    return unit
+
+
+def next_sweep(now: float) -> Callable[[Connection], tuple[int | None, float | None]]:
+    """Find work after Checked URLs have settled, or the next time it can start."""
+
+    def unit(connection: Connection) -> tuple[int | None, float | None]:
+        depth = connection.execute(_READY_DEPTH, {"now": now}).scalar()
+        if depth is not None:
+            return depth, None
+        return None, connection.execute(_FIRST_WAIT).scalar()
 
     return unit
 
@@ -480,8 +516,12 @@ def record_fetched(fetched: FetchedUrl) -> UrlUnit:
                 row |= {"fetch_state": "skipped", "skip_reason": "max_redirects"}
             elif via in RESOURCE_LINK_TYPES:
                 statement = _INSERT_RESOURCE_REDIRECT_RETURNING
-            tally += _discovered(connection, [row], statement=statement)
+            change = _discovered(connection, [row], statement=statement)
+            tally += change
             target_id: int = connection.execute(_URL_ID, {"url": row["url"]}).scalar_one()
+            # A Resource can change the provenance of an already queued target.
+            if change.queued and redirect is not None and redirect.redirect_at is not None:
+                set_redirect_wait(connection, target_id, redirect.redirect_at)
             link_redirect(connection, url_id, target_id)
         write_rows(connection, fetched.rows)
         return Recording(True, tally)

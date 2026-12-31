@@ -316,6 +316,8 @@ class QueuedUrl:
     # The way the URL's Redirect Chain was first found: its own discovered_via, or for a
     # redirect target the first that is no redirect, so a redirected image is still a Resource.
     chain_via: DiscoveredVia
+    # Monotonic time within this run. The crawl file carries no timer across Resume.
+    redirect_at: float | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -483,6 +485,7 @@ class Redirect:
     location: str | None
     target: NewUrl | None
     max_redirects: int
+    redirect_at: float | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

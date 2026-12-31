@@ -71,6 +71,14 @@ class RobotsLoader:
         """Whether the robots.txt of the URL's origin needs no new request."""
         return url_origin(url) in self._origins
 
+    def known(self, url: NormalizedUrl) -> OriginRobots | None:
+        """A verdict available without starting or awaiting a robots.txt request."""
+        task = self._origins.get(url_origin(url))
+        if task is None or not task.done():
+            return None
+        result = task.result()
+        return result if isinstance(result, OriginRobots) else None
+
     def forget_unanswered(self, is_internal: Callable[[NormalizedUrl], bool]) -> None:
         """Drops the verdicts of the Internal origins whose robots.txt got no response, so
         their next URL requests it again: after a network pause, the site may answer."""

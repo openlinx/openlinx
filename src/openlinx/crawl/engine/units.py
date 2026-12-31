@@ -165,7 +165,7 @@ async def _recorded(
             fetched_at=response.fetched_at,
         )
         return _errored(context, decided, failure)
-    return await _fetched(run, decided, response, in_chain)
+    return await _fetched(run, decided, response, in_chain, attempted.redirect_at)
 
 
 def _errored(context: CrawlContext, decided: UrlResult, failure: UrlFailure) -> Recorded:
@@ -204,6 +204,20 @@ def _robots_verdict(
     return None, blocked, warnings
 
 
+def needs_request(run: Run, queued: QueuedUrl, decision: ScopeDecision, in_chain: bool) -> bool:
+    """Whether a redirect wait applies. Leave recording and warnings to the URL task."""
+    if _skip_reason(run.context, queued, decision) is not None:
+        return False
+    known = run.robots.known(queued.url)
+    if known is None:
+        return True
+    if known.origin_error is not None:
+        # A network pause may clear an unanswered verdict and make a new request.
+        return run.pause.paused
+    skip, _, _ = _robots_verdict(run.context.settings, known, queued, decision, in_chain)
+    return skip is None
+
+
 def _skip_reason(
     context: CrawlContext, queued: QueuedUrl, decision: ScopeDecision
 ) -> SkipReason | None:
@@ -219,7 +233,13 @@ def _skip_reason(
     return None
 
 
-async def _fetched(run: Run, decided: UrlResult, response: FetchResult, in_chain: bool) -> Recorded:
+async def _fetched(
+    run: Run,
+    decided: UrlResult,
+    response: FetchResult,
+    in_chain: bool,
+    redirect_at: float | None,
+) -> Recorded:
     context, url = run.context, decided.url
     content_type = response.header("Content-Type")
     location = response.header("Location") if is_redirection(response.status_code) else None
@@ -310,6 +330,10 @@ async def _fetched(run: Run, decided: UrlResult, response: FetchResult, in_chain
             if target is None
             else _redirect(target, run.seed_chain.decide(target, in_chain=in_chain)),
             max_redirects=context.settings.max_redirects,
+            # Requests on this host already pass through its RateGate.
+            redirect_at=redirect_at
+            if target is not None and host_key(target) != host_key(url)
+            else None,
         )
         if is_redirection(response.status_code)
         else None

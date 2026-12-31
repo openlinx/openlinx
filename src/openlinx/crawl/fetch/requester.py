@@ -15,6 +15,7 @@ from openlinx.clock import Clock
 from openlinx.crawl.fetch.fetcher import Fetcher, FetchFailure, FetchResult, Request
 from openlinx.crawl.fetch.pause_gate import PauseGate
 from openlinx.crawl.fetch.politeness import RateGate, RequestLimits
+from openlinx.crawl.following import REDIRECT_STATUSES
 from openlinx.crawl.urls import InvalidUrl, NormalizedUrl, host_key, normalize_url
 from openlinx.store.records import FetchError, HttpVersion
 from openlinx.store.redaction import SecretValues
@@ -74,7 +75,7 @@ class _Never:
         await asyncio.get_running_loop().create_future()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Attempted:
     """The last attempt's outcome of a URL's request, how many attempts it took, and whether
     the network pause's closed gate ended its retries while one was due."""
@@ -82,6 +83,7 @@ class Attempted:
     outcome: FetchResult | FetchFailure
     attempt_count: int
     gated: bool = False
+    redirect_at: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,8 +196,8 @@ class Requester:
             # these very slots, so give them back before waiting for a verdict.
             if not await self._limits.reserve_url(url):
                 return NotStarted()
-        start, report_attempt, (outcome, wait) = first
-        retried = await self._retried(request, outcome, wait, report_attempt, ends_at_gate=True)
+        start, report_attempt, (last, wait) = first
+        retried = await self._retried(request, last, wait, report_attempt, ends_at_gate=True)
         if isinstance(retried, NotStarted):
             # Given back unrecorded, so a continue requests it.
             self.give_back(start)
@@ -218,8 +220,8 @@ class Requester:
         async with self._gated_slots(url, self._new_requests) as passed:
             if not passed:
                 return NotStarted()
-            outcome, wait = await self._send(request)
-        retried = await self._retried(request, outcome, wait, None, ends_at_gate=False)
+            last, wait = await self._send(request)
+        retried = await self._retried(request, last, wait, None, ends_at_gate=False)
         return retried if isinstance(retried, NotStarted) else retried.outcome
 
     async def request_probe(self, url: NormalizedUrl, *, is_internal: bool) -> ProbeResult:
@@ -230,8 +232,8 @@ class Requester:
             if not passed:
                 raise RuntimeError("A probe cannot be refused by its never-set stop")
             started = self._clock.monotonic()
-            outcome, _ = await self._send(request)
-            return ProbeResult(outcome, self._clock.monotonic() - started)
+            last, _ = await self._send(request)
+            return ProbeResult(last.outcome, self._clock.monotonic() - started)
 
     async def measure_http_version(
         self, origin: str, measure: Callable[[str], Awaitable[HttpVersion | None]]
@@ -246,7 +248,7 @@ class Requester:
     async def _retried(
         self,
         request: Request,
-        outcome: FetchResult | FetchFailure,
+        last: Attempted,
         wait: float,
         on_attempt: Callable[[FetchResult | FetchFailure], None] | None,
         *,
@@ -255,11 +257,10 @@ class Requester:
         """The URL limit's stop refuses new URLs only, so the retries go on within its grace;
         any other stop ends a due retry, and the URL is not recorded (022-add-fetch-policy D4)."""
         url = request.url
-        attempts = 1
-        while attempts <= self._retries and is_retried(outcome):
+        while last.attempt_count <= self._retries and is_retried(last.outcome):
             released = (
                 ends_at_gate
-                and isinstance(outcome, FetchFailure)
+                and isinstance(last.outcome, FetchFailure)
                 and self._limits.release_retry_host(url)
             )
             # Outside the request slots: backoff holds none of the host's --concurrency.
@@ -267,7 +268,7 @@ class Requester:
                 return NotStarted()
             if released:
                 if not self._pause_gate.is_open:
-                    return Attempted(outcome, attempts, gated=True)
+                    return replace(last, gated=True)
                 reserved = await first_of(
                     self._limits.reserve_retry_host(url),
                     self._under_way.wait(),
@@ -276,7 +277,7 @@ class Requester:
                 if self._under_way.is_set:
                     return NotStarted()
                 if reserved.cancelled():
-                    return Attempted(outcome, attempts, gated=True)
+                    return replace(last, gated=True)
                 reserved.result()
             # A closed gate ends a URL's retries: an outage spends none, and the network pause
             # decides on the URL from its last outcome.
@@ -284,10 +285,9 @@ class Requester:
                 if self._under_way.is_set:
                     return NotStarted()
                 if not passed:
-                    return Attempted(outcome, attempts, gated=True)
-                attempts += 1
-                outcome, wait = await self._send(request, on_attempt, attempt=attempts)
-        return Attempted(outcome, attempts)
+                    return replace(last, gated=True)
+                last, wait = await self._send(request, on_attempt, attempt=last.attempt_count + 1)
+        return last
 
     @asynccontextmanager
     async def _gated_slots(
@@ -351,7 +351,7 @@ class Requester:
         on_attempt: Callable[[FetchResult | FetchFailure], None] | None = None,
         *,
         attempt: int = 1,
-    ) -> tuple[FetchResult | FetchFailure, float]:
+    ) -> tuple[Attempted, float]:
         # Waiting for the Writer between admission and dispatch can bunch two starts
         # together or send a request after Stop. Record the hop alongside its watchdog.
         sending = asyncio.create_task(self._timed_attempt(request, attempt, on_attempt))
@@ -376,12 +376,12 @@ class Requester:
             if not recording.cancelled():
                 recording.result()
             if completed:
-                outcome, wait = sending.result()
+                last, wait = sending.result()
                 # A due retry stays queued, even at the URL limit once its grace has ended.
-                if isinstance(outcome, FetchResult) and (
-                    attempt > self._retries or not is_retried(outcome)
+                if isinstance(last.outcome, FetchResult) and (
+                    attempt > self._retries or not is_retried(last.outcome)
                 ):
-                    return outcome, wait
+                    return last, wait
             raise
 
     async def _timed_attempt(
@@ -389,7 +389,7 @@ class Requester:
         request: Request,
         attempt: int,
         on_attempt: Callable[[FetchResult | FetchFailure], None] | None,
-    ) -> tuple[FetchResult | FetchFailure, float]:
+    ) -> tuple[Attempted, float]:
         # A Retry-After takes effect as soon as the response arrives, even on a busy Writer.
         started_at = self._clock.now()
         fetch = await first_of(
@@ -408,12 +408,19 @@ class Requester:
             )
         # Publish a host pause before giving back the permits or opening the network gate.
         wait, pause = retry_wait(outcome, attempt, self._clock.now())
+        redirect_at = None
         if pause is not None:
-            self._gate.pause(host_key(request.url), pause)
+            until = self._gate.pause(host_key(request.url), pause)
+            if (
+                pause
+                and isinstance(outcome, FetchResult)
+                and outcome.status_code in REDIRECT_STATUSES
+            ):
+                redirect_at = until
         # A busy Writer can acknowledge starts in a different order than responses arrive.
         if on_attempt is not None:
             on_attempt(outcome)
-        return outcome, wait
+        return Attempted(outcome=outcome, attempt_count=attempt, redirect_at=redirect_at), wait
 
 
 def is_retried(outcome: FetchResult | FetchFailure) -> bool:

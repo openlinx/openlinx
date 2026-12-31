@@ -140,6 +140,10 @@ The [request completion tests](../tests/crawl/test_request_completion.py)
 hold the Writer busy through a Stop or an interleaved set of HTTP responses.
 They check which URLs Resume requests and when the Crawl warns of blocking.
 
+The [redirect timing tests](../tests/crawl/test_redirect_waits.py) use the
+Crawl Service with a fake clock and the real Store. They compare request
+times with queued URLs and recorded attempts across Stop and Resume.
+
 The [live Status tests](../tests/crawl/test_status.py) read a heartbeat during a
 Crawl with a fake clock. The [Status timing tests](../tests/crawl/test_status_timings.py)
 check elapsed time and average rate across runs stored in SQLite.

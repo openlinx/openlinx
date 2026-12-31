@@ -2,10 +2,38 @@
 
 from collections.abc import Iterator
 
-from sqlalchemy import Connection, bindparam, select, text, update
+from sqlalchemy import (
+    Column,
+    Connection,
+    Float,
+    Integer,
+    MetaData,
+    Table,
+    bindparam,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.schema import CreateTable
 
 from openlinx.store.records import DiscoveredVia
 from openlinx.store.schema import urls
+
+# These deadlines belong to one writer connection. Resume has a fresh monotonic clock.
+redirect_waits = Table(
+    "redirect_waits",
+    MetaData(),
+    Column("target_id", Integer, primary_key=True),
+    Column("deadline", Float, nullable=False),
+    schema="temp",
+    prefixes=["TEMPORARY"],
+)
+_CREATE_WAITS = CreateTable(redirect_waits, if_not_exists=True)
+_WAIT = insert(redirect_waits)
+_SET_WAIT = _WAIT.on_conflict_do_update(
+    index_elements=[redirect_waits.c.target_id], set_={"deadline": _WAIT.excluded.deadline}
+)
 
 _FOUND_ON = select(urls.c.discovered_via, urls.c.found_on_url_id).where(
     urls.c.id == bindparam("url_id")
@@ -34,6 +62,14 @@ _MARK_LOOP = text("""
     )
     UPDATE urls SET in_redirect_loop = 1 WHERE id IN (SELECT id FROM members)
 """)
+
+
+def init_redirect_waits(connection: Connection) -> None:
+    connection.execute(_CREATE_WAITS)
+
+
+def set_redirect_wait(connection: Connection, target_id: int, deadline: float) -> None:
+    connection.execute(_SET_WAIT, {"target_id": target_id, "deadline": deadline})
 
 
 def chain_via(

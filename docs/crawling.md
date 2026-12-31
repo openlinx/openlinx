@@ -619,7 +619,19 @@ The `response_headers` table keeps the headers of each URL whose last attempt go
 - **Timeout:** a request attempt that has not completed within `--timeout` seconds (default 20) fails, its body included, so a server that sends its headers and then the body a byte at a time is cut off too. A URL whose attempts all time out is recorded with `fetch_state` = `error` and `fetch_error` = `timeout`. A value of 0, a negative one or one that is not finite is rejected as `invalid_value` (exit code 2), or in `openlinx.toml` as `settings_invalid` (exit code 3).
 - **Retries:** a request that times out (`timeout`), cannot connect (`connection_refused`, `connection_error`) or gets a 429 or 5xx status is tried again up to `--retries` times (default 2, at most 10), robots.txt's included. A name that does not resolve (`dns_error`), a certificate that does not verify (`tls_error`) and a response that is not HTTP (`invalid_response`) are answers and are not retried, so a dead External domain costs one lookup; nor is any other status: a 404 is requested once. A network-wide outage is the network pause's to wait out, not the retries'.
 - **Backoff:** before retry n the Crawl waits 2^(n-1) seconds, 1, then 2, then 4, with no jitter. A waiting retry holds none of the host's `--concurrency` slots, and each attempt waits its `--rate` turn again.
-- **Retry-After and 429:** a valid `Retry-After` header on a 429 or 503 response sets the wait instead, capped at 120 seconds. It gives seconds in ASCII digits (`0`–`9`) or an HTTP date. The older `asctime` date format implies GMT even though it omits the zone. A numeric value may have surrounding spaces or tabs. An unrecognised value is ignored. A 429 without a valid value waits 10 seconds. During such a wait the host is paused: no request to it starts, the retried one's or any other, with or without `--rate`. The pause comes whether or not the URL has a retry left, with `--retries 0` too.
+- **Retry-After.** A valid `Retry-After` pauses requests to the responding host for up to
+  120 seconds from the end of the response, even with `--retries 0` and without `--rate`.
+  It gives seconds in ASCII digits (`0`–`9`) or an HTTP date. The older `asctime` date
+  format implies GMT even though it omits the zone. A numeric value may have surrounding
+  spaces or tabs. An unrecognised value is ignored. A 429 without a valid value pauses
+  the host for 10 seconds. For 429 and 503 only, the pause replaces the retry backoff.
+- **Redirects.** A 301, 302, 303, 307 or 308 that queues a new URL also delays that
+  request by the same `Retry-After` interval, even on another host. For example, if
+  `/old` responds at second 2 with a 302 to a new URL and `Retry-After: 7`, the target
+  can start at second 9 at the earliest. The Crawl does not retry the redirect.
+  An independently queued URL keeps its turn, and other URLs on the destination host
+  can still start. Stop leaves an unrequested target queued. As with host pauses,
+  Resume starts without the previous run's wait.
 - **What is recorded:** the last attempt's response or failure, and `urls.attempt_count`, the number of requests made for the URL, 0 when it was not requested. A retry is the same URL, so only its first attempt counts towards `--max-urls`.
 
 ### Body size and compression

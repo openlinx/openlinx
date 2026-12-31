@@ -19,9 +19,11 @@ class RateGate:
         self._last_starts: dict[str, float] = {}
         self._paused_until: dict[str, float] = {}
 
-    def pause(self, host: str, seconds: float) -> None:
+    def pause(self, host: str, seconds: float) -> float:
+        """Return this response's deadline even if another pause lasts longer."""
         until = self._clock.monotonic() + seconds
         self._paused_until[host] = max(until, self._paused_until.get(host, until))
+        return until
 
     def reserve_turn(self, host: str) -> float:
         """The seconds until the host's next turn, which is the caller's from now on."""
@@ -104,13 +106,19 @@ class RequestLimits:
             if self._has_room(url):
                 self._reserved.add(url)
                 return True
-            if self._started >= self._max_urls:
-                self._refused = self._max_urls
-                self._refusal.set()
+            if self.refuse_if_full():
                 return False
             self._changed.clear()
             await self._changed.wait()
         # Another URL of this origin requested the verdict while we waited.
+        return True
+
+    def refuse_if_full(self) -> bool:
+        """Only actual starts can refuse a request. Pending reservations may be returned."""
+        if self._max_urls is None or self._started < self._max_urls:
+            return False
+        self._refused = self._max_urls
+        self._refusal.set()
         return True
 
     def release_url(self, url: NormalizedUrl) -> None:
