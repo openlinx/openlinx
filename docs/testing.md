@@ -151,6 +151,11 @@ read the Store before the first Page responds. See [effective depth](../tests/cl
 and request identity on [start](../tests/cli/test_mode_identity.py) and
 [Resume](../tests/cli/test_mode_resume.py) for the other input checks.
 
+The [sitemap reader tests](../tests/crawl/test_sitemap_input.py) cover XML namespaces,
+plain text and the expansion budget across gzip members. The
+[fixture tests](../tests/fixture_site/test_robots_and_sitemaps.py) verify the bytes
+served for indexes and oversized files.
+
 The [live Status tests](../tests/crawl/test_status.py) read a heartbeat during a
 Crawl with a fake clock. The [Status timing tests](../tests/crawl/test_status_timings.py)
 check elapsed time and average rate across runs stored in SQLite.

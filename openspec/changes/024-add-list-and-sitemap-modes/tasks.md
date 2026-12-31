@@ -84,12 +84,12 @@ the Command and the fixture request log. Keep documentation with the behaviour.
   Check the stored 0, the `max_depth` skip and the absence of a request for `/c`.
 - [ ] 4.6 [1+3+6] Drive "Sitemap mode honours an explicit Workspace depth".
   Check the stored 1 and the fetched URL at Crawl Depth 1.
-- [ ] 4.7 [4] Drive "A plain-text sitemap is read". Check both URLs in order.
+- [x] 4.7 [4] Drive "A plain-text sitemap is read". Check both URLs in order.
 - [ ] 4.8 [3] Drive "Index files that list each other are read once". Count requests
   for both indexes and check the three-level nesting limit.
 - [ ] 4.9 [1+3+6] Drive "A failed sitemap is reported and skipped" with repeated
   `--sitemap`. Check one `sitemap_failed` warning and the successful sibling's URL.
-- [ ] 4.10 [3] For "An oversized compressed sitemap is not expanded", test the
+- [x] 4.10 [3] For "An oversized compressed sitemap is not expanded", test the
   110 MiB gzip fixture first in `tests/fixture_site/`.
 - [ ] 4.11 [1+3] Drive "An oversized compressed sitemap is not expanded" through
   the Command. Check the 100 MiB reader cap and one `sitemap_too_large` warning.

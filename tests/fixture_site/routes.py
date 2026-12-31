@@ -1,7 +1,9 @@
 """Declare fixture sites as data mapping paths to routes."""
 
+import gzip
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 
 # Fixed, never `mimetypes`: on Windows that reads the registry and differs between machines.
@@ -104,6 +106,16 @@ def redirect_chain(prefix: str, hops: int, to: str) -> dict[str, Route]:
     """`<prefix>1` -> `<prefix>2` -> ... -> `<prefix><hops>` -> `to`."""
     targets = [f"{prefix}{n}" for n in range(2, hops + 1)] + [to]
     return {f"{prefix}{n}": Redirect(target) for n, target in enumerate(targets, start=1)}
+
+
+def oversized_sitemap() -> Bytes:
+    """Serve 110 MiB of spaces as a gzip file without buffering the expanded body."""
+    body = BytesIO()
+    block = b" " * (1024 * 1024)
+    with gzip.GzipFile(fileobj=body, mode="wb", compresslevel=1, mtime=0) as stream:
+        for _ in range(110):
+            stream.write(block)
+    return Bytes(body.getvalue(), content_type="application/gzip")
 
 
 @dataclass(frozen=True)

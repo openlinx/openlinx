@@ -47,6 +47,10 @@ SITE = Site(
 
 A gzipped sitemap is an ordinary `Page(file="sitemap.xml.gz", content_type="application/gzip")`. The extension table knows only `.html`, `.txt` and `.xml`; any other extension is `application/octet-stream` unless `content_type` says otherwise.
 
+To test the sitemap expansion limit, use `Site(routes={"/bomb.xml.gz": oversized_sitemap()})`.
+`oversized_sitemap()` in `tests.fixture_site.routes` returns a `Bytes` route serving a gzip
+file that expands to 110 MiB of spaces.
+
 ## Options on every route
 
 Pass these keyword arguments to each answer. For `Responses`, set them on the
