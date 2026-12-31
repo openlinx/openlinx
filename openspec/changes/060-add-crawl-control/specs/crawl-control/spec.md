@@ -580,7 +580,9 @@ To build the estimate, it SHALL request nothing except robots.txt of the Seed's 
 
 **Sitemap mode.** `urls` is the number of distinct URLs listed in the given sitemaps, and `basis` is `sitemaps`. `confidence` is `high` when every sitemap was read, and `low` otherwise.
 
-`urls_listed` SHALL count every listed URL read before filtering. `explanation` SHALL say that a Crawl in Follow links mode usually finds more Pages than its sitemaps list, and that it also requests Resources and External URLs. When `urls` is above `--max-urls` (and `--max-urls` is not 0), `warnings` SHALL hold `estimate_exceeds_max_urls`.
+`urls_listed` SHALL count every listed URL read before filtering. `explanation` SHALL say that a Crawl in Follow links mode usually finds more Pages than its sitemaps list, and that it also requests Resources and External URLs. When a file fails or a limit ends reading early, the explanation SHALL identify the estimate as incomplete.
+
+With a finite `max_urls`, `warnings` SHALL hold `estimate_exceeds_max_urls` when the known count exceeds the limit. In Follow links and List modes the count is `urls`. In Sitemap mode it SHALL include every distinct normalised listed URL and every distinct normalised URL requested to read a sitemap, including redirect hops. Count a URL shared by both sets only once. Requests made for robots.txt policy SHALL never count. The warning SHALL give the known count and the limit. The comparison SHALL leave `estimate.urls` and `estimate.urls_listed` unchanged.
 
 > **v0.2.**
 
@@ -607,6 +609,15 @@ To build the estimate, it SHALL request nothing except robots.txt of the Seed's 
 #### Scenario: An estimate above the URL limit is flagged
 - **WHEN** the sitemap of `{site}` lists 12 URLs in the Scope, and `linx crawl {site}/ --max-urls 10 --dry-run` runs
 - **THEN** `warnings` hold an entry with code `estimate_exceeds_max_urls`
+
+#### Scenario: A sitemap URL also listed as a Seed costs one place
+- **GIVEN** `/start` redirects to `/index`, which names the sitemap `/child`
+- **AND** `/child` lists `{site}/child`, `{site}/a` and `{site}/a#again`
+- **WHEN** `linx crawl --sitemap {site}/start --max-urls 3 --dry-run` runs
+- **THEN** `estimate.urls` is 2 and `estimate.urls_listed` is 3
+- **AND** `estimate_exceeds_max_urls` reports 4 distinct URLs for the limit of 3
+- **AND** the same dry run with `--max-urls 4` has no such warning
+- **AND** the only requests in each run are for robots.txt, `/start`, `/index` and `/child`
 
 ### Requirement: Equivalent command
 A dry run's `command`, and the `rerun_command` of `crawls show`, SHALL be `{"argv", "sh", "powershell"}`: a `linx crawl` Command that reproduces the Crawl's crawl settings without `openlinx.toml`.

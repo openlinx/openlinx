@@ -40,6 +40,9 @@ The v0.1 writer ownership slice takes the OS claim before creating a crawl file 
   - It validates exactly like a real Crawl and writes nothing.
   - It prints the resolved config, the equivalent command (argv, POSIX shell and PowerShell forms) and a URL estimate.
   - The estimate comes from sitemaps, or from the list. It has a stated basis and a confidence, and `urls` may be null.
+  - In Sitemap mode, `estimate.urls` counts distinct listed URLs. The warning about
+    `--max-urls` also counts sitemap files and their redirects, once per distinct URL.
+    Requests for robots.txt do not spend this budget. The estimate explains when it is partial.
   - Only robots.txt and sitemap files are requested.
   - Settings that are not `crawl` flags (for example `[store]` or `[rules]`) are listed in a `settings_not_in_command` warning.
 - **`linx status [--crawl]`:**

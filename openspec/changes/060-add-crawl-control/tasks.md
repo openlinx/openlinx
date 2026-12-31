@@ -193,6 +193,10 @@ Seams (docs/testing.md):
 - [ ] 10.16 [CLI] Drive "A list is counted exactly".
 - [ ] 10.17 [HTTP] Drive "Too many sitemaps lower the confidence": the 50-file and 60-second budget.
 - [ ] 10.18 [HTTP] Drive "An estimate above the URL limit is flagged".
+- [ ] 10.18a [HTTP] Drive "A sitemap URL also listed as a Seed costs one place".
+  Check both sides of the limit, file redirects, a repeated entry, robots.txt
+  and the unchanged listed counts. Check the explanation for a partial estimate
+  with a failed file and at the reading limit.
 - [ ] 10.19 [CLI] Drive "Nothing is requested without an estimate": `--no-estimate`.
 - [ ] 10.20 [HTTP] Drive "A dry run without network still validates", with `020`'s DNS resolver hook failing every lookup.
 - [ ] 10.21 [Subprocess] Drive "The command reproduces the config": the round trip.

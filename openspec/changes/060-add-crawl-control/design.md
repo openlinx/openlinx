@@ -127,6 +127,14 @@ Everything that decides which URLs belong to the Crawl stays fixed: the Crawl Mo
 - **Network use:** only robots.txt and sitemaps are requested (with `024`'s sitemap reader), one at a time and obeying robots.txt, within a budget of 50 files and 60 seconds.
 - **Degrading:** failures lower the confidence and never fail the Command. With the network blocked, `urls` is null and the Skill (`080`) treats the Crawl as large.
 - **Confidence:** Estimates in Follow links mode are never `high`, because sitemaps undercount Pages and a Crawl also requests Resources and External URLs.
+- **URL limit:** keep normalised listed URLs separate from the URLs requested for
+  sitemap files. In Sitemap mode the real Crawl spends its limit on both, including
+  the redirects between files. Compare the size of their union with a finite
+  `max_urls`. Repeated entries, retries and a file also listed as a Seed each cost
+  one place per URL. Exclude robots.txt policy requests. In Follow links mode the
+  files only inform the estimate, so only listed URLs in Scope count. A failed
+  file or a reading limit leaves a partial inventory. Explain that gap even if the
+  known count already triggers the warning. Keep the same estimate fields.
 
 ### D10. The equivalent command and synthesised commands
 - **The renderer** is a pure function over (Crawl Mode, Seeds or list path or sitemap URLs, the `crawl` config table, detach):
