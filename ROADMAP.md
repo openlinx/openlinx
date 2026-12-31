@@ -66,8 +66,8 @@ supports foreground
 and detached Crawls from a single URL Seed in Follow links mode.
 The table distinguishes implementation from acceptance. See the
 [release checklist](docs/releasing.md)
-for how to pin the source and verify the build. List and Sitemap modes belong to the
-[024 draft for v0.2](openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
+for how to pin the source and verify the build. The [development checkout](docs/development-state.md#current-crawl-work-after-pr-103)
+adds foreground List mode. Sitemap mode is in progress.
 
 | # | Change | Capabilities (specs) | Commands | Status |
 |---|---|---|---|---|
@@ -342,7 +342,7 @@ If a change needs something another change owns, it depends on that change inste
 **Re-grounding checklist** (what each change still has to fix or design when it is re-grounded):
 - 090: once 085 and 100 are archived, move the bundle asset scenarios into the `release` delta. Keep the installer pin in `installation`. Check the initial tools separately from the full catalogue.
 - 060: `crawls rm` deletes a crawl file together with its SQLite companions (`-wal` and `-shm` appended to the actual filename), because reading a crawl file in WAL mode may leave them behind ([docs/crawl-store.md](docs/crawl-store.md)).
-- 024 (v0.2): decide whether 020's apex-to-www Scope rule applies to each Seed of List and Sitemap mode.
+- 024 uses the [hosts of the supplied Seeds](docs/crawling.md#list-mode). Widening Scope along the first Seed's Redirect Chain applies only to Follow links mode.
 - 030 to 050: before v0.1 a change adds no Alembic revision; its tables join the declared schema and `docs/schema.md` in the same slice (015 design D5, D6).
 
 **From a code review of a peer open-source crawler (2026-10-05),** to weigh when each change is re-grounded. Points our drafts already cover are left out.
@@ -372,7 +372,7 @@ These changes use the same Crawl Service and saved Crawl files as Follow links m
 
 | # | Change | Capabilities (specs) | Commands | Status |
 |---|---|---|---|---|
-| 024 | `024-add-list-and-sitemap-modes` | `crawl-modes` | `crawl --list`, `crawl --sitemap` | [Draft for v0.2](openspec/changes/024-add-list-and-sitemap-modes/tasks.md). RC1 accepts one Seed in Follow links mode. |
+| 024 | `024-add-list-and-sitemap-modes` | `crawl-modes` | `crawl --list`, `crawl --sitemap` | [List mode implemented, Sitemap in progress](openspec/changes/024-add-list-and-sitemap-modes/tasks.md). RC1 accepts one Seed in Follow links mode. |
 | 060 | `060-add-crawl-control` | `crawl-control` | `resume` credential overrides, `crawl --dry-run`, `crawls`, detached List mode | planned, rest after v0.1 |
 | 070 | `070-add-html-report` | `reporting` | `report`, `report brief` | planned |
 | 110 | `110-add-ci-gate` | decided when it is drafted | `diff A B`, `--fail-on`; a GitHub Action | planned, not drafted yet |

@@ -205,6 +205,26 @@ The same run failed a separate naming check, fixed in `4d234dc4`.
 | [030 task 4.23](../openspec/changes/030-add-page-data/tasks.md) | Page JSON in a non-ASCII Workspace showed no redirect for a 304. |
 | [111 task 4.10](../openspec/changes/111-compare-crawl-evidence/tasks.md) | Both files could be renamed immediately after a successful comparison. The first could also be renamed after a schema error in the second. |
 
+### Current Crawl work after PR #103
+
+The [redirect change](../openspec/changes/112-honour-redirect-retry-after/tasks.md)
+honours `Retry-After` on a new redirect target even when it is on another host.
+This also applies to robots.txt redirects. Resume starts without outstanding waits
+from the previous run.
+
+[List mode](crawling.md#list-mode) is available in this checkout. To recheck a list
+of URLs with the development CLI, run `uv run linx crawl --list urls.txt`.
+The Crawl stores the ordered Seeds. After Stop, `uv run linx resume --crawl <id>`
+uses the saved queue even if the input file has gone.
+
+[Sitemap mode](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md#4-sitemap-mode)
+is in progress. The reader accepts XML, indexes, gzip and plain text. The
+[Resume tests](../tests/cli/test_sitemap_resume.py) start with a saved Crawl containing
+a Seed and [pending sitemap files](crawling.md#pending-sitemap-files). The CLI does
+not yet expose `--sitemap`. The remaining work includes starting a Crawl with just the
+sitemap files and resuming after an index reaches the URL limit before any listed
+Seed is known.
+
 ## Historical checkpoints
 
 ### Integration review on 28 December 2026

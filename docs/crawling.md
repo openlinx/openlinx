@@ -61,6 +61,31 @@ standard input. It restores any missing Seed rows in the URL queue, retains
 fetched URLs and checks the same restrictions on saved and supplied credentials
 and custom headers before starting a new run.
 
+### Pending sitemap files
+
+This checkout can resume a saved Sitemap Crawl that already has Seeds. Starting
+one with `--sitemap` is still in development.
+
+Resume reads the queued files before requesting any listed URL. It follows up
+to three levels of XML indexes, reads XML URL sets and accepts plain text with
+one URL per line. A file can contain gzip data regardless of its name. The
+[HTTP body limits](#body-size-and-compression) apply first. If the decoded file
+is itself gzip data, the reader caps its expansion at 100 MiB across all members.
+
+Each file request counts towards [the URL limit](#the-url-limit). The Store
+records a supplied file as `sitemap_input`, a child as `sitemap_index` and a
+redirect target as `redirect`. A file and its entries are recorded together.
+Resume keeps the files already fetched. New listed URLs enter the queue at
+Crawl Depth 0 with `discovered_via = 'xml_sitemap'` and no referring URL.
+All Seed hosts contribute to Scope before the first Page request. The same
+restrictions on Basic Auth and custom headers apply as in [List mode](#list-mode).
+
+Check the file [warnings](#warnings) even if the Crawl is `completed` and
+`urls.errors` is 0. For example, a 404 is a response. It can leave a
+`sitemap_failed` warning while every URL from a second file was fetched.
+Compare the files read with the files you expected. A high Health Score
+cannot establish that all the inputs were read.
+
 ### Options and `[crawl]` settings
 
 Use `--workspace PATH` or `--workspace-name NAME` to choose where to store the
@@ -188,7 +213,7 @@ file and match a query over `urls`.
 | `crawl_id` | The stable id, independent of the filename label. |
 | `state` | The Crawl State: `completed` when nothing is left `queued`. |
 | `stop_reason` | Why the Crawl ended early, or `null`. |
-| `crawl_mode` | `links` for Follow links mode or `list` for List mode. |
+| `crawl_mode` | `links` for Follow links mode, `list` for List mode or `sitemap` for Sitemap mode. |
 | `seed` | The first Seed, as given. |
 | `seed_count` | The number of Seeds. |
 | `section_crawl` | Whether the Scope is one part of a site. |
