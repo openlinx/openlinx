@@ -507,8 +507,12 @@ def test_a_loop_of_two_urls_is_marked(
         )
     )
 
-    crawl_file = crawled(server.url("/"))
+    done = run_cli("crawl", server.url("/"))
 
+    assert done.exit_code == 0, done.stderr
+    result = done.json()
+    assert not any(w["code"] == "sitemap_failed" for w in result["warnings"])
+    crawl_file = Path(result["crawl_file"])
     assert _loop_flags(crawl_file, server.url("/loop-a"), server.url("/loop-b")) == [
         (server.url("/loop-a"), 1),
         (server.url("/loop-b"), 1),

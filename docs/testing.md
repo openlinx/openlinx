@@ -161,7 +161,8 @@ before either listed Page responds. The [executor tests](../tests/crawl/test_pag
 check that an empty sitemap leaves Page preparation idle. Start with a
 [stopped Crawl](../tests/support/input_crawls.py) to check
 [Scope and the shared URL limit](../tests/cli/test_sitemap_resume.py),
-[redirects and index depth](../tests/cli/test_sitemap_redirects.py) and
+[redirects and index depth](../tests/cli/test_sitemap_redirects.py),
+[redirect failures](../tests/cli/test_sitemap_failures.py) and
 [failed or mislabelled files](../tests/cli/test_sitemap_responses.py).
 These cases read the recorded queue, including Seeds from an earlier run.
 The [file recovery test](../tests/cli/test_sitemap_recovery.py) checks that a

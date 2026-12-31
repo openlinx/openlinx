@@ -196,15 +196,22 @@ def test_an_index_can_admit_a_previously_skipped_file_before_its_own_id(
     ) == [(site.url("/x"), site.url("/mid"), 2)]
 
 
+@pytest.mark.parametrize(
+    ("siblings", "targets"),
+    [(["/c", "/d"], ["/y", "/x"]), (["/d", "/c"], ["/x", "/y"])],
+)
 def test_a_shorter_redirect_path_allows_the_third_level_of_an_index(
-    temp_workspace: TempWorkspace, fixture_site: StartSite
+    temp_workspace: TempWorkspace,
+    fixture_site: StartSite,
+    siblings: list[str],
+    targets: list[str],
 ) -> None:
     site = fixture_site(
         Site(
             {
                 "/a": Page(body="A"),
                 "/root": SitemapIndex(["/first"]),
-                "/first": SitemapIndex(["/c", "/d"]),
+                "/first": SitemapIndex(siblings),
                 "/c": Redirect("/y"),
                 "/d": SitemapIndex(["/x"]),
                 "/y": Redirect("/x"),
@@ -222,8 +229,7 @@ def test_a_shorter_redirect_path_allows_the_third_level_of_an_index(
     assert [r.path for r in site.requests if r.path != "/robots.txt"] == [
         "/root",
         "/first",
-        "/c",
-        "/d",
+        *siblings,
         "/y",
         "/x",
         "/last",
@@ -234,9 +240,7 @@ def test_a_shorter_redirect_path_allows_the_third_level_of_an_index(
         crawl.path,
         "SELECT url, crawl_depth, discovered_via FROM urls WHERE crawl_depth > 1 ORDER BY id",
     ) == [
-        (site.url("/c"), 2, "sitemap_index"),
-        (site.url("/d"), 2, "sitemap_index"),
-        (site.url("/y"), 2, "redirect"),
-        (site.url("/x"), 2, "redirect"),
+        *((site.url(path), 2, "sitemap_index") for path in siblings),
+        *((site.url(path), 2, "redirect") for path in targets),
         (site.url("/last"), 3, "sitemap_index"),
     ]

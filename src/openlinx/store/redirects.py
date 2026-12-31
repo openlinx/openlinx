@@ -90,12 +90,13 @@ def redirect_chain(connection: Connection, url_id: int, limit: int) -> tuple[int
     return _chain_back(connection, via, found_on, limit)
 
 
-def link_redirect(connection: Connection, url_id: int, target_id: int) -> None:
-    """Record the edge and mark the loop in the same writer unit."""
+def link_redirect(connection: Connection, url_id: int, target_id: int) -> bool:
+    """Record the edge and return whether it closed a loop marked in this unit."""
     closes_loop = _closes_loop(connection, url_id, target_id)
     connection.execute(_REDIRECT_URL_ID, {"url_id": url_id, "target_id": target_id})
     if closes_loop:
         connection.execute(_MARK_LOOP, {"url_id": url_id})
+    return closes_loop
 
 
 def _chain_back(

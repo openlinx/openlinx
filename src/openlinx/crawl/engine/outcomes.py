@@ -5,7 +5,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
-from openlinx.crawl.engine.crawl_warnings import record_failure
+from openlinx.crawl.engine.crawl_warnings import record_failure, sitemap_failed
 from openlinx.crawl.engine.hooks import UrlResult
 from openlinx.crawl.engine.progress import UrlCounters
 from openlinx.crawl.engine.stop import StopSignal
@@ -94,7 +94,10 @@ class Outcomes:
         if error is None:
             self._pending_urls.discard(result.url_id)
             # At the commit, as the file then shows it.
-            self._counters.add(done.result().tally)
+            recording = done.result()
+            self._counters.add(recording.tally)
+            if result.sitemap_file and recording.redirect_failure is not None:
+                self._warnings.warn(sitemap_failed(result.url, recording.redirect_failure))
             self._failed_in_a_row = 0
             return
         if not is_one_urls_failure(error):

@@ -41,6 +41,7 @@ from openlinx.store.records import (
     QueuedUrl,
     Reclassified,
     Recording,
+    RedirectFailure,
     SitemapInput,
     SkippedUrl,
     UrlCounts,
@@ -264,6 +265,7 @@ _PENDING_FILES = (
     .outerjoin(redirect_waits, redirect_waits.c.target_id == urls.c.id)
     .where(
         _IS_QUEUED,
+        urls.c.crawl_depth == bindparam("depth"),
         urls.c.id > bindparam("after"),
         urls.c.discovered_via.in_(("sitemap_input", "sitemap_index", "redirect")),
     )
@@ -399,11 +401,13 @@ def sitemap_inputs(connection: Connection) -> tuple[tuple[str, ...], tuple[Sitem
     return seed_spellings(connection), tuple(entries)
 
 
-def pending_file(after: int, max_redirects: int) -> Callable[[Connection], QueuedUrl | None]:
+def pending_file(
+    depth: int, after: int, max_redirects: int
+) -> Callable[[Connection], QueuedUrl | None]:
     """Read one file. Its response can change the next file's depth or provenance."""
 
     def unit(connection: Connection) -> QueuedUrl | None:
-        with connection.execute(_PENDING_FILES, {"after": after}) as rows:
+        with connection.execute(_PENDING_FILES, {"depth": depth, "after": after}) as rows:
             for queued in _queued_urls(connection, rows, max_redirects, True):
                 if queued.sitemap_file:
                     return queued
@@ -665,12 +669,14 @@ def record_fetched(fetched: FetchedUrl, *, sitemap_seeds: tuple[Seed, ...] = ())
             tally += _discovered(
                 connection, [{**row, "crawl_depth": depth + 1} for row in new_rows]
             )
+        failure: RedirectFailure | None = None
         if redirect_row is not None:
             # A redirect is no Link: its target keeps the depth.
             row = {**redirect_row, "crawl_depth": depth}
             statement = _INSERT_DISCOVERED_RETURNING
             hops, via = redirect_chain(connection, url_id, max_redirects)
             if hops >= max_redirects:
+                failure = "max_redirects"
                 row |= {"fetch_state": "skipped", "skip_reason": "max_redirects"}
             elif via in RESOURCE_LINK_TYPES:
                 statement = _INSERT_RESOURCE_REDIRECT_RETURNING
@@ -680,9 +686,10 @@ def record_fetched(fetched: FetchedUrl, *, sitemap_seeds: tuple[Seed, ...] = ())
             # A Resource can change the provenance of an already queued target.
             if change.queued and redirect is not None and redirect.redirect_at is not None:
                 set_redirect_wait(connection, target_id, redirect.redirect_at)
-            link_redirect(connection, url_id, target_id)
+            if link_redirect(connection, url_id, target_id):
+                failure = "redirect_loop"
         write_rows(connection, fetched.rows)
-        return Recording(True, tally)
+        return Recording(True, tally, redirect_failure=failure)
 
     return unit
 

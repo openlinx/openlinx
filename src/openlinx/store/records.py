@@ -56,6 +56,7 @@ type SkipReason = Literal[
 # The reasons a URL is recorded as skipped when it is discovered, never dispatched; a later
 # followed Link re-queues a URL skipped for one of them.
 type DiscoverySkipReason = Literal["nofollow", "link_type_not_followed", "max_redirects"]
+type RedirectFailure = Literal["redirect_loop", "max_redirects"]
 type LinkType = Literal[
     "hyperlink",
     "canonical",
@@ -416,10 +417,11 @@ class UrlTally:
 
 @dataclass(frozen=True, slots=True)
 class Recording:
-    """What a URL's unit did: whether it recorded the URL, and how it changed the counts."""
+    """What a URL's unit recorded, including the redirect outcome known only at write time."""
 
     recorded: bool
     tally: UrlTally
+    redirect_failure: RedirectFailure | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

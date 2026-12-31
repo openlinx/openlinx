@@ -78,6 +78,10 @@ with one URL per line. It recognises gzip by content. The
 is itself gzip data, the reader caps its expansion at 100 MiB across all members.
 A file that exceeds this limit produces `sitemap_too_large`. A fetch or parse
 failure produces `sitemap_failed`. Other files can still supply Seeds.
+An HTTP redirect loop or a redirect past the hop limit produces
+`sitemap_failed` at the redirect with reason `redirect_loop` or `max_redirects`.
+An index referencing another index already read is a duplicate file reference.
+It produces no extra request or warning.
 
 Each distinct [normalised URL](#normalisation) listed for crawling becomes a
 Seed. The first spelling is kept in encounter order, including any fragment.
@@ -107,7 +111,8 @@ linx resume --crawl 20261014-101500-k3f9 --max-urls 1000
 
 The Store records each supplied file as `sitemap_input`, a child as
 `sitemap_index` and a redirect target as `redirect`. A file and its entries
-are recorded together. An index cycle cannot queue a fetched file again.
+are recorded together. OpenLinx finishes redirects at the current index
+level before reading the next level. Redirects do not add a nesting level.
 New listed URLs enter the queue at Crawl Depth 0 with
 `discovered_via = 'xml_sitemap'` and no referring URL.
 An address first reached through a redirect or a Link can become a Seed when

@@ -16,7 +16,7 @@ from openlinx.store.crawls import record_sitemap_scope
 from openlinx.store.records import NewUrl, Reclassified, SitemapInput
 from openlinx.store.urls import sitemap_inputs
 
-_INDEX_LEVELS = 3
+INDEX_LEVELS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +41,7 @@ def _entries(
         return "invalid"
     if document.kind == "urlset":
         return SitemapEntries(listed=entries)
-    if depth >= _INDEX_LEVELS:
+    if depth >= INDEX_LEVELS:
         return SitemapEntries()
     children = []
     for entry in entries:

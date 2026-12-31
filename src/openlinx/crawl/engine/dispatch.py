@@ -14,7 +14,7 @@ from openlinx.crawl.engine.outcomes import Outcomes
 from openlinx.crawl.engine.pause import CountedUrl, NetworkPause, PauseEnd, Redispatch
 from openlinx.crawl.engine.progress import RunActivity, UrlCounters, report_progress
 from openlinx.crawl.engine.seed_chain import SeedChain, end_seed_chain, start_pages
-from openlinx.crawl.engine.sitemaps import settle_sitemaps
+from openlinx.crawl.engine.sitemaps import INDEX_LEVELS, settle_sitemaps
 from openlinx.crawl.engine.stop import StopGrace
 from openlinx.crawl.engine.tasks import Run, TaskFailure
 from openlinx.crawl.engine.units import needs_request, unit_of, via_resource
@@ -267,21 +267,23 @@ def _redirect_wait(run: Run, queued: QueuedUrl) -> tuple[float, bool] | None:
 
 
 async def _read_sitemaps(run: Run) -> None:
-    """Finish the files in encounter order before the first listed URL is dispatched."""
+    """Finish each index level, including its redirects, before expanding the next."""
     context = run.context
+    depth = 0
     after = 0
     running: set[asyncio.Task[None]] = set()
     try:
-        while not _stopping(run):
+        while depth <= INDEX_LEVELS and not _stopping(run):
             queued = await context.writer.run_async(
-                pending_file(after, context.settings.max_redirects)
+                pending_file(depth, after, context.settings.max_redirects)
             )
             if queued is None:
-                # An index can requeue an earlier, skipped redirect target.
-                if after:
-                    after = 0
-                    continue
-                return
+                # A redirect can bring an earlier id back at this depth. Settle
+                # shorter paths before the nesting limit can discard a child.
+                if not after:
+                    depth += 1
+                after = 0
+                continue
             wait = _redirect_wait(run, queued)
             if wait is not None:
                 if run.limits.refuse_if_full():
