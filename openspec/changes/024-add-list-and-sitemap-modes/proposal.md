@@ -20,6 +20,9 @@ results from the same Store as a Crawl in Follow links mode.
 - Resolve Scope from all Seeds before dispatching any Seed. The default maximum Crawl Depth
   is 0, with the usual Resource exception. An explicit `--max-depth` or Workspace
   `crawl.max_depth` takes precedence.
+- Input files and sitemaps can name hosts the operator did not choose. Reject Basic Auth
+  and custom request headers in List and Sitemap modes before any request, including
+  on Resume. The dedicated `--user-agent` option remains available.
 - A foreground List Crawl stopped with `linx stop` can continue with `linx resume` from
   the crawl file alone, even when the list file is gone or the input came from stdin.
 - Combining a positional Seed, `--list` or `--sitemap` with another Crawl Mode gives
@@ -47,7 +50,7 @@ None. The existing `crawling` and `crawl-store` contracts already define the sto
 
 - The CLI and Crawl Service select the input, resolve settings and pass all Seeds to the
   engine and Store. Stop and Resume keep their existing command lines.
-- Reuse the URL normaliser, Scope rules, request pipeline and SQLite frontier. No schema
-  migration, new dependency or change to the authorisation policy is required.
+- Reuse the URL normaliser, Scope rules, request pipeline and SQLite frontier. Keep the
+  Follow links authorisation policy. No schema migration or new dependency is required.
 - Extend the local fixture site for the gzip limit and document both modes in
   [Crawling](../../../docs/crawling.md).

@@ -13,7 +13,7 @@ URL out of the frontier.
 ## Goals / Non-Goals
 
 Keep one Crawl, one recorded Scope and one SQLite frontier across runs. Reuse the
-request pipeline and preserve Follow links behaviour and the existing authorisation
+request pipeline and preserve the existing Follow links behaviour and authorisation
 policy. Detached input and dry-run estimates belong to
 [060](../060-add-crawl-control/proposal.md).
 
@@ -119,6 +119,21 @@ expansion and parsing is separate from the
 Use the standard library XML pull parser without expanding external entities.
 Read plain text as one URL per line.
 Track visited sitemap URLs to break loops and limit index nesting to three levels.
+
+### D7. Check request identity in the planner
+
+**In short:** Scope identifies Internal URLs. It cannot grant an input document permission
+to forward credentials.
+
+The Fetcher sends Basic Auth and custom request headers to Internal URLs. A list,
+an index or a nested sitemap can name additional hosts. A check at Seed dispatch would
+come too late for sitemap files, robots.txt and their redirects.
+
+Use the same mode check in [start and Resume planning](../../../src/openlinx/services/crawl_planning.py).
+Reject enabled `crawl.auth` and non-empty `crawl.header` before admitting a run.
+Check the effective start settings, and check saved and supplied values before asking
+to restore secret header slots. Report only the conflicting option names. Leave
+`crawl.user_agent`, the proxy policy and Follow links requests unchanged.
 
 ## Test seams
 

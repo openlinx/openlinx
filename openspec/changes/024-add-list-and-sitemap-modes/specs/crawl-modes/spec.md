@@ -148,6 +148,29 @@ enter the Crawl at depth 0 with List provenance even when there are no queued UR
   and `linx crawl --sitemap {site}/bomb.xml.gz` runs
 - **THEN** the only warning is `sitemap_too_large`
 
+### Requirement: Request identity in List and Sitemap modes
+
+**In short:** An input document cannot choose where to send credentials or custom headers.
+
+List and Sitemap modes SHALL reject enabled Basic Auth and any non-empty list of custom
+request headers with `option_conflict` (exit 2) before Crawl creation or admission of a
+new run and before any request, including robots.txt or a sitemap. Check the effective
+settings from CLI options and the Workspace on start, and the saved policy and supplied
+credentials on Resume. Diagnostics SHALL omit the values. The dedicated User-Agent
+setting SHALL remain available. Follow links mode SHALL retain its existing policy.
+
+#### Scenario: An input cannot make a request with Basic Auth or custom headers
+- **WHEN** a List or Sitemap Crawl has Basic Auth or a custom header from the CLI or Workspace
+- **THEN** the Command exits 2 with `option_conflict`, no Crawl is created and there are no requests
+
+#### Scenario: Resume checks the policy before admitting another run
+- **WHEN** a stopped List or Sitemap Crawl would use Basic Auth or a custom header on Resume
+- **THEN** `option_conflict` leaves the saved run and URL outcomes intact and there are no requests
+
+#### Scenario: A dedicated User-Agent is allowed
+- **WHEN** the operator supplies `--user-agent OpenLinx-Example` in List or Sitemap mode
+- **THEN** the fixture receives `User-Agent: OpenLinx-Example` on robots.txt and the Seed request
+
 ### Requirement: Seed hosts in List and Sitemap modes
 
 **In short:** The first Seed already shares a Scope with every later Seed.

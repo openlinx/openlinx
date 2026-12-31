@@ -24,7 +24,8 @@ the Command and the fixture request log. Keep documentation with the behaviour.
   Check the stored maximum and the fetched URL at Crawl Depth 1.
 - [ ] 1.7 [1+3+6] Drive "An explicit zero overrides the Workspace depth". Check the
   recorded 0 and `max_depth` skip. Run the existing Follow links depth cases too.
-- [ ] 1.8 Document `--list`, stdin, Scope and effective depth in `docs/crawling.md`.
+- [ ] 1.8 Document `--list`, stdin, Scope, effective depth and the restriction on Basic
+  Auth and custom headers in `docs/crawling.md`.
 - [ ] 1.9 Review group 1 for Standards and Spec. Recheck Follow links Seed redirects
   and Page preparation before refactoring with green checks.
 
@@ -60,6 +61,13 @@ the Command and the fixture request log. Keep documentation with the behaviour.
 - [ ] 3.8 Document encodings, Windows PowerShell input and diagnostics in `docs/crawling.md`.
 - [ ] 3.9 Review group 3 for Standards and Spec. Recheck CLI option metadata and
   refactor with green checks.
+- [ ] 3.10 [1+3] Drive "An input cannot make a request with Basic Auth or custom headers"
+  before enabling each mode. Cover CLI and Workspace settings, no values in diagnostics,
+  no Crawl and no requests, including robots.txt and sitemap files.
+- [ ] 3.11 [1+2+3+6] Drive "Resume checks the policy before admitting another run".
+  Check saved and supplied credentials and headers, no requests and unchanged run and URL rows.
+- [ ] 3.12 [1+3] Drive "A dedicated User-Agent is allowed". Check the request log for
+  both modes and rerun the Follow links request identity cases.
 
 ## 4. Sitemap mode
 
