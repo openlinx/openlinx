@@ -148,11 +148,13 @@ The [dry run tests](../tests/cli/test_dry_run.py) check the resolved settings,
 validation errors, command warnings and absence of Workspace writes before a Crawl.
 They run the returned arguments in a new process and compare the saved Crawl
 settings with the preview. With `--no-estimate`, all three modes stay offline.
+The [Workspace replay tests](../tests/cli/test_dry_run_replay.py) check
+explicit defaults, empty overrides and which User-Agent reaches each origin.
 The [estimate tests](../tests/cli/test_dry_run_estimate.py) verify counts against
 requests for robots.txt and sitemap files. The [Sitemap limit tests](../tests/cli/test_dry_run_sitemap.py)
 cover shared addresses, redirects and partial inventories.
 The [estimate service tests](../tests/crawl/test_estimate.py) use a virtual
-clock to include host waits in the time budget and a failing DNS resolver
+clock to include host waits and retry backoff in the time budget and a failing DNS resolver
 to check that the plan survives a network outage.
 The [command renderer tests](../tests/crawl/test_commandline.py) cover flag order,
 default suppression and quoting for POSIX shells and PowerShell.

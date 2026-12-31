@@ -28,7 +28,9 @@ standard input. The estimate has `urls: null`, with basis and confidence
 Follow links mode checks the Seed origin's robots.txt for sitemap addresses.
 If it lists none, the preview tries `/sitemap.xml` on that origin. It requests
 only robots.txt and sitemap files, one at a time, for up to 50 files or 60
-seconds. It respects robots.txt when reading the files.
+seconds. It checks robots.txt for each origin, including hosts reached
+through sitemap redirects. External hosts receive no Basic Auth or custom
+request headers.
 
 Check `estimate.basis` and `estimate.confidence` before using `estimate.urls`.
 Follow links mode counts distinct normalised listed URLs in Scope. Confidence
@@ -51,6 +53,9 @@ If the network is unavailable and no request gets an HTTP response, the
 preview still returns the checked settings and command. Look for
 `estimate_unavailable` in `warnings`. The count is `null`, with basis and
 confidence `none`. Allow for a large Crawl until you can check its size.
+If an HTTP response asks the preview to wait longer than the time left,
+the estimate is incomplete. Receiving that response rules out the
+`estimate_unavailable` warning.
 
 In all modes, `urls_listed` includes repeated valid entries before filtering.
 The counters `sitemaps_read` and `sitemaps_failed` include indexes.
@@ -64,7 +69,10 @@ listed as a Seed counts once. Requests for robots.txt policy spend no places.
 For example, if `/start` redirects to `/index`, which names `/child`, and
 `/child` lists itself, `/a` and `/a#again`, the result has `urls_listed: 3`
 and `urls: 2`. Those four distinct addresses need four places in the limit.
-Links, Resources and further redirects can add requests during a Crawl.
+The warning compares the known inventory with the limit. Filters may keep
+the Crawl from requesting some listed URLs. Links, Resources and further
+redirects can add requests. Check the actual Crawl State and stop reason
+after running the command.
 
 ### Hand off the command
 
@@ -72,8 +80,11 @@ The `command` object gives three forms of the same start. Pass `argv` directly
 to a process launcher, or use `sh` for a POSIX shell and `powershell` for
 PowerShell. Review the arguments before running them. They start a real Crawl,
 including `--detach` if you requested it. The command carries non-default Crawl
-settings from both flags and the Workspace. It uses an absolute path for a
-list file and preserves the order of repeated inputs.
+settings from both flags and the Workspace. It also keeps explicit flags
+that select a default, such as `--check-external` or `--concurrency 5`.
+`--auth=` keeps Workspace authentication disabled. `--proxy=` keeps proxy
+selection with the environment. The command uses an absolute path for a list
+file and preserves the order of repeated inputs.
 
 Check `warnings` before handing the command to another person or agent.
 
@@ -87,6 +98,12 @@ Check `warnings` before handing the command to another person or agent.
 
 Proxy variables come from the destination environment. The command carries
 an explicit `--proxy` setting but never converts environment variables to flags.
+
+If the Workspace sets `user_agent = "File/1"` and you pass
+`--header "User-Agent: Header/1"`, the command keeps the header and lists
+`crawl.user_agent` in the settings warning. Keep that value in the destination
+`openlinx.toml` so [Internal requests use Header/1 and External requests use File/1](crawling.md#custom-request-headers).
+Adding `--user-agent File/1` would change the Internal requests too.
 
 ## Crawl State
 

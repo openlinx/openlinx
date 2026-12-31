@@ -56,7 +56,12 @@ def preview_crawl(
         )
     elif isinstance(source, Path):
         source = request.cwd / source
-    command = render_command(source, config["crawl"], detach=detach)
+    crawl = config["crawl"]
+    workspace_agent = plan.fetch_policy.custom_user_agent and plan.settings.user_agent is not None
+    if workspace_agent:
+        # A dedicated CLI value would override the custom header on Internal requests.
+        crawl = {key: value for key, value in crawl.items() if key != "user_agent"}
+    command = render_command(source, crawl, explicit_settings=plan.explicit_settings, detach=detach)
     if any(path[0] == "crawl" for path in recorded.hidden_settings):
         warnings.append(
             Diagnostic.of(
@@ -66,13 +71,18 @@ def preview_crawl(
             )
         )
     other = plan.loaded.root.model_dump(exclude={"crawl"}, exclude_defaults=True)
-    if keys := sorted(_keys(other)):
+    keys = list(_keys(other))
+    hint = f"Copy the listed settings into {SETTINGS_FILE_NAME} in the destination Workspace."
+    if workspace_agent:
+        keys.append("crawl.user_agent")
+        hint += " Keep crawl.user_agent there so --header sets the Internal User-Agent."
+    if keys:
         warnings.append(
             Diagnostic.of(
                 SETTINGS_NOT_IN_COMMAND,
-                "Some Workspace settings have no corresponding Crawl flags.",
-                f"Copy the listed settings into {SETTINGS_FILE_NAME} in the destination Workspace.",
-                {"keys": keys},
+                "Some settings need to stay in the destination Workspace.",
+                hint,
+                {"keys": sorted(keys)},
             )
         )
     result = estimate_crawl(plan, clock, fetchers) if estimate else skipped_estimate()

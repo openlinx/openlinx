@@ -105,6 +105,7 @@ class CrawlPlan:
     seeds: tuple[NormalizedUrl, ...]
     urls_listed: int
     input_warnings: tuple[Diagnostic, ...]
+    explicit_settings: frozenset[str]
     settings: CrawlSettings
     scope: ScopeRules
     strip_params: re.Pattern[str] | None
@@ -262,6 +263,7 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
         seeds=urls,
         urls_listed=source.urls_listed if isinstance(source, ListedSeeds) else 0,
         input_warnings=warnings,
+        explicit_settings=frozenset(supplied),
         settings=crawl_settings,
         scope=scope,
         strip_params=strip_params,

@@ -48,16 +48,21 @@ def _powershell(argument: str) -> str:
     return powershell_literal(argument)
 
 
-def _flags(crawl: Mapping[str, Any], *, links: bool) -> Iterator[str]:
+def _flags(
+    crawl: Mapping[str, Any], explicit_settings: frozenset[str], *, links: bool
+) -> Iterator[str]:
     for key in _ORDER:
         default = CrawlSettings.model_fields[key].default
         if key == "max_depth" and not links:
             default = 0
-        if key not in crawl or crawl[key] == default:
+        if key not in crawl or (crawl[key] == default and key not in explicit_settings):
             continue
         name = key.replace("_", "-")
         value = crawl[key]
-        if isinstance(value, bool):
+        if value is None and key in ("auth", "proxy"):
+            # Keep the override in one token even in shells that drop empty arguments.
+            yield "--" + name + "="
+        elif isinstance(value, bool):
             yield ("--" if value else "--no-") + name
         else:
             for item in value if isinstance(value, list) else (value,):
@@ -66,7 +71,11 @@ def _flags(crawl: Mapping[str, Any], *, links: bool) -> Iterator[str]:
 
 
 def render_command(
-    source: str | PurePath | tuple[str, ...], crawl: Mapping[str, Any], *, detach: bool = False
+    source: str | PurePath | tuple[str, ...],
+    crawl: Mapping[str, Any],
+    *,
+    explicit_settings: frozenset[str] = frozenset(),
+    detach: bool = False,
 ) -> RenderedCommand:
     inputs: tuple[str, ...]
     if isinstance(source, str):
@@ -75,7 +84,8 @@ def render_command(
         inputs = ("--list", str(source))
     else:
         inputs = tuple(token for url in source for token in ("--sitemap", url))
-    argv = (COMMAND_NAME, "crawl", *inputs, *_flags(crawl, links=isinstance(source, str)))
+    flags = _flags(crawl, explicit_settings, links=isinstance(source, str))
+    argv = (COMMAND_NAME, "crawl", *inputs, *flags)
     if detach:
         argv += ("--detach",)
     return RenderedCommand(argv, shlex.join(argv), " ".join(map(_powershell, argv)))
