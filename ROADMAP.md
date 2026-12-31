@@ -375,7 +375,7 @@ These changes use the same Crawl Service and saved Crawl files as Follow links m
 | # | Change | Capabilities (specs) | Commands | Status |
 |---|---|---|---|---|
 | 024 | `024-add-list-and-sitemap-modes` | `crawl-modes` | `crawl --list`, `crawl --sitemap` | [Both foreground modes in development](openspec/changes/024-add-list-and-sitemap-modes/tasks.md). RC1 accepts one Seed in Follow links mode. |
-| 060 | `060-add-crawl-control` | `crawl-control` | `resume` credential overrides, `crawl --dry-run`, `crawls`, detached List mode | planned, rest after v0.1 |
+| 060 | `060-add-crawl-control` | `crawl-control` | `resume` credential overrides, `crawl --dry-run`, `crawls`, detached List mode | [Crawl preview](docs/crawl-control.md#preview-a-crawl) is available in development for all three modes. The other items remain planned. |
 | 070 | `070-add-html-report` | `reporting` | `report`, `report brief` | planned |
 | 110 | `110-add-ci-gate` | decided when it is drafted | `diff A B`, `--fail-on`; a GitHub Action | planned, not drafted yet |
 
