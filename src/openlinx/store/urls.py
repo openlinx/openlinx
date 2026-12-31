@@ -1,6 +1,6 @@
 """Build replay-safe units for the URL frontier and each URL's recorded outcome."""
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from itertools import batched
 from typing import Any
 
@@ -27,7 +27,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.sqlite import Insert as SQLiteInsert
 from sqlalchemy.dialects.sqlite import insert
 
-from openlinx.crawl.urls import NormalizedUrl, url_host, url_origin
+from openlinx.crawl.urls import NormalizedUrl, Seed, url_host, url_origin
 from openlinx.store.origins import ORIGIN_ID, origin_rows, record_origins
 from openlinx.store.records import (
     RESOURCE_LINK_TYPES,
@@ -40,6 +40,7 @@ from openlinx.store.records import (
     QueuedUrl,
     Reclassified,
     Recording,
+    SitemapInput,
     SkippedUrl,
     UrlCounts,
     UrlTally,
@@ -52,7 +53,7 @@ from openlinx.store.redirects import (
     set_redirect_wait,
 )
 from openlinx.store.rows import write_rows
-from openlinx.store.schema import literal_values, one_of, origins, urls
+from openlinx.store.schema import literal_values, one_of, origins, seeds, urls
 
 # True once it recorded the URL's outcome; a skip that a lowering or a raise overtook
 # records nothing, and the URL is decided again.
@@ -68,6 +69,20 @@ _INSERT = insert(urls).values(origin_id=ORIGIN_ID)
 
 
 _INSERT_URL = _INSERT.on_conflict_do_nothing(index_elements=[urls.c.url])
+# A redirect limit applies to that chain. A later explicit Seed can request its target.
+_INSERT_LISTED = _INSERT.on_conflict_do_update(
+    index_elements=[urls.c.url],
+    set_={
+        "fetch_state": "queued",
+        "skip_reason": null(),
+        "crawl_depth": 0,
+        "discovered_via": "xml_sitemap",
+        "found_on_url_id": null(),
+    },
+    where=urls.c.skip_reason == "max_redirects",
+).returning(urls.c.url)
+_LAST_POSITION = select(func.max(seeds.c.position))
+_INSERT_SEED = insert(seeds)
 # A row that dispatch decides again when a better Link reaches it.
 _DECIDED_AGAIN = (urls.c.fetch_state == literal_column("'queued'")) | (
     urls.c.skip_reason == literal_column("'max_depth'")
@@ -238,6 +253,16 @@ _QUEUED = (
 _SCHEDULED = _QUEUED.add_columns(redirect_waits.c.deadline).outerjoin(
     redirect_waits, redirect_waits.c.target_id == urls.c.id
 )
+_PENDING_FILES = (
+    _FRONTIER.add_columns(redirect_waits.c.deadline)
+    .outerjoin(redirect_waits, redirect_waits.c.target_id == urls.c.id)
+    .where(
+        _IS_QUEUED,
+        urls.c.id > bindparam("after"),
+        urls.c.discovered_via.in_(("sitemap_input", "sitemap_index", "redirect")),
+    )
+    .order_by(urls.c.id)
+)
 _FIRST_WAIT = select(func.min(redirect_waits.c.deadline))
 _DUE_IDS = (
     select(redirect_waits.c.target_id)
@@ -316,7 +341,63 @@ def queued_batch(
 
     def unit(connection: Connection) -> tuple[QueuedUrl, ...]:
         rows = connection.execute(statement, {"depth": depth, "after": after, "size": size})
-        return _queued_urls(connection, rows, max_redirects, include_waits)
+        return tuple(_queued_urls(connection, rows, max_redirects, include_waits))
+
+    return unit
+
+
+_SITEMAP_ROWS = select(
+    urls.c.id,
+    urls.c.url,
+    urls.c.discovered_via,
+    urls.c.is_internal,
+    urls.c.in_scope,
+    urls.c.redirect_url_id,
+)
+_SITEMAP_TARGET = _SITEMAP_ROWS.where(
+    urls.c.id == bindparam("url_id"), urls.c.discovered_via == "redirect"
+)
+
+
+def sitemap_inputs(connection: Connection) -> tuple[SitemapInput, ...]:
+    """Read the listed URLs in order and follow only redirects from sitemap files."""
+    statement = _SITEMAP_ROWS.where(
+        urls.c.discovered_via.in_(("sitemap_input", "sitemap_index", "xml_sitemap"))
+    ).order_by(urls.c.id)
+    entries = []
+    seen: set[int] = set()
+    for row in connection.execute(statement):
+        while True:
+            listed = row.discovered_via == "xml_sitemap"
+            entries.append(
+                SitemapInput(
+                    url_id=row.id,
+                    url=NormalizedUrl(row.url),
+                    listed=listed,
+                    is_internal=row.is_internal,
+                    in_scope=row.in_scope,
+                )
+            )
+            target = row.redirect_url_id
+            if listed or target is None or target in seen:
+                break
+            seen.add(target)
+            following = connection.execute(_SITEMAP_TARGET, {"url_id": target}).first()
+            if following is None:
+                break
+            row = following
+    return tuple(entries)
+
+
+def pending_file(after: int, max_redirects: int) -> Callable[[Connection], QueuedUrl | None]:
+    """Read one file. Its response can change the next file's depth or provenance."""
+
+    def unit(connection: Connection) -> QueuedUrl | None:
+        with connection.execute(_PENDING_FILES, {"after": after}) as rows:
+            for queued in _queued_urls(connection, rows, max_redirects, True):
+                if queued.sitemap_file:
+                    return queued
+        return None
 
     return unit
 
@@ -333,7 +414,7 @@ def release_redirects(
         batch: tuple[QueuedUrl, ...] = ()
         if ids:
             rows = connection.execute(_DUE_URLS, {"ids": ids})
-            batch = _queued_urls(connection, rows, max_redirects, False)
+            batch = tuple(_queued_urls(connection, rows, max_redirects, False))
         return batch, connection.execute(_FIRST_WAIT).scalar()
 
     return unit
@@ -341,9 +422,9 @@ def release_redirects(
 
 def _queued_urls(
     connection: Connection, rows: Iterable[Any], max_redirects: int, include_waits: bool
-) -> tuple[QueuedUrl, ...]:
-    return tuple(
-        QueuedUrl(
+) -> Iterator[QueuedUrl]:
+    for row in rows:
+        yield QueuedUrl(
             id=row.id,
             url=NormalizedUrl(row.url),
             crawl_depth=row.crawl_depth,
@@ -352,8 +433,6 @@ def _queued_urls(
             redirect_at=row.deadline if include_waits else None,
             chain_via=chain_via(connection, row.discovered_via, row.found_on_url_id, max_redirects),
         )
-        for row in rows
-    )
 
 
 def seed_chain_urls(
@@ -490,7 +569,40 @@ _RESPONSE_CLASSES = {
 _OTHER_RESPONSE = UrlTally(status_other=1)
 
 
-def record_fetched(fetched: FetchedUrl) -> UrlUnit:
+def _append_seeds(connection: Connection, listed: Sequence[Seed]) -> UrlTally:
+    """Keep the original spellings of just the URLs first seen in this file."""
+    position: int = connection.execute(_LAST_POSITION).scalar() or 0
+    tally = UrlTally()
+    for batch in batched(listed, _READ_CHUNK):
+        given: dict[NormalizedUrl, str] = {}
+        for seed in batch:
+            given.setdefault(seed.url, seed.given)
+        rows = [
+            _new_row(
+                NewUrl(url=url, is_internal=True, in_scope=True, discovered_via="xml_sitemap"),
+                None,
+            )
+            | {"crawl_depth": 0}
+            for url in given
+        ]
+        before = _states(connection, [row["url"] for row in rows])
+        # RETURNING identifies the admitted Seeds but does not guarantee their order.
+        inserted = set(insert_urls(connection, _INSERT_LISTED, rows).scalars())
+        if inserted:
+            requeued = len(inserted.intersection(before))
+            tally += UrlTally(
+                discovered=len(inserted) - requeued, queued=len(inserted), skipped=-requeued
+            )
+            fresh = (text for url, text in given.items() if url in inserted)
+            connection.execute(
+                _INSERT_SEED,
+                [{"position": i, "url": text} for i, text in enumerate(fresh, position + 1)],
+            )
+            position += len(inserted)
+    return tally
+
+
+def record_fetched(fetched: FetchedUrl, *, sitemap_seeds: tuple[Seed, ...] = ()) -> UrlUnit:
     """A unit that records the URL's response, the URLs discovered from it and its rows."""
     url_id, redirect = fetched.url_id, fetched.redirect
     values = {
@@ -524,6 +636,8 @@ def record_fetched(fetched: FetchedUrl) -> UrlUnit:
         tally = fetched_tally + _record_outcome(
             connection, values, first=_FIRST_FETCHED, later=_FETCHED
         )
+        if sitemap_seeds:
+            tally += _append_seeds(connection, sitemap_seeds)
         if not new_rows and redirect_row is None:
             write_rows(connection, fetched.rows)
             return Recording(True, tally)
@@ -586,7 +700,7 @@ def _new_row(new: NewUrl, found_on: int | None) -> dict[str, Any]:
 
 
 def reclassify_urls(decisions: Sequence[Reclassified]) -> Callable[[Connection], None]:
-    """Settle the Seed's Redirect Chain URL and origin flags together.
+    """Settle URL and origin flags together.
 
     An origin's URLs share its host decision. Their in_scope flags may differ.
     """

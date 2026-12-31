@@ -21,11 +21,29 @@ from openlinx.output.codes import (
     SEED_BASE_MISMATCH,
     SEED_BLOCKED_BY_ROBOTS_TXT,
     SEED_REDIRECTED_OUT_OF_SCOPE,
+    SITEMAP_FAILED,
+    SITEMAP_TOO_LARGE,
 )
 from openlinx.output.crawl_hints import crawl_control_arguments
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.store.records import CrawlFile, FetchError
 from openlinx.store.redaction import SecretValues
+
+
+def sitemap_failed(url: NormalizedUrl, reason: str) -> Diagnostic:
+    return Diagnostic.of(
+        SITEMAP_FAILED,
+        f"Could not read the sitemap at {url} ({reason}).",
+        details={"url": url, "reason": reason},
+    )
+
+
+def sitemap_too_large(url: NormalizedUrl) -> Diagnostic:
+    return Diagnostic.of(
+        SITEMAP_TOO_LARGE,
+        f"The sitemap at {url} exceeds the 100 MiB expansion limit.",
+        details={"url": url},
+    )
 
 
 def url_limit_reached(crawl_file: CrawlFile, limit: int) -> Diagnostic:

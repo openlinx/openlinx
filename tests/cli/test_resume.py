@@ -14,7 +14,7 @@ import pytest
 
 from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Answer, Page, Responses, Robots, Site, Status
+from tests.fixture_site.routes import Answer, Page, Responses, Robots, Site, Sitemap, Status
 from tests.fixture_site.server import ServerHandle
 from tests.support.cli import (
     CRAWL_PROCESS_TIMEOUT,
@@ -26,6 +26,7 @@ from tests.support.cli import (
 )
 from tests.support.crawl_barriers import await_end, await_pages, pass_barrier
 from tests.support.crawls import crawl_row, query, sha256_of
+from tests.support.input_crawls import pending_sitemaps
 from tests.support.network import closed_port
 from tests.support.proxy import StartProxy
 from tests.support.workspace import TempWorkspace
@@ -34,12 +35,10 @@ from tests.support.workspace import TempWorkspace
 def _stop_at_barrier(
     site: ServerHandle,
     page_count: int,
-    *options: str,
-    crawl_input: tuple[str, ...] = (),
+    *command: str,
     on_started: Callable[[Path], None] | None = None,
 ) -> tuple[str, Path]:
-    args = crawl_input or (site.url("/"),)
-    owner = start_cli_process("crawl", *args, "--concurrency", "1", *options)
+    owner = start_cli_process(*command)
     try:
         started = await_event(owner, "crawl_started")
         crawl_id, crawl_file = started["crawl_id"], Path(started["crawl_file"])
@@ -77,7 +76,7 @@ def test_a_stopped_crawl_is_completed_by_resume(
     routes["/ready"] = Page(body="ready", after="/p10")
     routes["/release"] = Page(body="ready")
     site = fixture_site(Site(routes))
-    crawl_id, crawl_file = _stop_at_barrier(site, 10)
+    crawl_id, crawl_file = _stop_at_barrier(site, 10, "crawl", site.url("/"), "--concurrency", "1")
     run_rows = "SELECT id, end_state, ended_at, command_argv FROM crawl_runs ORDER BY id"
     [first_run] = query(crawl_file, run_rows)
     assert first_run[:2] == (1, "stopped")
@@ -139,7 +138,7 @@ def test_a_stopped_list_crawl_resumes_without_its_list_file(
             pass_barrier(site, "/release-a")
 
     crawl_id, file = _stop_at_barrier(
-        site, 1, crawl_input=("--list", str(path)), on_started=check_initial_queue
+        site, 1, "crawl", "--list", str(path), "--concurrency", "1", on_started=check_initial_queue
     )
     assert seed_requests() == ["/a", "/b"]
     assert query(file, seeds) == [(1, a), (2, b), (3, c)]
@@ -163,6 +162,49 @@ def test_a_stopped_list_crawl_resumes_without_its_list_file(
     assert query(file, seeds) == [(1, a), (2, b), (3, c)]
     assert query(file, states) == [(a, "fetched"), (b, "fetched"), (c, "fetched")]
     assert seed_requests() == ["/a", "/b", "/c"]
+
+
+@pytest.mark.slow
+def test_stop_during_a_sitemap_keeps_its_response_and_seeds_together(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/first": Sitemap(["/b#top"], after="/release"),
+                "/last": Sitemap(["/b", "/c"]),
+                "/a": Page(body="A"),
+                "/b": Page(body="B"),
+                "/c": Page(body="C"),
+                "/ready": Page(body="ready", after="/first"),
+                "/release": Page(body="ready"),
+            }
+        )
+    )
+    crawl = pending_sitemaps(
+        temp_workspace, site.url("/a"), site.url("/first"), site.url("/last"), concurrency=1
+    )
+
+    crawl_id, file = _stop_at_barrier(site, 0, "resume", "--crawl", crawl.id)
+
+    assert (crawl_id, file) == (crawl.id, crawl.path)
+    seeds = "SELECT position, url FROM seeds ORDER BY position"
+    assert query(file, seeds) == [(1, site.url("/a")), (2, site.url("/b#top"))]
+    assert query(file, "SELECT url, fetch_state FROM urls ORDER BY url") == [
+        (site.url("/a"), "queued"),
+        (site.url("/b"), "queued"),
+        (site.url("/first"), "fetched"),
+        (site.url("/last"), "queued"),
+    ]
+
+    resumed = run_cli_process("resume", "--crawl", crawl.id, timeout=CRAWL_PROCESS_TIMEOUT)
+
+    assert resumed.exit_code == 0, resumed.stderr
+    result = resumed.json()
+    assert (result["crawl_id"], result["run"], result["state"]) == (crawl.id, 3, "completed")
+    assert query(file, seeds) == [(1, site.url("/a")), (2, site.url("/b#top")), (3, site.url("/c"))]
+    paths = [r.path for r in site.requests if r.path not in {"/robots.txt", "/ready", "/release"}]
+    assert paths == ["/first", "/last", "/a", "/b", "/c"]
 
 
 @pytest.mark.slow
@@ -216,7 +258,9 @@ def test_the_average_rate_counts_urls_retried_on_resume_once(
             False,
         )
 
-    crawl_id, file = _stop_at_barrier(site, 89, "--retries", "0")
+    crawl_id, file = _stop_at_barrier(
+        site, 89, "crawl", site.url("/"), "--concurrency", "1", "--retries", "0"
+    )
     assert_status("stopped", 90, 10, 0)
     assert page_requests() == expected_requests
     assert robots_requests() == 1

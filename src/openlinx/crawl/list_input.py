@@ -5,17 +5,9 @@ from codecs import BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from openlinx.crawl.urls import InvalidUrl, NormalizedUrl, normalize_url
+from openlinx.crawl.urls import InvalidUrl, NormalizedUrl, Seed, normalize_url
 from openlinx.output.codes import LIST_INVALID_LINES
 from openlinx.output.diagnostics import Diagnostic
-
-
-@dataclass(frozen=True, slots=True)
-class Seed:
-    """The Store keeps the input spelling even when the frontier uses a different URL."""
-
-    given: str
-    url: NormalizedUrl
 
 
 @dataclass(frozen=True)

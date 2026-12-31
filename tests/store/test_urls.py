@@ -8,7 +8,7 @@ from typing import Any, Literal
 import pytest
 from sqlalchemy import Connection, event, text
 
-from openlinx.crawl.urls import NormalizedUrl, parse_seed
+from openlinx.crawl.urls import NormalizedUrl, Seed, parse_seed
 from openlinx.store.connections import opening
 from openlinx.store.origins import record_robots_txt
 from openlinx.store.records import (
@@ -37,6 +37,7 @@ from openlinx.store.urls import (
     record_error,
     record_fetched,
     record_seed,
+    record_seeds,
     record_skipped,
     record_unwritten,
     release_redirects,
@@ -112,6 +113,47 @@ def _write_note(connection: Connection, rows: Sequence[Note]) -> None:
     connection.execute(
         text("INSERT INTO test_notes VALUES (:url_id)"), [{"url_id": row.url_id} for row in rows]
     )
+
+
+def test_a_sitemap_appends_new_seeds_in_the_unit_that_records_the_file(
+    temp_workspace: TempWorkspace,
+) -> None:
+    crawl = create_any_crawl(
+        temp_workspace, crawl_mode="sitemap", seeds=["https://site.test/a#earlier"]
+    )
+    a = _new("https://site.test/a", discovered_via="xml_sitemap")
+    sitemap = _new("https://site.test/map", discovered_via="sitemap_input")
+    b, c = _url("https://site.test/b"), _url("https://site.test/c")
+    with CrawlWriter(crawl.path, FakeClock()) as writer:
+        file_id = writer.run(record_seeds((sitemap, a)))
+        fetched = replace(_fetched(writer, file_id), parsed=False, content_type="application/xml")
+        writer.flush()
+        written = writer.run(
+            record_fetched(
+                fetched,
+                sitemap_seeds=(Seed(c + "#top", c), Seed(a.url, a.url), Seed(b, b), Seed(c, c)),
+            )
+        )
+        assert written.tally == UrlTally(
+            fetched=1, status_2xx=1, processed=1, discovered=2, queued=1
+        )
+        replay_now(writer)
+
+    assert query(crawl.path, "SELECT position, url FROM seeds ORDER BY position") == [
+        (1, "https://site.test/a#earlier"),
+        (2, "https://site.test/c#top"),
+        (3, "https://site.test/b"),
+    ]
+    assert query(
+        crawl.path,
+        "SELECT url, discovered_via, found_on_url_id, crawl_depth, fetch_state "
+        "FROM urls ORDER BY id",
+    ) == [
+        ("https://site.test/map", "sitemap_input", None, 0, "fetched"),
+        ("https://site.test/a", "xml_sitemap", None, 0, "queued"),
+        ("https://site.test/c", "xml_sitemap", None, 0, "queued"),
+        ("https://site.test/b", "xml_sitemap", None, 0, "queued"),
+    ]
 
 
 def test_the_units_of_urls_run_again_the_same(temp_workspace: TempWorkspace) -> None:

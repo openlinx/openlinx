@@ -154,7 +154,14 @@ and request identity on [start](../tests/cli/test_mode_identity.py) and
 The [sitemap reader tests](../tests/crawl/test_sitemap_input.py) cover XML namespaces,
 plain text and the expansion budget across gzip members. The
 [fixture tests](../tests/fixture_site/test_robots_and_sitemaps.py) verify the bytes
-served for indexes and oversized files.
+served for indexes and oversized files. Start with a
+[stopped Crawl](../tests/support/input_crawls.py) to check
+[Scope and the shared URL limit](../tests/cli/test_sitemap_resume.py),
+[redirects and index depth](../tests/cli/test_sitemap_redirects.py) and
+[failed or mislabelled files](../tests/cli/test_sitemap_responses.py).
+These cases read the recorded queue, including Seeds from an earlier run.
+The [foreground Stop tests](../tests/cli/test_resume.py) release a sitemap response
+during the grace period and check that its Seeds survive with the response.
 
 The [live Status tests](../tests/crawl/test_status.py) read a heartbeat during a
 Crawl with a fake clock. The [Status timing tests](../tests/crawl/test_status_timings.py)

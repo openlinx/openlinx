@@ -142,7 +142,7 @@ class NetworkPause:
         error; `answered_seed` identifies an origin that answered in an earlier run."""
         self._limit = pause_after(concurrency)
         self._network_wait = network_wait
-        self._seed = answered_seed or seeds[0]
+        self.set_seeds(seeds, answered_seed)
         self._is_internal = is_internal
         self._crawl_id = crawl_id
         self._stop = stop
@@ -159,15 +159,20 @@ class NetworkPause:
         # The pause's own count, which a response while paused never clears, since only the
         # next count starts again.
         self._count: list[CountedUrl] = []
-        # One dead origin says nothing about the others. Until an answer, each origin
-        # can fail once before the faster, initial network pause applies.
-        self._untried = None if answered_seed else {url_origin(seed) for seed in seeds}
         # The origins that a dead section showed dead, which count no more.
         self._dead_origins: set[str] = set()
         # The URLs of the count whose request was recorded as an error: an outage re-queues only
         # them, never one still in its retries, fetched, or back in the queue unrecorded.
         self._recorded: set[int] = set()
         self._probing: asyncio.Task[None] | None = None
+
+    def set_seeds(
+        self, seeds: Sequence[NormalizedUrl], answered_seed: NormalizedUrl | None
+    ) -> None:
+        """Set the probe and initial origins before dispatch, once the Seeds are known."""
+        self._seed = answered_seed or seeds[0]
+        # A dead origin says nothing about the others. Try each before the initial pause.
+        self._untried = None if answered_seed else {url_origin(seed) for seed in seeds}
 
     @property
     def paused(self) -> bool:

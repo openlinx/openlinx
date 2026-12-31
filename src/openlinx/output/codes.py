@@ -340,6 +340,22 @@ LIST_INVALID_LINES = _declare(
     None,
     "List input included lines that could not be decoded or used as HTTP or HTTPS URLs.",
 )
+SITEMAP_FAILED = _declare(
+    "sitemap_failed",
+    "warning",
+    None,
+    "A sitemap file could not be fetched or parsed. Other files can still supply Seeds.",
+    kept="once",
+    once_per="url",
+)
+SITEMAP_TOO_LARGE = _declare(
+    "sitemap_too_large",
+    "warning",
+    None,
+    "A sitemap exceeds the reader's 100 MiB limit. It supplied no Seeds or child files.",
+    kept="once",
+    once_per="url",
+)
 SEED_REDIRECTED_OUT_OF_SCOPE = _declare(
     "seed_redirected_out_of_scope",
     "warning",

@@ -1,65 +1,27 @@
 """Verify that Resume restores Seeds and checks policy without the original input."""
 
-import asyncio
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from openlinx.aio import loop_factory
 from openlinx.clock import SystemClock
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.reporter import Collected
 from openlinx.services.crawling import CrawlOverrides, continue_crawl
-from openlinx.services.crawls import create_crawl
-from openlinx.store.control import record_end
-from openlinx.store.records import CrawlFile, CrawlMode
-from openlinx.store.writer import CrawlWriter
+from openlinx.store.records import CrawlMode
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Site
+from tests.fixture_site.routes import Bytes, Page, Site
 from tests.support.cli import run_cli
-from tests.support.crawls import current_workspace, new_crawl, query, sha256_of
+from tests.support.crawls import query, sha256_of
+from tests.support.input_crawls import pending_sitemaps, stopped_input_crawl
 from tests.support.workspace import TempWorkspace
-
-
-def _stopped(
-    workspace: TempWorkspace, mode: CrawlMode, urls: list[str], **settings: object
-) -> CrawlFile:
-    request = replace(
-        new_crawl(current_workspace(workspace)),
-        crawl_mode=mode,
-        seeds=urls,
-        command_argv=["linx", "crawl", f"--{mode}", "-" if mode == "list" else urls[0] + ".xml"],
-        config={
-            "crawl": {"max_depth": 0, **settings},
-            "request_policy": {"custom_user_agent": False},
-        },
-        scope={
-            "mode": "host",
-            "hosts": ["127.0.0.1"],
-            "folder": None,
-            "include": [],
-            "exclude": [],
-        },
-    )
-    clock = SystemClock()
-    with (
-        create_crawl(request, clock, Collected()) as crawl,
-        CrawlWriter(crawl.path, clock) as writer,
-    ):
-        asyncio.run(
-            record_end(writer, "stopped", clock, "requested", stop_after=None, run_id=1),
-            loop_factory=loop_factory,
-        )
-    assert query(crawl.path, "SELECT state, crawl_mode FROM crawl") == [("stopped", mode)]
-    return crawl
 
 
 def test_resume_restores_both_saved_seeds_when_no_urls_are_queued(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
     site = fixture_site(Site({"/b": Page(body="<p>B</p>"), "/a": Page(body="<p>A</p>")}))
-    crawl = _stopped(temp_workspace, "list", [site.url("/b#top"), site.url("/a")])
+    crawl = stopped_input_crawl(temp_workspace, "list", [site.url("/b#top"), site.url("/a")])
     assert query(crawl.path, "SELECT position, url FROM seeds ORDER BY position") == [
         (1, site.url("/b#top")),
         (2, site.url("/a")),
@@ -94,7 +56,7 @@ def test_resume_checks_saved_identity_before_admitting_another_run(
     settings: dict[str, object],
 ) -> None:
     site = fixture_site(Site({"/a": Page(body="A")}))
-    crawl = _stopped(temp_workspace, mode, [site.url("/a")], **settings)
+    crawl = stopped_input_crawl(temp_workspace, mode, [site.url("/a")], **settings)
     before = sha256_of(crawl.path)
 
     result = run_cli("resume", "--crawl", crawl.id)
@@ -118,7 +80,7 @@ def test_a_continuation_cannot_add_credentials_or_custom_headers(
     overrides: CrawlOverrides,
 ) -> None:
     site = fixture_site(Site({"/a": Page(body="A")}))
-    crawl = _stopped(temp_workspace, mode, [site.url("/a")])
+    crawl = stopped_input_crawl(temp_workspace, mode, [site.url("/a")])
     before = sha256_of(crawl.path)
 
     with pytest.raises(OpenLinxError) as caught:
@@ -130,11 +92,35 @@ def test_a_continuation_cannot_add_credentials_or_custom_headers(
     assert sha256_of(crawl.path) == before
 
 
+def test_saved_user_agent_reaches_the_sitemap_and_the_listed_host(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/a": Page(body="A"), "/b": Page(body="B")}))
+    maps = fixture_site(Site({"/urls": Bytes(site.url("/b").encode(), content_type="text/plain")}))
+    crawl = pending_sitemaps(
+        temp_workspace,
+        site.url("/a"),
+        maps.url("/urls"),
+        concurrency=1,
+        user_agent="OpenLinx-Example",
+    )
+
+    resumed = run_cli("resume", "--crawl", crawl.id)
+
+    assert resumed.exit_code == 0, resumed.stderr
+    assert [r.path for r in maps.requests] == ["/robots.txt", "/urls"]
+    assert [r.path for r in site.requests] == ["/robots.txt", "/a", "/b"]
+    for request in (*maps.requests, *site.requests):
+        assert request.headers.getall("User-Agent") == ["OpenLinx-Example"]
+
+
 def test_resume_cannot_turn_a_relative_list_entry_into_a_new_host(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
     site = fixture_site(Site({"/a": Page(body="A")}))
-    crawl = _stopped(temp_workspace, "list", [site.url("/a"), "relative/path"], max_urls=1)
+    crawl = stopped_input_crawl(
+        temp_workspace, "list", [site.url("/a"), "relative/path"], max_urls=1
+    )
     before = sha256_of(crawl.path)
 
     result = run_cli("resume", "--crawl", crawl.id)

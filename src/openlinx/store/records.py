@@ -319,6 +319,11 @@ class QueuedUrl:
     # Monotonic time within this run. The crawl file carries no timer across Resume.
     redirect_at: float | None = None
 
+    @property
+    def sitemap_file(self) -> bool:
+        """A redirect inherits the input's role, just as it does for a Resource."""
+        return self.chain_via in ("sitemap_input", "sitemap_index")
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class NewUrl:
@@ -488,9 +493,19 @@ class Redirect:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class SitemapInput:
+    """A listed Seed or sitemap file with its provisional Scope flags."""
+
+    url_id: int
+    url: NormalizedUrl
+    listed: bool
+    is_internal: bool
+    in_scope: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Reclassified:
-    """A URL's is_internal and in_scope decided again: a URL of a Seed's Redirect Chain,
-    against the Scope the chain ended in."""
+    """A URL's flags decided again against the settled Scope."""
 
     url_id: int
     is_internal: bool

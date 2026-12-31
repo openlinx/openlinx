@@ -15,7 +15,7 @@ from openlinx.crawl.fetch.fetcher import (
     FetchPolicy,
 )
 from openlinx.crawl.fetch.proxy import SECRET_KEYS, ProxyVariables
-from openlinx.crawl.list_input import ListedSeeds, Seed
+from openlinx.crawl.list_input import ListedSeeds
 from openlinx.crawl.scope import MAX_URL_LENGTH, ScopeDecision, ScopeRules, input_scope, scope_rules
 from openlinx.crawl.setting_rules import as_headers
 from openlinx.crawl.settings import CrawlSettings
@@ -23,6 +23,7 @@ from openlinx.crawl.urls import (
     InvalidUrl,
     InvalidUrlReason,
     NormalizedUrl,
+    Seed,
     normalize_url,
     parse_seed,
     strip_params_pattern,

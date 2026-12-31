@@ -225,6 +225,20 @@ def record_state(
     return unit
 
 
+def record_sitemap_scope(
+    scope: RecordedScope, changes: Sequence[Reclassified]
+) -> Callable[[Connection], None]:
+    """Publish the complete Scope and matching flags before the first Seed request."""
+    reclassify = reclassify_urls(changes)
+
+    def unit(connection: Connection) -> None:
+        if changes:
+            reclassify(connection)
+        connection.execute(update(crawl).values(scope=dict(scope)))
+
+    return unit
+
+
 def settle_seed_chain(
     decisions: Sequence[Reclassified], scope: RecordedScope | None, *, can_resume: bool
 ) -> Callable[[Connection], None]:

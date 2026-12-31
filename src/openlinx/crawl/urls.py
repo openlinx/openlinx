@@ -42,6 +42,14 @@ _IGNORABLE = re.compile(
 
 
 @dataclass(frozen=True, slots=True)
+class Seed:
+    """The Store keeps the input spelling even when the frontier uses a different URL."""
+
+    given: str
+    url: NormalizedUrl
+
+
+@dataclass(frozen=True, slots=True)
 class InvalidUrl:
     reason: InvalidUrlReason
 

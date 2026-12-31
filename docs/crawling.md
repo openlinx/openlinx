@@ -173,6 +173,8 @@ A warning is written to stderr as a diagnostic when it first occurs, and kept fo
 | Code | Counts | `details` |
 |---|---|---|
 | `list_invalid_lines` | invalid lines skipped in List mode | `count` |
+| `sitemap_failed` | one sitemap could not be fetched or parsed | `url`, `reason` |
+| `sitemap_too_large` | a sitemap exceeds 100 MiB after expansion | `url` |
 | `network_paused` | the network pauses of the Crawl | `count`, `total_seconds` |
 
 ### The result

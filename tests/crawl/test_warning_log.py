@@ -7,6 +7,7 @@ from pathlib import Path
 
 from sqlalchemy import Connection
 
+from openlinx.clock import SystemClock
 from openlinx.crawl.engine.crawl_warnings import network_paused
 from openlinx.crawl.engine.hooks import Hooks, UrlResult, handler
 from openlinx.crawl.engine.warning_log import WarningLog
@@ -19,14 +20,16 @@ from openlinx.output.codes import (
 )
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.output.reporter import Collected
+from openlinx.services.crawling import CrawlOverrides, continue_crawl
 from tests.fixture_site.hosts import FixtureResolver, StartHosts, StartNamedHosts
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Redirect, Robots, Site, Status
+from tests.fixture_site.routes import Page, Redirect, Robots, Site, Status, oversized_sitemap
 from tests.support.cli import run_cli
 from tests.support.clock import FakeClock
 from tests.support.crawling import crawl_result, crawled
 from tests.support.crawls import crawl_row, query
 from tests.support.fetcher import FakeFetcher, FakePage
+from tests.support.input_crawls import pending_sitemaps
 from tests.support.workspace import TempWorkspace
 
 
@@ -124,12 +127,20 @@ def test_a_warning_kept_once_per_a_detail_carries_that_detail(
         Site(routes={}),
     )
 
+    maps = fixture_site(
+        Site({"/a": Page(body="A"), "/missing": Status(404), "/large": oversized_sitemap()})
+    )
+    pending = pending_sitemaps(
+        temp_workspace, maps.url("/a"), maps.url("/missing"), maps.url("/large")
+    )
+
     results = [
         crawl_result(down.url("/"), ignore_robots=True, retries=0),
         crawl_result(closed.url("/")),
         crawl_result("http://www.site.test/", resolver=www.resolver),
         crawl_result("http://shop.test/", resolver=moved.resolver),
         crawl_result("http://site.test/", resolver=robots_moved.resolver),
+        continue_crawl(pending, CrawlOverrides(), SystemClock(), Collected(), hooks=None),
     ]
 
     seen = sorted(
@@ -148,6 +159,8 @@ def test_a_warning_kept_once_per_a_detail_carries_that_detail(
             ("seed_base_mismatch", True),
             ("seed_blocked_by_robots_txt", True),
             ("seed_redirected_out_of_scope", True),
+            ("sitemap_failed", True),
+            ("sitemap_too_large", True),
         ],
         [
             "possible_blocking",
@@ -156,6 +169,8 @@ def test_a_warning_kept_once_per_a_detail_carries_that_detail(
             "seed_base_mismatch",
             "seed_blocked_by_robots_txt",
             "seed_redirected_out_of_scope",
+            "sitemap_failed",
+            "sitemap_too_large",
         ],
     )
 
