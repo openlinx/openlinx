@@ -2,9 +2,13 @@
 
 from pathlib import Path
 
+import pytest
+
+from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.support.cli import run_cli
+from tests.support.proxy import StartProxy
 from tests.support.workspace import TempWorkspace
 
 
@@ -51,3 +55,136 @@ def test_invalid_arguments_fail_as_in_a_real_crawl(
     assert [error["code"] for error in preview.errors()] == ["invalid_pattern"]
     assert preview.errors() == real.errors()
     assert not site.requests
+
+
+def test_a_setting_from_the_workspace_becomes_a_flag(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/": Page(body="Home")}))
+    (temp_workspace.root / "openlinx.toml").write_text("[crawl]\nconcurrency = 2\n")
+
+    reply = run_cli("crawl", site.url("/"), "--dry-run")
+
+    assert reply.exit_code == 0, reply.stderr
+    command = reply.json()["command"]
+    assert command["argv"] == ["linx", "crawl", site.url("/"), "--concurrency", "2"]
+    assert command["sh"] == command["powershell"] == f"linx crawl {site.url('/')} --concurrency 2"
+
+
+def test_settings_that_are_not_flags_are_reported(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/": Page(body="Home")}))
+    (temp_workspace.root / "openlinx.toml").write_text(
+        '[store]\njournal_mode = "delete"\n[crawl]\nconcurrency = 2\n'
+    )
+
+    reply = run_cli("crawl", site.url("/"), "--dry-run")
+
+    assert reply.exit_code == 0, reply.stderr
+    result = reply.json()
+    assert result["config"]["store"]["journal_mode"] == "delete"
+    [warning] = [w for w in result["warnings"] if w["code"] == "settings_not_in_command"]
+    assert warning["details"] == {"keys": ["store.journal_mode"]}
+    assert "openlinx.toml" in warning["hint"]
+    assert "Workspace" in warning["hint"]
+
+
+def test_proxy_variables_are_left_to_the_environment(
+    temp_workspace: TempWorkspace,
+    fixture_hosts: StartHosts,
+    fixture_proxy: StartProxy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hosts = fixture_hosts(Site({"/": Page(body="Home")}), Site({}))
+    proxy = fixture_proxy(hosts.resolver)
+    monkeypatch.setenv("HTTP_PROXY", proxy.url.replace("http://", "http://u:proxypass@"))
+
+    reply = run_cli("crawl", "http://site.test/", "--dry-run")
+
+    assert reply.exit_code == 0, reply.stderr
+    assert b"proxypass" not in reply.stdout + reply.stderr
+    result = reply.json()
+    assert result["config"]["environment"]["http_proxy"] == proxy.url.replace(
+        "http://", "http://u:***@"
+    )
+    assert result["command"]["argv"] == ["linx", "crawl", "http://site.test/"]
+    assert all(w["code"] != "settings_not_in_command" for w in result["warnings"])
+
+
+def test_a_relative_list_path_becomes_absolute(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/": Page(body="Home")}))
+    path = temp_workspace.root / "urls.txt"
+    path.write_text(site.url("/"))
+
+    reply = run_cli("crawl", "--list", "urls.txt", "--dry-run")
+
+    assert reply.exit_code == 0, reply.stderr
+    result = reply.json()
+    assert result["crawl_mode"] == "list"
+    assert result["config"]["crawl"]["max_depth"] == 0
+    assert result["command"]["argv"] == ["linx", "crawl", "--list", str(path)]
+    assert not site.requests
+
+
+def test_secrets_are_placeholders(temp_workspace: TempWorkspace, fixture_site: StartSite) -> None:
+    site = fixture_site(Site({"/": Page(body="Home")}))
+
+    reply = run_cli("crawl", site.url("/"), "--auth", "alice:s3cret", "--dry-run")
+
+    assert reply.exit_code == 0, reply.stderr
+    assert b"s3cret" not in reply.stdout + reply.stderr
+    result = reply.json()
+    assert result["config"]["crawl"]["auth"] == "***"
+    assert result["command"]["argv"][-2:] == ["--auth", "***"]
+    assert result["command"]["sh"].endswith("--auth '***'")
+    assert result["command"]["powershell"].endswith("--auth '***'")
+    assert "secrets_redacted" in [w["code"] for w in result["warnings"]]
+
+
+def test_a_list_from_standard_input_needs_the_original_input_again(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/": Page(body="Home")}))
+
+    reply = run_cli("crawl", "--list", "-", "--dry-run", input=f"/invalid\n{site.url('/')}\n")
+
+    assert reply.exit_code == 0, reply.stderr
+    result = reply.json()
+    assert result["command"]["argv"] == ["linx", "crawl", "--list", "-"]
+    assert [w["code"] for w in result["warnings"]] == ["list_invalid_lines", "list_from_stdin"]
+    hint = result["warnings"][1]["hint"]
+    assert "--list -" in hint
+    assert "standard input" in hint
+    assert not site.requests
+
+
+def test_detach_is_reproduced_without_starting_a_background_process(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/": Page(body="Home")}))
+    (temp_workspace.root / "openlinx.toml").write_text(
+        '[crawl]\nheader = ["X-Key: hiddenvalue", "X-Mode: check"]\n'
+    )
+
+    reply = run_cli("crawl", site.url("/"), "--detach", "--max-depth", "0", "--dry-run")
+
+    assert reply.exit_code == 0, reply.stderr
+    assert b"hiddenvalue" not in reply.stdout + reply.stderr
+    result = reply.json()
+    assert result["command"]["argv"] == [
+        "linx",
+        "crawl",
+        site.url("/"),
+        "--max-depth",
+        "0",
+        "--header",
+        "X-Key: ***",
+        "--header",
+        "X-Mode: check",
+        "--detach",
+    ]
+    assert "secrets_redacted" in [w["code"] for w in result["warnings"]]
+    assert list(temp_workspace.home.rglob("*.sqlite")) == []

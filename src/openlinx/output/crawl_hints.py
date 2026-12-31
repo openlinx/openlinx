@@ -1,4 +1,4 @@
-"""Render follow-up Command arguments for the selected crawl file and Workspace."""
+"""Quote Crawl arguments and render follow-up Commands for a selected crawl file."""
 
 import sys
 from pathlib import Path
@@ -11,10 +11,14 @@ if TYPE_CHECKING:
 _POWERSHELL_SINGLE_QUOTES = str.maketrans({char: char * 2 for char in "'\u2018\u2019\u201a\u201b"})
 
 
+def powershell_literal(value: str) -> str:
+    # PowerShell also recognizes typographic single quotes as delimiters.
+    return "'" + value.translate(_POWERSHELL_SINGLE_QUOTES) + "'"
+
+
 def _quote_path(path: Path) -> str:
     if sys.platform == "win32":
-        # PowerShell also recognizes typographic single quotes as delimiters.
-        return "'" + str(path).translate(_POWERSHELL_SINGLE_QUOTES) + "'"
+        return powershell_literal(str(path))
     else:
         return quote(str(path))
 

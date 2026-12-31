@@ -13,6 +13,26 @@ The result includes `dry_run: true`, the `crawl_mode` and the same redacted
 `config` a new Crawl would record. A dry run creates no Workspace or Crawl
 file. Invalid inputs give the same errors as a regular start.
 
+### Hand off the command
+
+The `command` object gives three forms of the same start. Pass `argv` directly
+to a process launcher, or use `sh` for a POSIX shell and `powershell` for
+PowerShell. Review the arguments before running them. They start a real Crawl,
+including `--detach` if you requested it. The command carries non-default Crawl
+settings from both flags and the Workspace. It uses an absolute path for a
+list file and preserves the order of repeated inputs.
+
+Check `warnings` before handing the command to another person or agent.
+
+| Code | What to do |
+|---|---|
+| `secrets_redacted` | Supply the secret values securely in place of `***`. |
+| `list_from_stdin` | Pipe the original list into `--list -` again. The dry run saves no Seeds. |
+| `settings_not_in_command` | Copy the settings named in `details.keys` into the destination Workspace's `openlinx.toml`. |
+
+Proxy variables come from the destination environment. The command carries
+an explicit `--proxy` setting but never converts environment variables to flags.
+
 ## Crawl State
 
 A new Crawl starts as `running`. It can end as `completed`, `stopped` or `failed`.

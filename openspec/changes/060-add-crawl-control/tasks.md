@@ -178,14 +178,14 @@ Seams (docs/testing.md):
 - [x] 10.1 [CLI] Drive "The resolved config is printed": `--dry-run` reusing `020`'s `plan_crawl` (validation and config resolution, `openlinx.services.crawling`).
 - [x] 10.2 [CLI] Drive "A dry run writes nothing".
 - [x] 10.3 [CLI] Drive "Invalid arguments fail as in a real Crawl".
-- [ ] 10.4 [Pure] Drive "Quoting for POSIX shells": the command renderer, with its flag order and default suppression.
-- [ ] 10.5 [Pure] Drive "Quoting for PowerShell".
-- [ ] 10.6 [Pure] Drive "A Windows list path is quoted for PowerShell (Windows)".
-- [ ] 10.7 [CLI] Drive "A setting from openlinx.toml becomes a flag".
-- [ ] 10.8 [CLI] Drive "Settings that are not flags are reported": `settings_not_in_command`.
-- [ ] 10.9 [CLI] Drive "Proxy variables are left to the environment".
-- [ ] 10.10 [CLI] Drive "A relative list path becomes absolute".
-- [ ] 10.11 [CLI] Drive "Secrets are placeholders".
+- [x] 10.4 [Pure] Drive "Quoting for POSIX shells": the command renderer, with its flag order and default suppression.
+- [x] 10.5 [Pure] Drive "Quoting for PowerShell".
+- [x] 10.6 [Pure] Drive "A Windows list path is quoted for PowerShell (Windows)".
+- [x] 10.7 [CLI] Drive "A setting from openlinx.toml becomes a flag".
+- [x] 10.8 [CLI] Drive "Settings that are not flags are reported": `settings_not_in_command`.
+- [x] 10.9 [CLI] Drive "Proxy variables are left to the environment".
+- [x] 10.10 [CLI] Drive "A relative list path becomes absolute".
+- [x] 10.11 [CLI] Drive "Secrets are placeholders".
 - [ ] 10.12 [HTTP] Drive "Sitemaps named in robots.txt are counted": the Follow links estimate over `024`'s sitemap reader and `020`'s `ScopeRules.decide`.
 - [ ] 10.13 [HTTP] Drive "Only robots.txt and sitemaps are requested".
 - [ ] 10.14 [HTTP] Drive "The Scope filters the count".

@@ -1,16 +1,67 @@
 """Describe a resolved Crawl plan before any Workspace or Crawl is created."""
 
+from collections.abc import Iterator, Mapping
+from pathlib import Path
 from typing import Any
 
+from msgspec import to_builtins
+
+from openlinx.crawl.commandline import render_command
+from openlinx.naming import SETTINGS_FILE_NAME
+from openlinx.output.codes import LIST_FROM_STDIN, SECRETS_REDACTED, SETTINGS_NOT_IN_COMMAND
+from openlinx.output.diagnostics import Diagnostic
 from openlinx.services.crawl_planning import CrawlPlan
 from openlinx.store.redaction import redact
 
 
-def preview_crawl(plan: CrawlPlan) -> dict[str, Any]:
+def _keys(values: Mapping[str, Any], prefix: str = "") -> Iterator[str]:
+    for name, value in values.items():
+        key = prefix + name
+        if isinstance(value, Mapping):
+            yield from _keys(value, key + ".")
+        else:
+            yield key
+
+
+def preview_crawl(
+    plan: CrawlPlan, source: str | Path | tuple[str, ...], *, detach: bool
+) -> dict[str, Any]:
     request = plan.new_crawl
     config = redact((), request.config, request.secret_names).config
+    warnings = list(plan.input_warnings)
+    if source == Path("-"):
+        warnings.append(
+            Diagnostic.of(
+                LIST_FROM_STDIN,
+                "A dry run does not store the Seeds read from standard input.",
+                "Pipe the original URLs to --list - on standard input, one Seed per line.",
+            )
+        )
+    elif isinstance(source, Path):
+        source = request.cwd / source
+    command = render_command(source, config["crawl"], detach=detach)
+    if config["crawl"] != request.config["crawl"]:
+        warnings.append(
+            Diagnostic.of(
+                SECRETS_REDACTED,
+                "The command hides secret values with ***.",
+                "Supply those values securely before running the command.",
+            )
+        )
+    other = plan.loaded.root.model_dump(exclude={"crawl"}, exclude_defaults=True)
+    if keys := sorted(_keys(other)):
+        warnings.append(
+            Diagnostic.of(
+                SETTINGS_NOT_IN_COMMAND,
+                "Some Workspace settings have no corresponding Crawl flags.",
+                f"Copy the listed settings into {SETTINGS_FILE_NAME} in the destination Workspace.",
+                {"keys": keys},
+            )
+        )
     return {
         "dry_run": True,
         "crawl_mode": request.crawl_mode,
         "config": config,
+        "command": to_builtins(command),
+        "warnings": [warning.to_json() for warning in warnings],
     }

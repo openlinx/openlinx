@@ -381,20 +381,24 @@ def crawl(
     command_argv = (invocation.command, *invocation.argv)
     arities = option_arities(ctx.command)
     source: str | ListedSeeds | SitemapFiles
+    command_input: str | Path | tuple[str, ...]
     if sum((url is not None, list_file is not None, bool(sitemap))) > 1:
         raise OpenLinxError(MODE_CONFLICT, "Choose one input: a Seed URL, --list or --sitemap.")
     if (list_file is not None or sitemap) and (detach or invocation.background is not None):
         raise OpenLinxError(OPTION_CONFLICT, "List and Sitemap modes require a foreground Crawl.")
     if list_file is not None:
         _check_list_option(invocation.argv, arities)
+        command_input = list_file
         source = read_list(_read_list(list_file))
         if not source.seeds:
             # There will be no Crawl to report or persist its input warnings.
             for warning in source.warnings:
                 invocation.reporter.warn(warning)
     elif sitemap:
-        source = SitemapFiles(tuple(sitemap))
+        command_input = tuple(sitemap)
+        source = SitemapFiles(command_input)
     elif url is not None:
+        command_input = url
         source = url
     else:
         raise OpenLinxError(USAGE_ERROR, "Give a Seed URL or use --list or --sitemap.")
@@ -415,7 +419,7 @@ def crawl(
     if dry_run:
         from openlinx.services.preflight import preview_crawl
 
-        return preview_crawl(plan)
+        return preview_crawl(plan, command_input, detach=detach)
     clock = invocation.clock
     background = invocation.background
     if detach and background is None:

@@ -334,6 +334,24 @@ MAX_URLS_REACHED = _declare(
     "that continues it with a higher limit.",
     kept="run",
 )
+SECRETS_REDACTED = _declare(
+    "secrets_redacted",
+    "warning",
+    None,
+    "A command contains placeholders for secret settings.",
+)
+LIST_FROM_STDIN = _declare(
+    "list_from_stdin",
+    "warning",
+    None,
+    "The command needs the list on standard input again.",
+)
+SETTINGS_NOT_IN_COMMAND = _declare(
+    "settings_not_in_command",
+    "warning",
+    None,
+    "Some non-default Workspace settings have no corresponding Crawl flags.",
+)
 LIST_INVALID_LINES = _declare(
     "list_invalid_lines",
     "warning",
