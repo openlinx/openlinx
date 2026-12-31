@@ -27,6 +27,7 @@ from openlinx.store.records import (
     UrlCounts,
     UrlTally,
 )
+from openlinx.store.redirects import init_redirect_waits
 from openlinx.store.rows import HandlerRows
 from openlinx.store.schema import literal_values
 from openlinx.store.urls import (
@@ -38,6 +39,7 @@ from openlinx.store.urls import (
     record_seed,
     record_skipped,
     record_unwritten,
+    release_redirects,
     requeue,
     requeue_for_a_continue,
     seed_answered,
@@ -596,7 +598,14 @@ def test_the_frontier_read_uses_its_index(temp_workspace: TempWorkspace) -> None
     assert ("USING INDEX urls_crawl_depth_id" in plan, "TEMP B-TREE" in plan) == (True, False), plan
 
 
-def _redirected(writer: CrawlWriter, url_id: int, target: str, max_redirects: int) -> FetchedUrl:
+def _redirected(
+    writer: CrawlWriter,
+    url_id: int,
+    target: str,
+    max_redirects: int,
+    *,
+    redirect_at: float | None = None,
+) -> FetchedUrl:
     return replace(
         _fetched(writer, url_id),
         status_code=301,
@@ -606,8 +615,33 @@ def _redirected(writer: CrawlWriter, url_id: int, target: str, max_redirects: in
             location=target,
             target=_new(target, discovered_via="redirect"),
             max_redirects=max_redirects,
+            redirect_at=redirect_at,
         ),
     )
+
+
+def test_a_redirect_wait_replays_with_its_queue_transition(temp_workspace: TempWorkspace) -> None:
+    crawl = create_any_crawl(temp_workspace)
+    target = "https://www.site.test/new"
+    with CrawlWriter(crawl.path, FakeClock()) as writer:
+        writer.run(init_redirect_waits)
+        old = writer.run(
+            record_seed(_url("https://site.test/old"), is_internal=True, in_scope=True)
+        )
+        writer.run(record_fetched(_redirected(writer, old, target, 10, redirect_at=7)))
+        replay_now(writer)
+        (queued,) = writer.run(queued_batch(0, 0, 10, 10, include_waits=True))
+        assert (queued.url, queued.redirect_at) == (target, 7)
+        assert writer.run(release_redirects(6, 10, 10)) == ((), 7)
+        (due,), following = writer.run(release_redirects(7, 10, 10))
+        assert (due.url, due.crawl_depth, due.found_on_url_id, following) == (target, 0, old, None)
+        replay_now(writer)
+        assert writer.run(release_redirects(8, 10, 10)) == ((), None)
+
+    with CrawlWriter(crawl.path, FakeClock()) as fresh:
+        fresh.run(init_redirect_waits)
+        (queued,) = fresh.run(queued_batch(0, 0, 10, 10, include_waits=True))
+        assert (queued.url, queued.redirect_at) == (target, None)
 
 
 def test_the_units_of_redirects_run_again_the_same(temp_workspace: TempWorkspace) -> None:

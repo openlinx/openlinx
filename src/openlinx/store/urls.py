@@ -12,6 +12,7 @@ from sqlalchemy import (
     and_,
     bindparam,
     case,
+    delete,
     exists,
     false,
     func,
@@ -221,9 +222,11 @@ _CONTINUE_REQUEUED = (
 # A literal, as the partial index urls_crawl_depth_id is declared, so the frontier reads use it
 # without the plan depending on a bound value (020-add-crawl-core D1).
 _IS_QUEUED = urls.c.fetch_state == literal_column("'queued'")
+_FRONTIER = select(
+    urls.c.id, urls.c.url, urls.c.crawl_depth, urls.c.discovered_via, urls.c.found_on_url_id
+)
 _QUEUED = (
-    select(urls.c.id, urls.c.url, urls.c.crawl_depth, urls.c.discovered_via, urls.c.found_on_url_id)
-    .where(
+    _FRONTIER.where(
         _IS_QUEUED,
         urls.c.crawl_depth == bindparam("depth"),
         urls.c.id > bindparam("after"),
@@ -233,6 +236,21 @@ _QUEUED = (
 )
 _SCHEDULED = _QUEUED.add_columns(redirect_waits.c.deadline).outerjoin(
     redirect_waits, redirect_waits.c.target_id == urls.c.id
+)
+_FIRST_WAIT = select(func.min(redirect_waits.c.deadline))
+_DUE_IDS = (
+    select(redirect_waits.c.target_id)
+    .where(redirect_waits.c.deadline <= bindparam("now"))
+    .order_by(redirect_waits.c.deadline, redirect_waits.c.target_id)
+    .limit(bindparam("size"))
+)
+_RELEASE = (
+    delete(redirect_waits)
+    .where(redirect_waits.c.target_id.in_(_DUE_IDS))
+    .returning(redirect_waits.c.target_id)
+)
+_DUE_URLS = _FRONTIER.where(_IS_QUEUED, urls.c.id.in_(bindparam("ids", expanding=True))).order_by(
+    urls.c.id
 )
 _COUNTS = select(
     func.count().label("discovered"),
@@ -254,19 +272,6 @@ _COUNTS_WITH_HISTORY = _COUNTS.add_columns(
 )
 _NEXT_DEPTH = select(func.min(urls.c.crawl_depth)).where(
     _IS_QUEUED, urls.c.crawl_depth > bindparam("depth")
-)
-_READY_DEPTH = (
-    select(func.min(urls.c.crawl_depth))
-    .outerjoin(redirect_waits, redirect_waits.c.target_id == urls.c.id)
-    .where(
-        _IS_QUEUED,
-        or_(redirect_waits.c.deadline.is_(None), redirect_waits.c.deadline <= bindparam("now")),
-    )
-)
-_FIRST_WAIT = (
-    select(func.min(redirect_waits.c.deadline))
-    .join_from(redirect_waits, urls, urls.c.id == redirect_waits.c.target_id)
-    .where(_IS_QUEUED)
 )
 
 
@@ -311,23 +316,44 @@ def queued_batch(
 
     def unit(connection: Connection) -> tuple[QueuedUrl, ...]:
         rows = connection.execute(statement, {"depth": depth, "after": after, "size": size})
-        # The one place the frontier reads urls.url back.
-        return tuple(
-            QueuedUrl(
-                id=row.id,
-                url=NormalizedUrl(row.url),
-                crawl_depth=row.crawl_depth,
-                discovered_via=row.discovered_via,
-                found_on_url_id=row.found_on_url_id,
-                redirect_at=row.deadline if include_waits else None,
-                chain_via=chain_via(
-                    connection, row.discovered_via, row.found_on_url_id, max_redirects
-                ),
-            )
-            for row in rows
-        )
+        return _queued_urls(connection, rows, max_redirects, include_waits)
 
     return unit
+
+
+def release_redirects(
+    now: float, size: int, max_redirects: int
+) -> Callable[[Connection], tuple[tuple[QueuedUrl, ...], float | None]]:
+    """Re-read due targets by ID. A shorter path may have changed their depth or provenance."""
+
+    def unit(connection: Connection) -> tuple[tuple[QueuedUrl, ...], float | None]:
+        ids: Sequence[int] = (
+            connection.execute(_RELEASE, {"now": now, "size": size}).scalars().all()
+        )
+        batch: tuple[QueuedUrl, ...] = ()
+        if ids:
+            rows = connection.execute(_DUE_URLS, {"ids": ids})
+            batch = _queued_urls(connection, rows, max_redirects, False)
+        return batch, connection.execute(_FIRST_WAIT).scalar()
+
+    return unit
+
+
+def _queued_urls(
+    connection: Connection, rows: Iterable[Any], max_redirects: int, include_waits: bool
+) -> tuple[QueuedUrl, ...]:
+    return tuple(
+        QueuedUrl(
+            id=row.id,
+            url=NormalizedUrl(row.url),
+            crawl_depth=row.crawl_depth,
+            discovered_via=row.discovered_via,
+            found_on_url_id=row.found_on_url_id,
+            redirect_at=row.deadline if include_waits else None,
+            chain_via=chain_via(connection, row.discovered_via, row.found_on_url_id, max_redirects),
+        )
+        for row in rows
+    )
 
 
 def seed_chain_urls(
@@ -393,18 +419,6 @@ def next_depth(depth: int) -> Callable[[Connection], int | None]:
     def unit(connection: Connection) -> int | None:
         deeper: int | None = connection.execute(_NEXT_DEPTH, {"depth": depth}).scalar()
         return deeper
-
-    return unit
-
-
-def next_sweep(now: float) -> Callable[[Connection], tuple[int | None, float | None]]:
-    """Find work after Checked URLs have settled, or the next time it can start."""
-
-    def unit(connection: Connection) -> tuple[int | None, float | None]:
-        depth = connection.execute(_READY_DEPTH, {"now": now}).scalar()
-        if depth is not None:
-            return depth, None
-        return None, connection.execute(_FIRST_WAIT).scalar()
 
     return unit
 

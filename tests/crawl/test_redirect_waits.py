@@ -324,3 +324,157 @@ def test_a_known_robots_verdict_precedes_the_limit_and_the_redirect_wait(
         result.crawl_file,
         "SELECT fetch_state, attempt_count FROM urls WHERE url = 'http://www.site.test/new'",
     ) == [(target, 0)]
+
+
+@pytest.mark.parametrize(
+    ("check", "state", "target"),
+    [(True, "stopped", "queued"), (False, "completed", "skipped")],
+)
+def test_a_late_resource_redirect_can_be_decided_without_a_request(
+    temp_workspace: TempWorkspace, check: bool, state: str, target: str
+) -> None:
+    clock = FakeClock()
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": FakePage('<img src="/old">'),
+            "/old": FakePage(
+                "",
+                status=302,
+                headers=(("Location", "http://other.test/new"), ("Retry-After", "60")),
+                delay=1,
+            ),
+        },
+    )
+
+    result = crawl_result(
+        "http://site.test/", clock=clock, fetcher=fetcher, max_urls=2, check_external=check
+    )
+
+    assert (result.summary.state, clock.monotonic()) == (state, 1)
+    assert query(
+        result.crawl_file,
+        "SELECT fetch_state, attempt_count FROM urls WHERE url = 'http://other.test/new'",
+    ) == [(target, 0)]
+
+
+def test_a_checked_url_can_be_due_before_a_followed_target(temp_workspace: TempWorkspace) -> None:
+    clock = FakeClock()
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": FakePage('<a href="/old">Old</a><a href="http://ref.test/link">Link</a>'),
+            "/old": FakePage(
+                "",
+                status=302,
+                headers=(("Location", "http://www.site.test/new"), ("Retry-After", "60")),
+            ),
+            "/link": FakePage(
+                "",
+                status=302,
+                headers=(("Location", "http://other.test/soon"), ("Retry-After", "2")),
+            ),
+            "/soon": FakePage("<p>Soon</p>"),
+            "/new": FakePage("<p>New</p>"),
+        },
+    )
+
+    crawl_result("http://site.test/", clock=clock, fetcher=fetcher, retries=0)
+
+    assert [entry for entry in fetcher.path_starts if entry[0] in ("/soon", "/new")] == [
+        ("/soon", 2),
+        ("/new", 60),
+    ]
+
+
+def test_waits_across_batches_expire_while_an_earlier_target_is_in_flight(
+    temp_workspace: TempWorkspace,
+) -> None:
+    # Each source has its own host pause. The targets share a host with
+    # room for another request throughout the first target's slow response.
+    clock = FakeClock()
+    pages = {
+        "/": FakePage(
+            "".join(f'<a href="http://ref{i}.test/old/{i}">Old</a>' for i in range(1, 103))
+        ),
+    }
+    for i in range(1, 103):
+        pages[f"/old/{i}"] = FakePage(
+            "",
+            status=302,
+            headers=(
+                ("Location", f"http://www.site.test/target/{i}"),
+                ("Retry-After", str(i if i <= 101 else 0)),
+            ),
+        )
+        pages[f"/target/{i}"] = FakePage("<p>New</p>", delay=6 if i == 1 else 0)
+    fetcher = FakeFetcher(clock, pages)
+
+    result = crawl_result(
+        "http://site.test/", clock=clock, fetcher=fetcher, retries=0, concurrency=2
+    )
+
+    assert [entry for entry in fetcher.path_starts if entry[0].startswith("/target/")] == [
+        ("/target/102", 0),
+        *((f"/target/{i}", i) for i in range(1, 102)),
+    ]
+    assert query(
+        result.crawl_file,
+        "SELECT count(*), sum(attempt_count) FROM urls "
+        "WHERE url LIKE 'http://www.site.test/target/%' AND status_code = 200",
+    ) == [(102, 102)]
+
+
+def test_a_late_checked_redirect_wakes_a_wait_for_a_followed_url(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock = FakeClock()
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": FakePage('<a href="/old">Old</a><a href="http://ref.test/link">Link</a>'),
+            "/old": FakePage(
+                "",
+                status=302,
+                headers=(("Location", "http://www.site.test/new"), ("Retry-After", "60")),
+            ),
+            "/link": FakePage(
+                "", status=302, headers=(("Location", "http://other.test/soon"),), delay=1
+            ),
+            "/soon": FakePage("<p>Soon</p>"),
+            "/new": FakePage("<p>New</p>"),
+        },
+    )
+
+    crawl_result("http://site.test/", clock=clock, fetcher=fetcher, retries=0)
+
+    assert [entry for entry in fetcher.path_starts if entry[0] in ("/soon", "/new")] == [
+        ("/soon", 1),
+        ("/new", 60),
+    ]
+
+
+def test_a_checked_target_can_start_while_an_unrelated_check_is_in_flight(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock = FakeClock()
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": FakePage('<a href="/old">Old</a><a href="http://ref.test/slow">Slow</a>'),
+            "/old": FakePage(
+                "",
+                status=307,
+                headers=(("Location", "http://other.test/soon"), ("Retry-After", "2")),
+            ),
+            "/slow": FakePage("<p>Slow</p>", delay=9),
+            "/soon": FakePage("<p>Soon</p>"),
+        },
+    )
+
+    crawl_result("http://site.test/", clock=clock, fetcher=fetcher, retries=0)
+
+    assert [entry for entry in fetcher.path_starts if entry[0] in ("/slow", "/soon")] == [
+        ("/slow", 0),
+        ("/soon", 2),
+    ]

@@ -10,6 +10,7 @@ from openlinx.crawl.engine.hooks import UrlResult
 from openlinx.crawl.engine.progress import UrlCounters
 from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.engine.warning_log import WarningLog
+from openlinx.crawl.following import is_redirection
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.store.failures import is_one_urls_failure
 from openlinx.store.records import Provenance, Recording
@@ -56,6 +57,7 @@ class Outcomes:
         self._secrets = secrets
         self._pending: set[asyncio.Future[Any]] = set()
         self._pending_urls: set[int] = set()
+        self.discoveries = asyncio.Event()
         self._failed_in_a_row = 0
 
     def is_pending(self, url_id: int) -> bool:
@@ -66,6 +68,10 @@ class Outcomes:
         future = await self._writer.submit_async(recorded.unit)
         self._pending.add(future)
         self._pending_urls.add(recorded.result.url_id)
+        # A writer read queued after this submission will see the new rows.
+        result = recorded.result
+        if result.links or (result.response and is_redirection(result.response.status_code)):
+            self.discoveries.set()
         future.add_done_callback(lambda done: self._unit_done(recorded, done))
 
     async def settled(self) -> None:

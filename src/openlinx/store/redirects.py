@@ -6,6 +6,7 @@ from sqlalchemy import (
     Column,
     Connection,
     Float,
+    Index,
     Integer,
     MetaData,
     Table,
@@ -15,7 +16,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.schema import CreateTable
+from sqlalchemy.schema import CreateIndex, CreateTable
 
 from openlinx.store.records import DiscoveredVia
 from openlinx.store.schema import urls
@@ -30,6 +31,9 @@ redirect_waits = Table(
     prefixes=["TEMPORARY"],
 )
 _CREATE_WAITS = CreateTable(redirect_waits, if_not_exists=True)
+_BY_DEADLINE = CreateIndex(
+    Index("waits_by_deadline", redirect_waits.c.deadline), if_not_exists=True
+)
 _WAIT = insert(redirect_waits)
 _SET_WAIT = _WAIT.on_conflict_do_update(
     index_elements=[redirect_waits.c.target_id], set_={"deadline": _WAIT.excluded.deadline}
@@ -66,6 +70,7 @@ _MARK_LOOP = text("""
 
 def init_redirect_waits(connection: Connection) -> None:
     connection.execute(_CREATE_WAITS)
+    connection.execute(_BY_DEADLINE)
 
 
 def set_redirect_wait(connection: Connection, target_id: int, deadline: float) -> None:

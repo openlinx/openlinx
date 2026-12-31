@@ -14,7 +14,7 @@ Related slices for one outcome may share a green commit.
 - [x] 1.6 Drive “Stop leaves the target available to Resume”. Check the stop time and queue, then continue from the same file and check the recorded attempts.
 - [x] 1.7 Drive “The URL limit leaves a redirect target queued”. Verify the time and both URL rows. Run the existing URL limit, retry and network pause cases affected by scheduling.
 - [x] 1.8 Document redirect timing, independent discovery and the lifetime of waits in `docs/crawling.md`. Check the example against the timing tests.
-- [ ] 1.9 Review the group's commits for Standards and Spec. Inspect frontier reads with no delays and with delayed targets spanning more than one batch. Check writer replay, bounded memory and progress. Refactor with affected checks green.
+- [x] 1.9 Review the group's commits for Standards and Spec. Inspect frontier reads with no delays and with delayed targets spanning more than one batch. Check writer replay, bounded memory and progress. Refactor with affected checks green.
 
 ## 2. Redirects while retrieving robots.txt
 
