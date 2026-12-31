@@ -2,13 +2,19 @@
 
 import asyncio
 from collections import deque
+from dataclasses import dataclass
 
 from openlinx.aio import first_of, loop_factory
 from openlinx.clock import Clock
 from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.estimate import EstimateResult, list_estimate, sitemap_estimate
 from openlinx.crawl.fetch.body import is_decodable
-from openlinx.crawl.fetch.fetcher import FetcherFactory, FetchFailure, joined_header
+from openlinx.crawl.fetch.fetcher import (
+    FetcherFactory,
+    FetchFailure,
+    FetchResult,
+    joined_header,
+)
 from openlinx.crawl.fetch.politeness import RateGate, RequestLimits
 from openlinx.crawl.fetch.requester import (
     Attempted,
@@ -41,8 +47,8 @@ async def _read(
     clock: Clock,
     fetchers: FetcherFactory,
 ) -> EstimateResult:
-    inventory = _Inventory(plan)
     async with fetchers(plan.fetch_policy, clock) as fetcher:
+        inventory = _Inventory(plan)
         requester = Requester(
             fetcher,
             RequestLimits(1),
@@ -55,6 +61,7 @@ async def _read(
             stop=StopSignal(),
             secrets=plan.secrets,
             on_request_start=inventory.started,
+            on_uncounted_attempt=inventory.attempted,
             request_rate=RequestRate(clock),
         )
         robots = RobotsLoader(
@@ -64,171 +71,162 @@ async def _read(
             lambda url: plan.scope.decide(url).is_internal,
         )
         try:
-            work = await first_of(
-                inventory.read(inputs, clock, requester, robots), clock.sleep(_BUDGET_SECONDS)
-            )
-            if work.cancelled():
-                inventory.limited = True
-            else:
+            reader = _Reader(clock, requester, robots)
+            work = await first_of(inventory.read(inputs, reader), clock.sleep(_BUDGET_SECONDS))
+            if not work.cancelled():
                 work.result()
-            return inventory.estimate()
+            return inventory.estimate(timed_out=work.cancelled())
         finally:
             await robots.close()
+
+
+@dataclass(frozen=True)
+class _Reader:
+    clock: Clock
+    requester: Requester
+    robots: RobotsLoader
 
 
 class _Inventory:
     """Bound the file queue even when a single index lists thousands of children."""
 
     def __init__(self, plan: RunPlan) -> None:
-        self.plan = plan
-        self.pending: deque[tuple[NormalizedUrl, int]] = deque()
-        self.scheduled: set[NormalizedUrl] = set()
-        self.visited: set[NormalizedUrl] = set()
-        self.requested: set[NormalizedUrl] = set()
-        self.started_any = False
-        self.answered = False
-        self.reading_file = False
-        self.urls: set[NormalizedUrl] = set()
-        self.listed = self.files = self.failed = 0
-        self.limited = False
+        self._plan = plan
+        self._pending: deque[tuple[NormalizedUrl, int]] = deque()
+        self._scheduled: set[NormalizedUrl] = set()
+        self._visited: set[NormalizedUrl] = set()
+        self._requested: set[NormalizedUrl] = set()
+        self._reading_file = False
+        self._started_any = self._answered = False
+        self._urls: set[NormalizedUrl] = set()
+        self._listed = self._files = self._failed = 0
+        self._limited = False
 
     async def started(self, url: NormalizedUrl) -> None:
         # Count actual starts, even if the deadline cuts off a response. Policy
         # requests are separate even when robots.txt is itself a listed URL.
-        self.started_any = True
-        if self.reading_file:
-            self.requested.add(url)
+        self._started_any = True
+        if self._reading_file:
+            self._requested.add(url)
 
-    def estimate(self) -> EstimateResult:
+    def attempted(self, outcome: FetchResult | FetchFailure) -> None:
+        # A retry wait can outlast the budget even after an HTTP response.
+        if isinstance(outcome, FetchResult):
+            self._answered = True
+
+    def estimate(self, *, timed_out: bool) -> EstimateResult:
         return sitemap_estimate(
-            urls=self.urls,
-            requested=self.requested,
-            explicit=self.plan.crawl_mode == "sitemap",
-            listed=self.listed,
-            read=self.files,
-            failed=self.failed,
-            limited=self.limited,
-            network_unavailable=self.started_any and not self.answered,
+            urls=self._urls,
+            requested=self._requested,
+            sitemap_mode=self._plan.crawl_mode == "sitemap",
+            listed=self._listed,
+            read=self._files,
+            failed=self._failed,
+            limited=self._limited or timed_out,
+            network_unavailable=self._started_any and not self._answered,
         )
 
     def _enqueue(self, url: NormalizedUrl, depth: int) -> None:
-        if url in self.scheduled or url in self.visited:
+        if url in self._scheduled or url in self._visited:
             return
-        if depth > INDEX_LEVELS or len(self.scheduled) >= _MAX_FILES:
-            self.limited = True
+        if depth > INDEX_LEVELS or len(self._scheduled) >= _MAX_FILES:
+            self._limited = True
             return
-        self.scheduled.add(url)
-        self.pending.append((url, depth))
+        self._scheduled.add(url)
+        self._pending.append((url, depth))
 
     async def _policy(self, robots: RobotsLoader, url: NormalizedUrl) -> OriginRobots:
         origin = await robots.robots_of(url)
         if isinstance(origin, NotStarted):
             raise RuntimeError("A preview has no Crawl to stop")
-        if origin.status_code is not None:
-            self.answered = True
         return origin
 
     async def _discover(self, robots: RobotsLoader) -> None:
-        seed = self.plan.seeds[0]
+        seed = self._plan.seeds[0]
         origin = await self._policy(robots, seed)
         names = origin.rules.sitemaps if origin.rules else ()
         for name in names or (f"{url_origin(seed)}/sitemap.xml",):
-            url = normalize_url(name, self.plan.strip_params)
+            url = normalize_url(name, self._plan.strip_params)
             if isinstance(url, InvalidUrl):
-                self.failed += 1
+                self._failed += 1
             else:
                 self._enqueue(url, 0)
 
-    async def read(
-        self,
-        inputs: tuple[NormalizedUrl, ...],
-        clock: Clock,
-        requester: Requester,
-        robots: RobotsLoader,
-    ) -> None:
+    async def read(self, inputs: tuple[NormalizedUrl, ...], reader: _Reader) -> None:
         if inputs:
             for url in inputs:
                 self._enqueue(url, 0)
         else:
-            await self._discover(robots)
-        while self.pending:
-            url, depth = self.pending.popleft()
-            await self._file(url, depth, clock, requester, robots)
+            await self._discover(reader.robots)
+        while self._pending:
+            url, depth = self._pending.popleft()
+            await self._file(url, depth, reader)
 
-    async def _file(
-        self,
-        url: NormalizedUrl,
-        depth: int,
-        clock: Clock,
-        requester: Requester,
-        robots: RobotsLoader,
-    ) -> None:
+    async def _file(self, url: NormalizedUrl, depth: int, reader: _Reader) -> None:
         chain: set[NormalizedUrl] = set()
         redirect_at: float | None = None
-        while url not in self.visited:
-            self.visited.add(url)
-            attempt = await self._hop(url, requester, robots, redirect_at)
+        while url not in self._visited:
+            self._visited.add(url)
+            attempt = await self._hop(url, reader, redirect_at)
             if attempt is None or isinstance(attempt.outcome, FetchFailure):
-                self.failed += 1
+                self._failed += 1
                 return
             response = attempt.outcome
-            self.answered = True
             if response.status_code == 200:
                 if response.body_truncated or not is_decodable(
                     joined_header(response.headers, "Content-Encoding")
                 ):
-                    self.failed += 1
+                    self._failed += 1
                     return
-                await self._document(response.body, depth, clock)
+                await self._document(response.body, depth, reader.clock)
                 return
             target = redirect_target(
-                url, response.status_code, response.header("Location"), self.plan.strip_params
+                url, response.status_code, response.header("Location"), self._plan.strip_params
             )
             chain.add(url)
-            if target is None or target in chain or len(chain) > self.plan.settings.max_redirects:
-                self.failed += 1
+            if target is None or target in chain or len(chain) > self._plan.settings.max_redirects:
+                self._failed += 1
                 return
             url, redirect_at = target, attempt.redirect_at
 
     async def _document(self, body: bytes, depth: int, clock: Clock) -> None:
         with clock.off_loop():
-            document = await asyncio.to_thread(sitemap_locations, body, self.plan.strip_params)
+            document = await asyncio.to_thread(sitemap_locations, body, self._plan.strip_params)
         if isinstance(document, str):
-            self.failed += 1
+            self._failed += 1
             return
         kind, entries = document
-        self.files += 1
+        self._files += 1
         if kind == "sitemapindex":
             for entry in entries:
                 self._enqueue(entry.url, depth + 1)
         else:
-            self.listed += len(entries)
-            self.urls.update(
+            self._listed += len(entries)
+            self._urls.update(
                 entry.url
                 for entry in entries
-                if self.plan.crawl_mode == "sitemap" or self.plan.scope.decide(entry.url).in_scope
+                if self._plan.crawl_mode == "sitemap" or self._plan.scope.decide(entry.url).in_scope
             )
 
     async def _hop(
         self,
         url: NormalizedUrl,
-        requester: Requester,
-        robots: RobotsLoader,
+        reader: _Reader,
         redirect_at: float | None,
     ) -> Attempted | None:
-        decision = self.plan.scope.decide(url)
+        decision = self._plan.scope.decide(url)
         if decision.skip_reason is not None:
             return None
-        policy = await self._policy(robots, url)
+        policy = await self._policy(reader.robots, url)
         if policy.state == "unreachable" or not policy.allows(url):
             return None
-        self.reading_file = True
+        self._reading_file = True
         try:
-            attempt = await requester.request_uncounted(
+            attempt = await reader.requester.request_uncounted(
                 url, is_internal=decision.is_internal, redirect_at=redirect_at
             )
         finally:
-            self.reading_file = False
+            self._reading_file = False
         if isinstance(attempt, NotStarted):
             raise RuntimeError("A preview has no Crawl to stop")
         return attempt

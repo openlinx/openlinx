@@ -3,6 +3,8 @@
 from contextlib import nullcontext
 from functools import partial
 
+import pytest
+
 from openlinx.clock import SystemClock
 from openlinx.crawl.fetch.fetcher import aiohttp_fetcher
 from openlinx.services.crawl_planning import CrawlRequest, plan_crawl
@@ -82,3 +84,39 @@ def test_a_dry_run_without_network_still_validates(temp_workspace: TempWorkspace
     assert result["estimate"]["urls"] is None
     assert [w["code"] for w in result["warnings"]] == ["estimate_unavailable"]
     assert "network" in result["warnings"][0]["hint"].lower()
+
+
+@pytest.mark.parametrize(("status", "connection_fails_first"), [(429, False), (503, True)])
+def test_waiting_for_a_retry_is_not_a_network_outage(
+    temp_workspace: TempWorkspace, status: int, connection_fails_first: bool
+) -> None:
+    clock = FakeClock()
+    seed = "http://site.test/"
+    busy = FakePage("", status=status, headers=(("Retry-After", "120"),))
+    pages = [FakePage("", fails="connection_error"), busy] if connection_fails_first else [busy]
+    fetcher = FakeFetcher(clock, {"/robots.txt": pages})
+    plan = plan_crawl(
+        CrawlRequest(
+            seed=seed,
+            cwd=temp_workspace.root,
+            home=temp_workspace.home,
+            workspace=None,
+            command_argv=["linx", "crawl", seed, "--dry-run"],
+            flags={},
+            secret_flags={},
+        )
+    )
+
+    result = preview_crawl(
+        plan, seed, clock, detach=False, fetchers=lambda policy, time: nullcontext(fetcher)
+    )
+
+    starts = [("/robots.txt", 0)]
+    if connection_fails_first:
+        starts.append(("/robots.txt", 1))
+    assert fetcher.path_starts == starts
+    assert clock.monotonic() == 60
+    assert result["estimate"]["urls"] is None
+    assert result["estimate"]["sitemaps_read"] == 0
+    assert "incomplete" in result["estimate"]["explanation"].lower()
+    assert result["warnings"] == []

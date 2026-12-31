@@ -147,6 +147,7 @@ class Requester:
         secrets: SecretValues,
         on_request_start: Callable[[NormalizedUrl], Awaitable[None]],
         request_rate: RequestRate,
+        on_uncounted_attempt: Callable[[FetchResult | FetchFailure], None] | None = None,
     ) -> None:
         self._fetcher = fetcher
         self._limits = limits
@@ -163,6 +164,7 @@ class Requester:
         self._pause_gate = PauseGate()
         self._secrets = secrets
         self._on_request_start = on_request_start
+        self._on_uncounted_attempt = on_uncounted_attempt
 
     def close_gate(self) -> None:
         self._pause_gate.close()
@@ -225,8 +227,10 @@ class Requester:
         async with self._gated_slots(url, self._new_requests) as passed:
             if not passed:
                 return NotStarted()
-            last, wait = await self._send(request)
-        return await self._retried(request, last, wait, None, ends_at_gate=False)
+            last, wait = await self._send(request, self._on_uncounted_attempt)
+        return await self._retried(
+            request, last, wait, self._on_uncounted_attempt, ends_at_gate=False
+        )
 
     async def request_probe(self, url: NormalizedUrl, *, is_internal: bool) -> ProbeResult:
         """A probe of the network pause: through the host's slot, its turn and the global cap,

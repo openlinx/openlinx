@@ -4,6 +4,8 @@ from collections.abc import Set
 from dataclasses import dataclass
 from typing import Literal
 
+import msgspec
+
 from openlinx.crawl.urls import NormalizedUrl
 
 _FOLLOW = (
@@ -12,8 +14,7 @@ _FOLLOW = (
 )
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Estimate:
+class Estimate(msgspec.Struct, frozen=True, kw_only=True):
     urls: int | None
     basis: Literal["sitemaps", "list", "none"]
     confidence: Literal["high", "medium", "low", "none"]
@@ -57,7 +58,7 @@ def sitemap_estimate(
     *,
     urls: Set[NormalizedUrl],
     requested: Set[NormalizedUrl],
-    explicit: bool,
+    sitemap_mode: bool,
     listed: int,
     read: int,
     failed: int,
@@ -66,7 +67,7 @@ def sitemap_estimate(
 ) -> EstimateResult:
     known = len(urls)
     explanation = _FOLLOW
-    if explicit:
+    if sitemap_mode:
         # A file, including a redirect hop, can itself be a Seed. Only subtract
         # from the smaller request set so we never copy a large list of Seeds.
         known += len(requested - urls)
@@ -80,8 +81,8 @@ def sitemap_estimate(
             explanation += " Reading stopped at a sitemap limit."
         if failed:
             explanation += " One or more sitemaps failed."
-    basis = bool(read or explicit) and not network_unavailable
-    confidence: Literal["high", "medium", "low", "none"] = "high" if explicit else "medium"
+    basis = bool(read or sitemap_mode) and not network_unavailable
+    confidence: Literal["high", "medium", "low", "none"] = "high" if sitemap_mode else "medium"
     if not basis:
         confidence = "none"
     elif failed or limited:
