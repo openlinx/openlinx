@@ -8,7 +8,7 @@ from ipaddress import IPv4Address
 from typing import TYPE_CHECKING
 
 from openlinx.crawl.urls import NormalizedUrl, host_key, url_path, without_www
-from openlinx.store.records import RecordedScope, ScopeKind, SkipReason
+from openlinx.store.records import Reclassified, RecordedScope, ScopeKind, SkipReason
 
 if TYPE_CHECKING:
     from publicsuffixlist import PublicSuffixList
@@ -110,6 +110,13 @@ class ScopeRules:
 
     def _in_folder(self, url: NormalizedUrl) -> bool:
         return self.folder is None or url_path(url).startswith(self.folder)
+
+    def reclassify(self, url_id: int, url: NormalizedUrl) -> Reclassified:
+        """Return the flags to record for a URL found before Scope settled."""
+        decision = self.decide(url)
+        return Reclassified(
+            url_id=url_id, is_internal=decision.is_internal, in_scope=decision.in_scope
+        )
 
     def decide(self, url: NormalizedUrl) -> ScopeDecision:
         host = host_key(url)

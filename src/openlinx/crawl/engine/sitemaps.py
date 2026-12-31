@@ -13,8 +13,8 @@ from openlinx.crawl.scope import ScopeRules, input_scope
 from openlinx.crawl.sitemap_input import Sitemap, SitemapProblem, read_sitemap
 from openlinx.crawl.urls import InvalidUrl, NormalizedUrl, Seed, normalize_url
 from openlinx.store.crawls import record_sitemap_scope
-from openlinx.store.records import NewUrl, Reclassified, SitemapInput
-from openlinx.store.urls import sitemap_inputs
+from openlinx.store.records import NewUrl
+from openlinx.store.urls import sitemap_seeds
 
 INDEX_LEVELS = 3
 
@@ -83,13 +83,11 @@ async def sitemap_entries(
 
 def _settled(
     spellings: tuple[str, ...],
-    inputs: tuple[SitemapInput, ...],
+    keys: dict[str, NormalizedUrl],
     planned: ScopeRules,
     strip_params: re.Pattern[str] | None,
-) -> tuple[tuple[NormalizedUrl, ...], ScopeRules, list[Reclassified]]:
-    # A previous redirect may have given a later Seed an earlier URL id. Use
-    # seeds.position and reuse the stored key for already normalised spellings.
-    keys: dict[str, NormalizedUrl] = {item.url: item.url for item in inputs if item.listed}
+) -> tuple[tuple[NormalizedUrl, ...], ScopeRules]:
+    # Reuse the stored URL when the first spelling is already normalised.
     listed = []
     for given in spellings:
         key = keys.get(given) or normalize_url(given, strip_params)
@@ -99,35 +97,28 @@ def _settled(
     scope = input_scope(
         listed, scope=planned.mode, include=planned.include, exclude=planned.exclude
     )
-    changes = []
-    skipped: set[NormalizedUrl] = set()
-    for item in inputs:
-        final = scope.decide(item.url)
-        if item.listed and final.skip_reason is not None:
-            skipped.add(item.url)
-        if final.is_internal != item.is_internal or final.in_scope != item.in_scope:
-            changes.append(
-                Reclassified(
-                    url_id=item.url_id, is_internal=final.is_internal, in_scope=final.in_scope
-                )
-            )
     # A skipped Seed still defines Scope, but its origin cannot answer a probe.
-    return tuple(seed for seed in listed if seed not in skipped), scope, changes
+    eligible = tuple(seed for seed in listed if scope.decide(seed).skip_reason is None)
+    return eligible, scope
 
 
 async def settle_sitemaps(run: Run, answered: NormalizedUrl | None) -> NormalizedUrl | None:
     """Publish one Scope for the completed set, including files read by previous runs."""
     context = run.context
-    spellings, inputs = await context.writer.run_async(sitemap_inputs)
+    spellings, keys = await context.writer.run_async(sitemap_seeds)
     if not spellings:
         # Leave the input Scope intact. There are no Pages to prepare.
         return None
     with context.clock.off_loop():
-        eligible, scope, changes = await asyncio.to_thread(
-            _settled, spellings, inputs, context.planned_scope, context.strip_params
+        eligible, scope = await asyncio.to_thread(
+            _settled, spellings, keys, context.planned_scope, context.strip_params
         )
     run.pause.set_seeds(eligible, answered)
     run.seed_chain.scope = scope
-    await context.writer.run_async(record_sitemap_scope(scope.to_json(), changes), commit=True)
+    changed_hosts = scope.seed_hosts != context.planned_scope.seed_hosts
+    await context.writer.run_async(
+        record_sitemap_scope(scope.to_json(), scope.reclassify, changed_hosts=changed_hosts),
+        commit=True,
+    )
     await start_pages(context, scope)
     return next(iter(eligible), None)

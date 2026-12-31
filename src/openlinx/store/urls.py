@@ -42,7 +42,6 @@ from openlinx.store.records import (
     Reclassified,
     Recording,
     RedirectFailure,
-    SitemapInput,
     SkippedUrl,
     UrlCounts,
     UrlTally,
@@ -354,51 +353,50 @@ def queued_batch(
     return unit
 
 
-_SITEMAP_ROWS = select(
-    urls.c.id,
-    urls.c.url,
-    urls.c.discovered_via,
-    urls.c.is_internal,
-    urls.c.in_scope,
-    urls.c.redirect_url_id,
+_LISTED = urls.c.discovered_via == "xml_sitemap"
+_LISTED_KEYS = select(urls.c.url).where(_LISTED)
+_SCOPE_ROWS = (
+    select(urls.c.id, urls.c.url, urls.c.is_internal, urls.c.in_scope)
+    .where(urls.c.id > bindparam("after"))
+    .order_by(urls.c.id)
+    .limit(bindparam("size"))
 )
-_SITEMAP_TARGET = _SITEMAP_ROWS.where(
-    urls.c.id == bindparam("url_id"), urls.c.discovered_via == "redirect"
-)
+_LISTED_ROWS = _SCOPE_ROWS.where(_LISTED)
 
 
 def seed_spellings(connection: Connection) -> tuple[str, ...]:
     return tuple(connection.scalars(select(seeds.c.url).order_by(seeds.c.position)))
 
 
-def sitemap_inputs(connection: Connection) -> tuple[tuple[str, ...], tuple[SitemapInput, ...]]:
-    """Keep Seed order separate from URL discovery order. Follow only file redirects."""
-    statement = _SITEMAP_ROWS.where(
-        urls.c.discovered_via.in_(("sitemap_input", "sitemap_index", "xml_sitemap"))
-    ).order_by(urls.c.id)
-    entries = []
-    seen: set[int] = set()
-    for row in connection.execute(statement):
-        while True:
-            listed = row.discovered_via == "xml_sitemap"
-            entries.append(
-                SitemapInput(
-                    url_id=row.id,
-                    url=NormalizedUrl(row.url),
-                    listed=listed,
-                    is_internal=row.is_internal,
-                    in_scope=row.in_scope,
-                )
-            )
-            target = row.redirect_url_id
-            if listed or target is None or target in seen:
-                break
-            seen.add(target)
-            following = connection.execute(_SITEMAP_TARGET, {"url_id": target}).first()
-            if following is None:
-                break
-            row = following
-    return seed_spellings(connection), tuple(entries)
+def sitemap_seeds(connection: Connection) -> tuple[tuple[str, ...], dict[str, NormalizedUrl]]:
+    """Seed position is independent of when a Link or redirect first found the URL."""
+    spellings = seed_spellings(connection)
+    listed: Iterable[str] = connection.scalars(_LISTED_KEYS)
+    return spellings, {key: NormalizedUrl(key) for key in listed}
+
+
+type Reclassify = Callable[[int, NormalizedUrl], Reclassified]
+
+
+def reclassify_sitemap_urls(
+    connection: Connection, decide: Reclassify, *, changed_hosts: bool
+) -> None:
+    """A recovered sitemap can change Scope for Links found in an earlier run.
+
+    Otherwise only the listed Seeds have provisional flags. Read in bounded batches
+    so a large frontier never has to fit in memory to update the affected URLs.
+    """
+    statement = _SCOPE_ROWS if changed_hosts else _LISTED_ROWS
+    after = 0
+    while rows := connection.execute(statement, {"after": after, "size": _READ_CHUNK}).all():
+        changes = []
+        for row in rows:
+            final = decide(row.id, NormalizedUrl(row.url))
+            if final.is_internal != row.is_internal or final.in_scope != row.in_scope:
+                changes.append(final)
+        if changes:
+            reclassify_urls(changes)(connection)
+        after = rows[-1].id
 
 
 def pending_file(

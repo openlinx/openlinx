@@ -63,7 +63,14 @@ from openlinx.store.schema import (
     urls,
 )
 from openlinx.store.transitions import check_transition
-from openlinx.store.urls import reclassify_urls, requeue_for_a_continue, seed_spellings, url_counts
+from openlinx.store.urls import (
+    Reclassify,
+    reclassify_sitemap_urls,
+    reclassify_urls,
+    requeue_for_a_continue,
+    seed_spellings,
+    url_counts,
+)
 from openlinx.workspace.creation import as_workspace_not_writable, create_data_folder
 from openlinx.workspace.discovery import Workspace
 
@@ -230,14 +237,12 @@ def record_state(
 
 
 def record_sitemap_scope(
-    scope: RecordedScope, changes: Sequence[Reclassified]
+    scope: RecordedScope, decide: Reclassify, *, changed_hosts: bool
 ) -> Callable[[Connection], None]:
     """Publish the complete Scope and matching flags before the first Seed request."""
-    reclassify = reclassify_urls(changes)
 
     def unit(connection: Connection) -> None:
-        if changes:
-            reclassify(connection)
+        reclassify_sitemap_urls(connection, decide, changed_hosts=changed_hosts)
         connection.execute(update(crawl).values(scope=dict(scope)))
 
     return unit

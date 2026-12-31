@@ -156,8 +156,9 @@ plain text and the expansion budget across gzip members. The
 [fixture tests](../tests/fixture_site/test_robots_and_sitemaps.py) verify the bytes
 served for indexes and oversized files. The [Sitemap Command tests](../tests/cli/test_sitemap_mode.py)
 start with files alone, including an index that exhausts the URL limit.
-The [Sitemap Scope test](../tests/crawl/test_sitemap_scope.py) reads the recorded hosts
-before either listed Page responds. The [executor tests](../tests/crawl/test_page_executor.py)
+The [Sitemap Scope tests](../tests/crawl/test_sitemap_scope.py) check recorded hosts
+before either listed Page responds and flags on earlier Links after a file
+recovers on Resume. The [executor tests](../tests/crawl/test_page_executor.py)
 check that an empty sitemap leaves Page preparation idle. Start with a
 [stopped Crawl](../tests/support/input_crawls.py) to check
 [Scope and the shared URL limit](../tests/cli/test_sitemap_resume.py),

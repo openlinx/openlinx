@@ -52,11 +52,7 @@ class SeedChain:
         widened = self.scope.widened_to(final_url) if responded else None
         if widened is not None:
             self.scope = widened
-        decided = [(url_id, self.scope.decide(url)) for url_id, url in chain]
-        return widened, [
-            Reclassified(url_id=url_id, is_internal=d.is_internal, in_scope=d.in_scope)
-            for url_id, d in decided
-        ]
+        return widened, [self.scope.reclassify(url_id, url) for url_id, url in chain]
 
 
 async def end_seed_chain(context: CrawlContext, chain: SeedChain, *, responded: bool) -> None:

@@ -120,6 +120,9 @@ a file lists it. This includes files that first succeed on Resume. The Store
 retains the response of an already fetched URL and updates the Crawl Depth
 of its Page. A Seed can be requested even if a previous path exceeded the
 Crawl Depth or redirect limit. Exclusions and robots.txt still apply.
+If a recovered file adds a Seed host, OpenLinx updates the Scope flags of
+URLs already found through Links before continuing the queue. An excluded
+URL on the new host becomes Internal and stays outside Scope.
 
 After [Stop](#stopping-a-crawl) or a URL limit, Resume uses the saved queue
 and keeps fetched files. This works even when the Crawl stopped on an index

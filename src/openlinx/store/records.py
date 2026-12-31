@@ -501,17 +501,6 @@ class Redirect:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class SitemapInput:
-    """A listed Seed or sitemap file with its provisional Scope flags."""
-
-    url_id: int
-    url: NormalizedUrl
-    listed: bool
-    is_internal: bool
-    in_scope: bool
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
 class Reclassified:
     """A URL's flags decided again against the settled Scope."""
 
