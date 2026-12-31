@@ -92,6 +92,25 @@ def test_reject_ambiguous_input_without_disclosure(
     assert "private-marker" not in repr(error.value.diagnostic)
 
 
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+def test_incomplete_export_reports_the_file_without_the_requested_url(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, tmp_path: Path, side: str
+) -> None:
+    request = _files_in(temp_workspace, tmp_path / "export", fixture_site)
+    a, b = request.baseline, request.candidate
+    damaged = a if side == "baseline" else b
+    with closing(sqlite3.connect(damaged)) as db, db:
+        db.execute("DROP TABLE affected_urls")
+
+    with pytest.raises(OpenLinxError) as error:
+        crawl_diff(CrawlDiffRequest(a, b, ("https://s.test/private-marker",)))
+    assert error.value.code == "crawl_file_invalid"
+    assert error.value.diagnostic.details["file"] == str(damaged)
+    assert "private-marker" not in repr(error.value.diagnostic)
+    _released(a)
+    _released(b)
+
+
 def test_read_only_offline_crawl_diff(
     temp_workspace: TempWorkspace, fixture_site: StartSite, tmp_path: Path
 ) -> None:
