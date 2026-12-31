@@ -622,7 +622,7 @@ A dry run's `command`, and the `rerun_command` of `crawls show`, SHALL be `{"arg
 - **Settings that are not flags:** settings from `openlinx.toml` that are not flags of `linx crawl` and differ from their defaults (for example `[store]`, `[rules]` or `[content_area]`) SHALL be listed by their dotted keys in `details.keys` of a `settings_not_in_command` warning. Its hint SHALL say to copy them into the `openlinx.toml` of the Workspace where the command runs.
 - **Proxy variables:** the `environment` table of `crawl.config` SHALL be neither rendered nor listed, because the command reads the proxy variables from the environment where it runs.
 
-> **v0.2**, except the `argv` rule for Follow links mode, which v0.1.1 needs for Crawls started through MCP.
+> **v0.2**, except the `argv` rule for Follow links mode, which 090 needs for Crawls started through MCP.
 
 #### Scenario: Quoting for POSIX shells
 - **WHEN** the command is rendered for a Crawl in Follow links mode with Seed `http://site.test/`, `include` = `["/blog/(a|b)"]` and `user_agent` = `Bob's Bot`
@@ -667,7 +667,7 @@ When the Crawl Service starts or resumes a Crawl for a caller that has no comman
 
 Secrets SHALL be redacted as in any recorded command.
 
-> **v0.1.1**, for `090-add-mcp-server`, which starts and resumes Crawls through the Crawl Service.
+> **With `090-add-mcp-server`**, [when a specific client needs MCP](../../../../../ROADMAP.md#priorities-after-rc1). The server starts and resumes Crawls through the Crawl Service.
 
 #### Scenario: A Crawl started through the Crawl Service records an equivalent command
 - **WHEN** the Crawl Service starts a detached Crawl of `{site}/` with `max_depth` 2 for a caller without a command line
@@ -783,7 +783,7 @@ The crawl store SHALL hold stop requests in `control_requests`, a control table 
 `linx crawls rm <id>…` SHALL delete each given Crawl, including:
 - its crawl file, with the `-wal`, `-shm`, writer-claim and log files
 - any files left for its background process
-- its reports folder `.openlinx/reports/<crawl id>/` (`070-add-html-report`), which also holds the Report Notes saved by `090-add-mcp-server`'s `report` tool (v0.2)
+- its reports folder `.openlinx/reports/<crawl id>/` (`070-add-html-report`), which also holds the Report Notes saved by `090-add-mcp-server`'s `report` tool
 
 It SHALL print `{"removed": [<crawl ids>], "paths": [<removed paths>], "freed_bytes": <n>}` and exit with code 0. It SHALL refuse, deleting nothing for the Crawl concerned:
 - with exit code 2 and error code `explicit_id_required` for `latest`

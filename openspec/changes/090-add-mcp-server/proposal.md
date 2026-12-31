@@ -1,12 +1,23 @@
 ## Why
 
-In Claude Desktop and claude.ai, skills run in Anthropic's cloud sandbox. Crawling from there needs the "All domains" egress setting, and the sandbox can never reach local or staging sites, so Claude Desktop users need a local MCP server. MCP-first clients such as Codex, Cursor, VS Code and Gemini CLI also work better with tools than with shell commands. A thin MCP layer over the same services gives all of them the CLI's data, in the CLI's JSON, with no second API to maintain.
+[Revisit this proposal](../../../ROADMAP.md#priorities-after-rc1) when a
+specific client needs MCP. No release is assigned.
 
-This change is **v0.1.1**, the first change after v0.1, as the maintainer decided on 2026-10-01. It will build on v0.1, including the background Crawls and Resume from 060.
+For example, a client without a local shell may need to crawl a staging
+site that its cloud sandbox cannot reach. A local MCP server would give
+it access to the same services and JSON as the CLI, including background
+Crawls and Resume from 060.
 
 ## What Changes
 
-> **v0.1.1 scope (see ROADMAP.md):** `crawl_start` (detached, Follow links mode), `crawl_status`, `crawl_stop`, `crawl_resume`, and the v0.1 queries `summary`, `pages`, `page`, `issues`, `sql` and `rules`, plus `schema` and `doctor`. **Deferred to v0.2:** `crawls_list`, `dry_run`, the `urls` and `sitemap` inputs (`024`), `page`'s `html`, the `report` and `report_brief` tools with inline Report Notes (`070`), and the dry-run and Hand-off guardrails in the server instructions.
+The **initial tools** are `crawl_start` (detached, Follow links mode),
+`crawl_status`, `crawl_stop`, `crawl_resume`, the v0.1 queries `summary`,
+`pages`, `page`, `issues`, `sql` and `rules`, plus `schema` and `doctor`.
+
+The **full catalogue** below also covers `crawls_list`, `dry_run`, the
+`urls` and `sitemap` inputs (`024`), `page`'s `html`, the `report` and
+`report_brief` tools with inline Report Notes (`070`), and the dry-run
+and Hand-off guardrails in the server instructions. These are follow-ups.
 
 - **New Command `linx mcp [--workspace <path>]`.** It runs a local stdio MCP server built on the MCP Python SDK `mcp` 2.x (`MCPServer`). Its tools mirror the crawl-control, query and report Commands:
 
@@ -48,8 +59,8 @@ This change is **v0.1.1**, the first change after v0.1, as the maintainer decide
   - It uses manifest version 0.4 and server type `uv`, and runs `linx mcp --workspace <folder>` on Python 3.14.
   - The folder comes from the bundle's `workspace` setting, which defaults to the home folder.
   - `scripts/build_mcpb.py` builds it.
-- **The `.mcpb` in the release workflow of `085-add-release`:** the workflow runs `scripts/build_mcpb.py` and attaches `openlinx-<version>.mcpb` to the GitHub release, from v0.1.1 on.
-- **No plugin config in this change.** The plugin `.mcp.json` comes with the plugin marketplace of `080-add-agent-skill` in v0.2.
+- **The `.mcpb` in the release workflow of `085-add-release`.** Starting with the first release that includes the server, the workflow runs `scripts/build_mcpb.py` and attaches `openlinx-<version>.mcpb` to each GitHub release.
+- **Plugin configuration follows later.** The plugin `.mcp.json` depends on the plugin marketplace of `080-add-agent-skill`.
 - **Outdated-Skill notice.** `linx mcp` joins the Commands that skip the notice of `080-add-agent-skill`, because its stderr is a client log.
 - **`docs/mcp.md`** gives a `.mcp.json` example and configuration snippets for Codex (`~/.codex/config.toml`), Cursor (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`), Gemini CLI (`~/.gemini/settings.json`) and Claude Code (`claude mcp add`).
 - **Small additions, confirmed by the maintainer:**
@@ -62,7 +73,7 @@ This change is **v0.1.1**, the first change after v0.1, as the maintainer decide
 - `mcp-server`: `linx mcp`, its tools and their inputs and outputs, error mapping, Workspace selection, write confinement, server instructions, the `.mcpb` bundle, and the documented client configurations with the `.mcp.json` example.
 
 ### Modified Capabilities
-- `release` (085) builds the `.mcpb` and attaches it to each GitHub release. The draft keeps the bundle scenarios in `specs/installation/` until 085 is archived. Move the asset requirements to `release` before implementing 090.
+- `release` (085) builds the `.mcpb` and attaches it to each GitHub release that includes the server. The draft keeps the bundle scenarios in `specs/installation/` until 085 is archived. Move the asset requirements to `release` before implementing 090.
 - `installation` (100) keeps the Python version in the bundle and both install scripts in sync.
 - `agent-skill`: `linx mcp` does not print the outdated-Skill notice.
 
@@ -70,12 +81,12 @@ This change is **v0.1.1**, the first change after v0.1, as the maintainer decide
 
 - **Remote (Streamable HTTP) transport.** ChatGPT developer mode needs it, so ChatGPT is served later. It is in the **Backlog**, next to the REST API. The ChatGPT desktop app (Codex) already runs local stdio servers.
 - **No MCP tools for `export`, `crawls rm`, `init`, `skill install` or `commands`.** These stay CLI-only, and no release plans them as tools.
-- **Tools for later Commands** come with those Commands:
+- **Tools for later Commands** depend on those Commands and the MCP server. The version labels below describe the CLI scope.
   - `links`, `redirects`, `sitemaps`: **v0.2**
   - `diff`, `duplicates`, `structured_data`: **v0.3**
-- **MCP resources, prompts, and Tasks or progress notifications** for long Crawls are not in v0.1.1. To be revisited for **v1.0**, once clients support them widely.
+- **MCP resources, prompts, and Tasks or progress notifications** for long Crawls are outside the initial scope. Revisit them once clients support them widely.
 - **One server that serves several Workspaces** is not planned.
-- **Listing in Claude Desktop's extension directory** waits for the product name, in **v1.0**.
+- **Listing in Claude Desktop's extension directory** waits for the product name.
 
 ## Impact
 
@@ -90,7 +101,7 @@ This change is **v0.1.1**, the first change after v0.1, as the maintainer decide
   - `024-add-list-and-sitemap-modes` (v0.2): `mode_conflict`, and the List and Sitemap modes
   - `040-add-rules`: rules
   - `050-add-query-and-segments`: the query services and `sql`; `page` with `html` and `encoding` from v0.2
-  - `060-add-crawl-control`: detach, status, stop and `resume --detach` in v0.1. Record an equivalent command for Crawls started through MCP in v0.1.1. Dry run and `crawls list` follow in v0.2
+  - `060-add-crawl-control`: detach, status, stop and `resume --detach` in v0.1. The server needs an equivalent command recorded for Crawls started through MCP. Dry run and `crawls list` belong to the v0.2 CLI scope.
   - `070-add-html-report` (v0.2): report with `--dest`, report brief, and the Report Notes contract
   - `080-add-agent-skill`: `doctor` and the outdated-Skill notice
   - `085-add-release`: the release workflow

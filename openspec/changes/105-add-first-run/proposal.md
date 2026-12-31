@@ -36,7 +36,8 @@ work out how to start a Crawl and inspect its results.
 
 - The [v0.1 installers](../100-add-installers/proposal.md) retain responsibility
   for downloads, version selection, PATH updates, Doctor and Skill installation.
-- [v0.1.1](../../../ROADMAP.md#v011-the-mcp-server) adds the MCP server.
+- [Revisit the MCP server](../../../ROADMAP.md#priorities-after-rc1)
+  when a specific client needs it.
 - [v0.2](../../../ROADMAP.md#v02-crawl-control-reports-ci-gate-link-graph)
   covers List and Sitemap modes, Segments and HTML reports.
 

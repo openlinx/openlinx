@@ -43,4 +43,5 @@ No new dependency, index database or network request is needed.
 - List and Sitemap naming beyond the first Seed belongs to 024.
 - Listing, renaming or deleting existing files is outside v0.1. See the
   later Crawl management work in 060 and the [Roadmap](../../../ROADMAP.md).
-- MCP integration belongs to v0.1.1 and comparisons to v0.3.
+- [Revisit MCP integration](../../../ROADMAP.md#priorities-after-rc1)
+  when a specific client needs it. Comparisons belong to v0.3.

@@ -450,11 +450,6 @@ The draft reuses the CLI services and 060's background Crawls.
   - List the MCP server on the MCP Registry, as OpenLinx.
   - Offer the CLI as a deterministic crawler backend for popular SEO skill packs.
 
-#### v0.1.1: the MCP server
-
-This was the order proposed on 1 October 2026. Older plans link here.
-The [current sequence](#priorities-after-rc1) defers MCP indefinitely.
-
 ### SEO guidance in the Skill
 
 [107-add-seo-audit-recipes](openspec/changes/107-add-seo-audit-recipes/proposal.md)

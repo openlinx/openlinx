@@ -50,5 +50,7 @@ without editing the Page data contract.
 
 - Keep v0.1 fetching, Link discovery, body limits, redirects and retries.
   No cache, range assembly or extra requests.
-- Leave MCP tools to v0.1.1, stored HTML, `rules apply` and Crawl Diff to
-  v0.2, and JavaScript rendering to v1.1 in the [roadmap](../../../ROADMAP.md).
+- [Revisit MCP tools](../../../ROADMAP.md#priorities-after-rc1)
+  when a specific client needs them.
+- Leave stored HTML, `rules apply` and Crawl Diff to v0.2, and JavaScript
+  rendering to v1.1 in the [roadmap](../../../ROADMAP.md).

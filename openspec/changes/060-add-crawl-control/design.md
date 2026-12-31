@@ -27,7 +27,7 @@ See proposal.md (Why) for the motivation. The approach is shaped by these constr
 - **`015`'s code that this change builds on:** `create_crawl(request, clock, reporter, choice=secrets.choice)` in `openlinx.services.crawls` draws the id with `new_crawl_id(started_at, choice)` and claims it by creating `<id>.sqlite` exclusively (`_claim_new_file` in `openlinx.store.crawls`), drawing again when that file exists; `opening(path, *, role, busy_seconds=None)` in `openlinx.store.connections` opens a connection with a `ConnectionRole` (`create`, `write` or `read`, `017` D8); and `--crawl` (`CrawlOpt` in `openlinx.cli.options`, with `latest`) resolves through `resolve_crawl(reference, workspace=..., cwd=...)` in `openlinx.store.selection`.
 - **`024-add-list-and-sitemap-modes`:** the list and sitemap readers.
 - **Consumers:**
-  - `090-add-mcp-server` (v0.1.1) starts long Crawls detached, uses the 10-second confirmation budget (D3), and relies on breakaway from Windows job objects.
+  - The [deferred MCP server](../../../ROADMAP.md#priorities-after-rc1) (`090-add-mcp-server`) starts long Crawls detached, uses the 10-second confirmation budget (D3), and relies on breakaway from Windows job objects.
   - `080-add-agent-skill`'s dry-run guardrail (deferred to v0.2) runs `--dry-run` before every Crawl and treats a null estimate as large.
   - `070-add-html-report`'s end-to-end test polls `status` until the Crawl State is `completed`.
 
