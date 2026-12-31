@@ -59,7 +59,7 @@ def test_invalid_arguments_fail_as_in_a_real_crawl(
     assert not site.requests
 
 
-def test_a_setting_from_the_workspace_becomes_a_flag(
+def test_a_setting_from_openlinx_toml_becomes_a_flag(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
     site = fixture_site(Site({"/": Page(body="Home")}))
@@ -111,7 +111,9 @@ def test_proxy_variables_are_left_to_the_environment(
         "http://", "http://u:***@"
     )
     assert result["command"]["argv"] == ["linx", "crawl", "http://site.test/"]
-    assert all(w["code"] != "settings_not_in_command" for w in result["warnings"])
+    assert all(
+        w["code"] not in {"settings_not_in_command", "secrets_redacted"} for w in result["warnings"]
+    )
 
 
 def test_a_relative_list_path_becomes_absolute(
@@ -144,6 +146,26 @@ def test_secrets_are_placeholders(temp_workspace: TempWorkspace, fixture_site: S
     assert result["command"]["sh"].endswith("--auth '***'")
     assert result["command"]["powershell"].endswith("--auth '***'")
     assert "secrets_redacted" in [w["code"] for w in result["warnings"]]
+
+
+@pytest.mark.parametrize(
+    ("flag", "value", "hidden"),
+    [
+        ("--header", "X-Api-Key: ***", True),
+        ("--proxy", "http://bob:***@proxy.test/", True),
+        ("--header", "X-Mode: ***", False),
+        ("--proxy", "http://proxy.test/", False),
+    ],
+)
+def test_a_repeated_preview_still_identifies_secret_placeholders(
+    temp_workspace: TempWorkspace, flag: str, value: str, hidden: bool
+) -> None:
+    reply = run_cli("crawl", "http://site.test/", flag, value, "--dry-run", "--no-estimate")
+
+    assert reply.exit_code == 0, reply.stderr
+    result = reply.json()
+    assert result["command"]["argv"][-2:] == [flag, value]
+    assert [w["code"] for w in result["warnings"]] == (["secrets_redacted"] if hidden else [])
 
 
 def test_a_list_from_standard_input_needs_the_original_input_again(

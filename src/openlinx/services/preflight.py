@@ -43,7 +43,8 @@ def preview_crawl(
     fetchers: FetcherFactory = aiohttp_fetcher,
 ) -> dict[str, Any]:
     request = plan.new_crawl
-    config = redact((), request.config, request.secret_names).config
+    recorded = redact((), request.config, request.secret_names)
+    config = recorded.config
     warnings = list(plan.input_warnings)
     if source == Path("-"):
         warnings.append(
@@ -56,7 +57,7 @@ def preview_crawl(
     elif isinstance(source, Path):
         source = request.cwd / source
     command = render_command(source, config["crawl"], detach=detach)
-    if config["crawl"] != request.config["crawl"]:
+    if any(path[0] == "crawl" for path in recorded.hidden_settings):
         warnings.append(
             Diagnostic.of(
                 SECRETS_REDACTED,
