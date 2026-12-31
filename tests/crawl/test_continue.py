@@ -17,6 +17,8 @@ from sqlalchemy import Connection, text
 
 from openlinx.crawl.engine.hooks import Pass, PassContext, UrlResult, handler
 from openlinx.crawl.pages.preparation import PageInput, extractor
+from openlinx.extract.content_area import ContentArea
+from openlinx.extract.page_data import extract_page_data
 from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.reporter import Collected
 from openlinx.services.crawling import CrawlOverrides
@@ -62,6 +64,22 @@ def test_continuing_a_stopped_crawl_completes_it(
     ) == ("max_urls", "completed", [(10,)])
 
 
+_ASIDE = extractor("aside", extract_page_data, ContentArea(include=("aside",)))
+_CREATE_ASIDE = text("CREATE TABLE IF NOT EXISTS test_aside (words INTEGER)")
+_INSERT_ASIDE = text("INSERT INTO test_aside VALUES (:words)")
+
+
+def _aside_words(result: UrlResult) -> tuple[int, ...]:
+    data = _ASIDE.output(result.outputs)
+    return () if data is None else (data.word_count,)
+
+
+def _write_aside(connection: Connection, counts: Sequence[int]) -> None:
+    connection.execute(_CREATE_ASIDE)
+    for words in counts:
+        connection.execute(_INSERT_ASIDE, {"words": words})
+
+
 def test_builtin_extractor_uses_recorded_content_area_on_continue(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
@@ -69,7 +87,9 @@ def test_builtin_extractor_uses_recorded_content_area_on_continue(
         Site(
             {
                 "/": Page(body='<p>Extra text</p><main><a href="/next">One</a></main>'),
-                "/next": Page(body="<p>Three extra words</p><main>Two words</main>"),
+                "/next": Page(
+                    body="<p>Extra</p><main>Two words</main><aside>Three more words</aside>"
+                ),
             }
         )
     )
@@ -81,9 +101,16 @@ def test_builtin_extractor_uses_recorded_content_area_on_continue(
     assert query(stopped.crawl_file, sql) == [("/", 1)]
 
     config.write_text('[content_area]\ninclude = ["p"]\n', encoding="utf-8")
-    result = continued(stopped, CrawlOverrides(max_urls=2), default_hooks())
+    defaults = default_hooks()
+    hooks = replace(
+        defaults,
+        extractors=(*defaults.extractors, _ASIDE),
+        handlers=(*defaults.handlers, handler("aside", _aside_words, _write_aside)),
+    )
+    result = continued(stopped, CrawlOverrides(max_urls=2), hooks)
     assert result.summary.state == "completed"
     assert query(result.crawl_file, sql) == [("/", 1), ("/next", 2)]
+    assert query(result.crawl_file, "SELECT words FROM test_aside") == [(3,)]
 
 
 @pytest.mark.parametrize(

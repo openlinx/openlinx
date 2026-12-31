@@ -12,7 +12,7 @@ from openlinx.crawl.engine.hooks import Hooks, Pass, PassContext, UrlResult, han
 from openlinx.crawl.pages.preparation import InProcessExecutor, PageExecutor
 from openlinx.extract.content_area import ContentArea
 from openlinx.extract.link_handler import link_rows
-from openlinx.extract.page_data import extract_page_data, page_data_extractor
+from openlinx.extract.page_data import page_data_extractor
 from openlinx.extract.page_handler import cookie_rows, page_rows
 from openlinx.extract.page_links import PAGE_LINKS
 from openlinx.extract.settings import ContentAreaSettings
@@ -52,54 +52,50 @@ def recorded_content_area(config: Mapping[str, Any], path: Path) -> ContentArea:
 def recorded_hooks(recorded: RecordedCrawl, path: Path, hooks: Hooks | None = None) -> Hooks:
     """Bind the built-ins to the saved Crawl even when the caller supplied extra hooks."""
     area = recorded_content_area(recorded.config, path)
-    if hooks is None:
-        hooks = _hooks(area)
-    else:
-        # Match functions, not names. Extensions can replace a built-in or omit it.
-        hooks = replace(
-            hooks,
-            extractors=tuple(
-                replace(e, config=area) if e.extract is extract_page_data else e
-                for e in hooks.extractors
-            ),
-        )
-    if not uses_rc1_queries(recorded.rule_queries):
-        return hooks
-    return replace(
-        hooks,
-        handlers=tuple(
-            replace(h, handle=partial(page_rows, rc1_http=True)) if h.handle is page_rows else h
-            for h in hooks.handlers
-        ),
-        passes=tuple(
-            replace(p, run=partial(_materialise_and_score, rc1_http=True))
-            if p.run is _materialise_and_score
-            else p
-            for p in hooks.passes
-        ),
-    )
-
-
-def _hooks(area: ContentArea) -> Hooks:
-    return Hooks(
-        extractors=(page_data_extractor(area), PAGE_LINKS),
-        handlers=(
-            handler("pages", page_rows, write_pages),
-            handler("cookies", cookie_rows, write_cookies),
-            handler("links", link_rows, write_links),
-            handler("response_headers", _response_headers, write_response_headers),
-        ),
-        passes=(
-            Pass("inlinks", count_inlinks),
-            Pass("issues", _materialise_and_score),
-        ),
-    )
+    return _hooks(area, rc1_http=uses_rc1_queries(recorded.rule_queries), hooks=hooks)
 
 
 async def _materialise_and_score(context: PassContext, *, rc1_http: bool = False) -> None:
     """Write Health after all the Issue rows are available inside the Writer."""
     await materialise_issues(context.writer, _RC1_UNITS if rc1_http else _RULE_UNITS)
     await context.writer.run_async(record_health(context.clock.now()))
+
+
+# Stable registrations let Resume recognise either version even when callers reuse hooks.
+_PAGES = handler("pages", page_rows, write_pages)
+_RC1_PAGES = handler("pages", partial(page_rows, rc1_http=True), write_pages)
+_ISSUES = Pass("issues", _materialise_and_score)
+_RC1_ISSUES = Pass("issues", partial(_materialise_and_score, rc1_http=True))
+
+
+def _hooks(area: ContentArea, *, rc1_http: bool = False, hooks: Hooks | None = None) -> Hooks:
+    data = page_data_extractor(area)
+    pages = _RC1_PAGES if rc1_http else _PAGES
+    issues = _RC1_ISSUES if rc1_http else _ISSUES
+    if hooks is not None:
+        # A separate registration may reuse the built-in function with its own Content Area.
+        return replace(
+            hooks,
+            extractors=tuple(
+                data if e.name == data.name and e.extract is data.extract else e
+                for e in hooks.extractors
+            ),
+            handlers=tuple(pages if h is _PAGES or h is _RC1_PAGES else h for h in hooks.handlers),
+            passes=tuple(issues if p is _ISSUES or p is _RC1_ISSUES else p for p in hooks.passes),
+        )
+    return Hooks(
+        extractors=(data, PAGE_LINKS),
+        handlers=(
+            pages,
+            handler("cookies", cookie_rows, write_cookies),
+            handler("links", link_rows, write_links),
+            handler("response_headers", _response_headers, write_response_headers),
+        ),
+        passes=(
+            Pass("inlinks", count_inlinks),
+            issues,
+        ),
+    )
 
 
 def _response_headers(result: UrlResult) -> tuple[ResponseHeaders, ...]:

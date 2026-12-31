@@ -228,7 +228,9 @@ Frontier ──► Engine ──► Requester ──► Fetcher ──► Page e
     wires the Page and Link extractors, the handlers and the passes. On Resume,
     `recorded_hooks` binds the built-in Page extractor to the saved Content Area
     and the Page handler and Issue pass to the recorded Rule interpretation.
-    Callers can still supply extra hooks, replace a hook or omit it. Feature
+    The selected Crawl determines these settings on every Resume. Callers
+    can still replace or omit a built-in. A second extractor with a distinct
+    name can reuse the same function with its own Content Area. Feature
     handlers live beside their extractors in `openlinx.extract`. Their
     destination tables and writer functions live in `openlinx.store`.
     The Issue and Health units live in
