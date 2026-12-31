@@ -96,3 +96,11 @@ the Command and the fixture request log. Keep documentation with the behaviour.
 - [ ] 4.12 Document formats, indexes, depth, limits and warnings in `docs/crawling.md`.
 - [ ] 4.13 Review group 4 and the whole change for Standards and Spec. Verify each
   scenario has a named test and refactor with green checks.
+- [ ] 4.14 [1+3+6] Drive "An index reaches the limit before the first Seed". Verify
+  Workspace and filename selection from the first input, startup counts, queued child,
+  null first Seed and one request per URL across the limit and Resume.
+- [ ] 4.15 [1+3+6] Drive "Stop while reading the first index" with the foreground
+  barrier. Check the stopped file queue, the same Crawl ID and no repeated GET on Resume.
+- [ ] 4.16 [1+2+3+6] Drive "No file yielded a Seed". Check the completed result and
+  stored input. Keep rejecting a missing Seed in other modes and a Sitemap Crawl with
+  neither a Seed nor an input. Document the empty result and Resume behaviour.

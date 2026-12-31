@@ -4,11 +4,10 @@ List and Sitemap modes supply several Seeds to one foreground Crawl. The first
 [List scenario](specs/crawl-modes/spec.md#requirement-list-mode)
 follows two lines on stdin through the CLI to the HTTP requests and the saved Crawl.
 
-The Store already accepts an ordered `NewCrawl.seeds` sequence. The
-[planner](../../../src/openlinx/services/crawl_planning.py) and
-[Crawl Service](../../../src/openlinx/services/crawling.py) still carry one normalised
-`seed` through start and Resume. Adding the input rows alone would leave the second
-URL out of the frontier.
+The [planner](../../../src/openlinx/services/crawl_planning.py) and
+[Crawl Service](../../../src/openlinx/services/crawling.py) carry the ordered Seeds
+and their normalised URLs. A Sitemap Crawl begins with file URLs and can stop before
+learning its first Seed.
 
 ## Goals / Non-Goals
 
@@ -100,12 +99,10 @@ path in [record_seed](../../../src/openlinx/store/urls.py) to carry the mode's p
 Leave fetched rows intact. The SQLite frontier owns pending work
 ([ADR-0001](../../../docs/adr/0001-own-asyncio-engine-over-scrapy.md)).
 
-`read_recorded` reads all Seeds by position, but `continued_run_plan` uses
-`recorded.seeds[0]` and the Service supplies just that URL to `admit_continue`.
-A queued second URL can hide the omission. With two saved Seeds and an empty `urls`
-table, only the first gets requested. Restore all Seeds with the recorded settings
-and Scope, retaining the existing requeue rules. Reopening the input would lose stdin
-and make Resume depend on the contents of a file outside the Store.
+Restore all Seeds by position with the recorded settings and Scope, retaining the
+existing requeue rules. A queued second URL can hide an implementation that only
+restores the first. Reopening a list would lose stdin and make Resume depend on the
+contents of a file outside the Store.
 
 ### D6. Read sitemaps within the existing request pipeline
 
@@ -134,6 +131,23 @@ Reject enabled `crawl.auth` and non-empty `crawl.header` before admitting a run.
 Check the effective start settings, and check saved and supplied values before asking
 to restore secret header slots. Report only the conflicting option names. Leave
 `crawl.user_agent`, the proxy policy and Follow links requests unchanged.
+
+### D8. Admit sitemap files before any Seeds exist
+
+**In short:** Use the saved file queue to resume a Crawl that stopped on an index.
+
+Use the first input file URL for Workspace selection and the default filename label.
+Keep the initial file URLs separate from the ordered Seeds. Use the existing schema v1
+frontier for the input files, starting with `sitemap_input` rows in command-line order.
+The first request can already exhaust the URL budget. Persist each file response with
+its child URLs and listed Seeds in one writer unit. Read the remaining queue from the
+Store on Resume, including when there are still no Seeds.
+
+Only a Sitemap Crawl with a saved input may have no Seeds. Report a null first Seed
+and a count of zero in that case, even if the last file yielded no URLs. Preserve
+the initial file Scope until the listed hosts are known. With no Seeds to dispatch
+there is no Page preparation. Inserting a file as a temporary Seed would change
+the reported count and add a host to the final Scope.
 
 ## Test seams
 

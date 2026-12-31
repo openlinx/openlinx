@@ -148,6 +148,41 @@ enter the Crawl at depth 0 with List provenance even when there are no queued UR
   and `linx crawl --sitemap {site}/bomb.xml.gz` runs
 - **THEN** the only warning is `sitemap_too_large`
 
+### Requirement: Sitemap recovery before the first Seed
+
+**In short:** A Crawl can reach its limit on an index before it knows any listed URLs.
+
+The first `--sitemap` URL SHALL determine the Workspace and default crawl filename label.
+The Crawl SHALL save its input files as URL rows before the first request. A file's
+response, new child files and listed Seeds SHALL be recorded together. A Stop or the
+URL limit SHALL leave the remaining queue available to Resume. Resume SHALL retain
+the ordered Seeds and continue without requesting already fetched files again.
+
+A Sitemap Crawl with a saved input and no listed Seeds SHALL report `seed` = null and
+`seed_count` = 0, including on completion. Its `crawl_started` event SHALL count only
+Seeds known at the start of that run. Once any Seed exists the result SHALL report the
+first spelling and the distinct count. Other modes SHALL still require a Seed.
+
+#### Scenario: An index reaches the limit before the first Seed
+- **WHEN** `linx crawl --sitemap {site}/index.xml --max-urls 1` reads an index listing
+  `/child.xml`, which lists `{site}/a#top`
+- **THEN** the Crawl is `stopped` with `stop_reason` = `max_urls`, `seed` = null and
+  `seed_count` = 0, the index is fetched, the child is queued and `seeds` is empty
+- **WHEN** `linx resume --crawl <id> --max-urls 3` runs
+- **THEN** the same Crawl is `completed` with `seed` = `{site}/a#top` and `seed_count` = 1
+  and there is exactly one request each for the index, the child and `/a` across both runs
+
+#### Scenario: Stop while reading the first index
+- **WHEN** Stop is requested while the first index is being fetched and the index
+  responds during the grace period with a link to a child sitemap
+- **THEN** the Crawl is `stopped` with `stop_reason` = `requested`, no Seeds and the
+  child queued, and Resume reads the child and its listed URLs without repeating the index
+
+#### Scenario: No file yielded a Seed
+- **WHEN** `linx crawl --sitemap {site}/empty.xml` reads an empty XML urlset
+- **THEN** the Crawl is `completed` with `seed` = null, `seed_count` = 0, one fetched
+  `sitemap_input`, no rows in `seeds` and no Page requests
+
 ### Requirement: Request identity in List and Sitemap modes
 
 **In short:** An input document cannot choose where to send credentials or custom headers.

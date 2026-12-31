@@ -25,6 +25,10 @@ results from the same Store as a Crawl in Follow links mode.
   on Resume. The dedicated `--user-agent` option remains available.
 - A foreground List Crawl stopped with `linx stop` can continue with `linx resume` from
   the crawl file alone, even when the list file is gone or the input came from stdin.
+- Start a Sitemap Crawl with the input files in the queue. Use the first input URL for
+  Workspace selection and the default filename label. Until a listed Seed exists, report
+  `seed: null` and `seed_count: 0`, including when the Crawl ends with no listed URLs.
+  Resume keeps admitted Seeds and skips files already fetched.
 - Combining a positional Seed, `--list` or `--sitemap` with another Crawl Mode gives
   `mode_conflict`. Using `--scope subfolder` outside Follow links mode gives `option_conflict`.
 
@@ -32,7 +36,7 @@ results from the same Store as a Crawl in Follow links mode.
 
 ### New Capabilities
 
-- `crawl-modes` covers List and Sitemap inputs, Seed recording, Scope, depth and List recovery.
+- `crawl-modes` covers List and Sitemap inputs, Seed recording, Scope, depth and recovery.
 
 ### Modified Capabilities
 
