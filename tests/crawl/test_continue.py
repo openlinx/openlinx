@@ -21,15 +21,17 @@ from openlinx.output.diagnostics import OpenLinxError
 from openlinx.output.reporter import Collected
 from openlinx.services.crawling import CrawlOverrides
 from openlinx.services.hooks import default_hooks
+from openlinx.services.settings import default_tables
 from openlinx.store.connections import connect
 from openlinx.store.transitions import CrawlStateError
+from openlinx.workspace.settings import load_settings
 from tests.fixture_site.hosts import FixtureResolver, on_http_port
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Route, Site, Status
 from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli_process
 from tests.support.clock import FakeClock
 from tests.support.crawling import continued, crawl_result
-from tests.support.crawls import crawl_row, query, sha256_of
+from tests.support.crawls import crawl_row, current_workspace, query, sha256_of
 from tests.support.fetcher import FakeFetcher, FakePage
 from tests.support.network import closed_port
 from tests.support.processes import python_command
@@ -58,6 +60,30 @@ def test_continuing_a_stopped_crawl_completes_it(
         result.summary.state,
         query(result.crawl_file, "SELECT count(*) FROM urls WHERE fetch_state = 'fetched'"),
     ) == ("max_urls", "completed", [(10,)])
+
+
+def test_builtin_extractor_uses_recorded_content_area_on_continue(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/": Page(body='<p>Extra text</p><main><a href="/next">One</a></main>'),
+                "/next": Page(body="<p>Three extra words</p><main>Two words</main>"),
+            }
+        )
+    )
+    config = temp_workspace.root / "openlinx.toml"
+    config.write_text('[content_area]\ninclude = ["main"]\n', encoding="utf-8")
+    settings = load_settings(current_workspace(temp_workspace), default_tables())
+    stopped = crawl_result(site.url("/"), default_hooks(settings), max_urls=1)
+    sql = "SELECT url_path, word_count FROM pages ORDER BY url_path"
+    assert query(stopped.crawl_file, sql) == [("/", 1)]
+
+    config.write_text('[content_area]\ninclude = ["p"]\n', encoding="utf-8")
+    result = continued(stopped, CrawlOverrides(max_urls=2), default_hooks())
+    assert result.summary.state == "completed"
+    assert query(result.crawl_file, sql) == [("/", 1), ("/next", 2)]
 
 
 @pytest.mark.parametrize(

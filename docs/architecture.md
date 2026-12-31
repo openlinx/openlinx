@@ -225,7 +225,10 @@ Frontier ──► Engine ──► Requester ──► Fetcher ──► Page e
   - **Planning a Crawl.** `openlinx.services.crawl_planning` resolves the Seed, Scope, request policy and redacted configuration for a new or continued run. The public Service in `openlinx.services.crawling` owns the writer claim, admission, Engine resources, passes and final commit. Its `plan_crawl`, `start_crawl` and `continue_crawl` entry points are used by the CLI and service tests.
   - **Continuing a Crawl** (`continue_crawl` in `openlinx.services.crawling`): it continues a `stopped`, `failed` or `interrupted` Crawl from its crawl file alone, with the settings, Scope and Seed recorded there, and queues again its `error` URLs and those skipped as `robots_unreachable`. Then it runs as a start does, to the same end and the same passes. The `resume` Command calls it.
   - **Built-in registrations:** [`default_hooks()`](../src/openlinx/services/hooks.py)
-    wires the Page and Link extractors, the handlers and the passes. Feature
+    wires the Page and Link extractors, the handlers and the passes. On Resume,
+    `recorded_hooks` binds the built-in Page extractor to the saved Content Area
+    and the Page handler and Issue pass to the recorded Rule interpretation.
+    Callers can still supply extra hooks, replace a hook or omit it. Feature
     handlers live beside their extractors in `openlinx.extract`. Their
     destination tables and writer functions live in `openlinx.store`.
     The Issue and Health units live in

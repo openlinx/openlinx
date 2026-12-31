@@ -1,6 +1,7 @@
 """Compose built-in Crawl hooks outside the crawl core."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ from openlinx.crawl.engine.hooks import Hooks, Pass, PassContext, UrlResult, han
 from openlinx.crawl.pages.preparation import InProcessExecutor, PageExecutor
 from openlinx.extract.content_area import ContentArea
 from openlinx.extract.link_handler import link_rows
-from openlinx.extract.page_data import page_data_extractor
+from openlinx.extract.page_data import extract_page_data, page_data_extractor
 from openlinx.extract.page_handler import cookie_rows, page_rows
 from openlinx.extract.page_links import PAGE_LINKS
 from openlinx.extract.settings import ContentAreaSettings
@@ -48,31 +49,54 @@ def recorded_content_area(config: Mapping[str, Any], path: Path) -> ContentArea:
         raise invalid_crawl_file(path) from error
 
 
-def recorded_hooks(recorded: RecordedCrawl, path: Path) -> Hooks:
-    """Build the same extractors using saved settings, independently of Workspace changes."""
-    return _hooks(
-        recorded_content_area(recorded.config, path),
-        rc1_http=uses_rc1_queries(recorded.rule_queries),
+def recorded_hooks(recorded: RecordedCrawl, path: Path, hooks: Hooks | None = None) -> Hooks:
+    """Bind the built-ins to the saved Crawl even when the caller supplied extra hooks."""
+    area = recorded_content_area(recorded.config, path)
+    if hooks is None:
+        hooks = _hooks(area)
+    else:
+        # Match functions, not names. Extensions can replace a built-in or omit it.
+        hooks = replace(
+            hooks,
+            extractors=tuple(
+                replace(e, config=area) if e.extract is extract_page_data else e
+                for e in hooks.extractors
+            ),
+        )
+    if not uses_rc1_queries(recorded.rule_queries):
+        return hooks
+    return replace(
+        hooks,
+        handlers=tuple(
+            replace(h, handle=partial(page_rows, rc1_http=True)) if h.handle is page_rows else h
+            for h in hooks.handlers
+        ),
+        passes=tuple(
+            replace(p, run=partial(_materialise_and_score, rc1_http=True))
+            if p.run is _materialise_and_score
+            else p
+            for p in hooks.passes
+        ),
     )
 
 
-def _hooks(area: ContentArea, *, rc1_http: bool = False) -> Hooks:
+def _hooks(area: ContentArea) -> Hooks:
     return Hooks(
         extractors=(page_data_extractor(area), PAGE_LINKS),
         handlers=(
-            handler("pages", partial(page_rows, rc1_http=rc1_http), write_pages),
+            handler("pages", page_rows, write_pages),
             handler("cookies", cookie_rows, write_cookies),
             handler("links", link_rows, write_links),
             handler("response_headers", _response_headers, write_response_headers),
         ),
         passes=(
             Pass("inlinks", count_inlinks),
-            Pass("issues", partial(_materialise_and_score, rc1_http=rc1_http)),
+            Pass("issues", _materialise_and_score),
         ),
     )
 
 
-async def _materialise_and_score(context: PassContext, *, rc1_http: bool) -> None:
+async def _materialise_and_score(context: PassContext, *, rc1_http: bool = False) -> None:
     """Write Health after all the Issue rows are available inside the Writer."""
     await materialise_issues(context.writer, _RC1_UNITS if rc1_http else _RULE_UNITS)
     await context.writer.run_async(record_health(context.clock.now()))
