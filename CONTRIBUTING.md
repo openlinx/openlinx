@@ -233,6 +233,8 @@ uv run pytest tests/test_code_style.py tests/test_naming.py tests/test_dependenc
 ```
 
 Choose the affected tests from the [test map](#find-the-code-and-its-tests).
+When imports cross package boundaries, check the interface lists with
+`uv run pytest tests/test_package_interfaces.py --no-cov`.
 For a change confined to the POSIX bootstrap check for a tool bin outside
 the profile, run the matching scenario.
 
