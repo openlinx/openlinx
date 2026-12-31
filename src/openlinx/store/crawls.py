@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from msgspec import DecodeError
+from msgspec import DecodeError, convert
 from msgspec.json import Decoder
 from sqlalchemy import Connection, Integer, bindparam, func, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
@@ -282,7 +282,7 @@ def read_recorded(path: Path, *, selected: CrawlFile | None = None) -> RecordedC
             crawl_mode=decode_crawl_mode(row.crawl_mode),
             config=config,
             rule_queries=recorded_queries(connection, config),
-            scope=_read_crawl_value(row.scope, _decode_scope, path, "scope"),
+            scope=_read_crawl_value(row.scope, recorded_scope, path, "scope"),
             seeds=tuple(urls),
             warnings=_read_crawl_value(row.warnings, decode_recorded_warnings, path, "warnings"),
         )
@@ -301,8 +301,9 @@ def _read_crawl_value[T](data: str, decode: Callable[[str], T], path: Path, colu
         ) from error
 
 
-def _decode_scope(data: str) -> RecordedScope:
-    scope = _SCOPE.decode(data)
+def recorded_scope(data: str | Mapping[str, object]) -> RecordedScope:
+    """Apply the same Scope checks to raw JSON and a duplicate-aware Crawl Diff read."""
+    scope = _SCOPE.decode(data) if isinstance(data, str) else convert(data, type=RecordedScope)
     if not scope["hosts"]:
         raise ValueError("the hosts list is empty")
     try:

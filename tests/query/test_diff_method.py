@@ -1,6 +1,9 @@
 """Compare the recorded Crawl method only where it affects the measurement."""
 
+import sys
 from dataclasses import replace
+
+import pytest
 
 from openlinx.crawl.pages.preparation import InProcessExecutor
 from openlinx.services.crawl_diff import CrawlDiffRequest, crawl_diff
@@ -77,6 +80,36 @@ def test_method_order_and_missing_evidence(
     )
 
 
+@pytest.mark.parametrize(
+    ("key", "filters"),
+    [
+        ("$.include", '["["]'),
+        ("$.exclude", '["a{4294967296}"]'),
+        ("$.hosts", "[]"),
+    ],
+    ids=["include", "exclude", "empty-hosts"],
+)
+def test_two_invalid_scopes_cannot_confirm_a_new_noindex(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, key: str, filters: str
+) -> None:
+    page = Page(body="Blue")
+    hidden = Page(body='<meta name="robots" content="noindex">Blue')
+    site = fixture_site(Site({"/p": Responses([page, hidden])}))
+    request = pair(site, "/p")
+    assert counts(crawl_diff(request)) == (1, 1, 1, 0, 0)
+    edit = "UPDATE crawl SET scope=json_set(scope, ?, json(?))", (key, filters)
+    result = crawl_diff(
+        CrawlDiffRequest(
+            edited(request.baseline, edit), edited(request.candidate, edit), request.urls
+        )
+    )
+    (row,) = result.rows
+    assert row.http == "same"
+    for measurement in (row.noindex, row.canonical, row.content_hash, row.duplicates):
+        assert (measurement.result, measurement.reason) == ("unknown", "missing_method")
+    assert counts(result) == (1, 1, 0, 0, 1)
+
+
 def test_a_different_content_area_preserves_the_robots_observation(
     temp_workspace: TempWorkspace, fixture_site: StartSite
 ) -> None:
@@ -111,6 +144,47 @@ def test_a_different_content_area_preserves_the_robots_observation(
     assert result.rows[0].noindex.result == "added"
     assert result.rows[0].canonical.result == "same"
     assert counts(result) == (2, 2, 1, 0, 0)
+
+
+@pytest.mark.parametrize("key", ["include", "exclude"])
+def test_invalid_content_area_only_disqualifies_text_measurements(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, key: str
+) -> None:
+    blue = Page(body="Blue")
+    red = Page(body='<meta name="robots" content="noindex">Red')
+    site = fixture_site(Site({"/p": Responses([blue, red])}))
+    request = pair(site, "/p")
+    (measured,) = crawl_diff(request).rows
+    assert measured.content_hash.result == "changed"
+    edit = (
+        "UPDATE crawl SET config=json_set(config, ?, json_array('['))",
+        (f"$.content_area.{key}",),
+    )
+    (row,) = crawl_diff(replace(request, candidate=edited(request.candidate, edit))).rows
+    assert (row.http, row.noindex.result, row.canonical.result) == ("same", "added", "same")
+    for measurement in (row.content_hash, row.duplicates):
+        assert (measurement.result, measurement.reason) == ("unknown", "missing_method")
+
+
+def test_unrelated_rule_threshold_survives_a_lower_python_digit_limit(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    limit = sys.int_info.str_digits_check_threshold
+    (temp_workspace.root / "openlinx.toml").write_text(
+        f"[rules.title-too-long]\nmax_chars = {10**limit:#x}\n", encoding="utf-8"
+    )
+    request = pair(fixture_site(Site({"/p": Page(body="Text")})), "/p")
+    for file in (request.baseline, request.candidate):
+        assert query(file, "SELECT instr(config, ?) > 0 FROM crawl", ("1" + "0" * limit,)) == [(1,)]
+
+    previous_limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(limit)
+    try:
+        (row,) = crawl_diff(request).rows
+    finally:
+        sys.set_int_max_str_digits(previous_limit)
+    for measurement in (row.noindex, row.canonical, row.content_hash, row.duplicates):
+        assert measurement.result == "same"
 
 
 def test_two_competing_extraction_settings_in_one_file(
