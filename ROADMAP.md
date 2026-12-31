@@ -22,7 +22,8 @@ feature will be set separately.
 2. Let users recheck a list of URLs, then crawl from sitemaps
    ([024](openspec/changes/024-add-list-and-sitemap-modes/proposal.md)).
    Preserve the expected URLs so users can tell which ones were requested.
-   Add a preflight estimate with [060](openspec/changes/060-add-crawl-control/proposal.md).
+   [Preview a Crawl](docs/crawl-control.md#preview-a-crawl) and check the URL
+   limit with [060](openspec/changes/060-add-crawl-control/proposal.md).
 3. Expose Crawl Diff through the CLI and add a CI gate (110). Build on the
    [comparison service](docs/querying.md#compare-two-saved-crawls). A URL
    missing from a Crawl needs a coverage explanation before it can count
@@ -286,7 +287,7 @@ If a change needs something another change owns, it depends on that change inste
   - If the recorded settings need fresh secrets, [Resume](docs/crawl-control.md#resume-a-crawl) reports `secrets_required` (exit 2). Set the indicated credential in the Workspace settings file and start a new Crawl from the same Seed.
   - **(v0.2)** The [060 draft](openspec/changes/060-add-crawl-control/tasks.md) would let `linx resume` accept `--auth`, `--header` and `--proxy` and reread credentials from `openlinx.toml`.
   - **(v0.2)** Detached List mode, where the parent stores the Seeds before spawning the Crawl.
-  - **(v0.2)** `crawl --dry-run`: the checked config, the equivalent command, and a URL estimate that may be `null`.
+  - The development CLI's `crawl --dry-run` returns the checked config, the equivalent command and a URL estimate that may be `null`. Add `--no-estimate` to stay offline.
   - **(v0.2)** `crawls list|show|rm`, where `rm` also deletes that Crawl's reports and notes.
 - **070-add-html-report** (v0.2):
   - `report`: a self-contained offline HTML file plus CSV files. It is written to `--dest <dir>` (default `.openlinx/reports/<crawl-id>/`), and a JSON receipt goes to stdout.

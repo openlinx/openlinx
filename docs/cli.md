@@ -174,6 +174,7 @@ Errors, warnings and info lines are JSON objects, one per line on stderr. Each h
 - Errors found while parsing the command line use the same shape: `usage_error` for an unknown Command, an unknown flag or a missing argument, and `invalid_value` for a value that is not allowed.
 - An unexpected failure is `internal_error` with exit code 70, and `details.traceback` holds the Python traceback. It is a bug in the tool; no raw traceback ever reaches stderr.
 - An error or warning inside a result, such as an entry of a `warnings` list, has the same shape.
+- In the development checkout, [`crawl --dry-run`](crawl-control.md#preview-a-crawl) reports estimate and hand-off warnings in the result. Inspect them before running `command.argv`.
 - **Written as they happen:** every stderr line, diagnostic or progress event, is written whole and flushed at once, so an agent reading a running Command sees a warning when it happens, not when the Command ends. Lines appear in the order they were reported.
 
 ```

@@ -230,6 +230,11 @@ the original response without requesting it again.
 Both new modes run in the foreground. See the
 [024 checklist](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
 
+The [Crawl preview](crawl-control.md#preview-a-crawl) in this checkout covers
+all three modes. Use `--dry-run` for a URL estimate or add `--no-estimate` to
+validate offline. [Group 10 of 060](../openspec/changes/060-add-crawl-control/tasks.md)
+also covers the command you can use to start the Crawl. RC1 predates this work.
+
 ## Historical checkpoints
 
 ### Integration review on 28 December 2026

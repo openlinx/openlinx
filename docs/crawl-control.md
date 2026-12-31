@@ -13,6 +13,16 @@ The result includes `dry_run: true`, the `crawl_mode` and the same redacted
 `config` a new Crawl would record. A dry run creates no Workspace or Crawl
 file. Invalid inputs give the same errors as a regular start.
 
+To validate offline, pair `--dry-run` with `--no-estimate`.
+
+```sh
+linx crawl --sitemap https://example.org/sitemap.xml --dry-run --no-estimate
+```
+
+This sends no requests in any mode. It still validates a local list or reads
+standard input. The estimate has `urls: null`, with basis and confidence
+`none`. Using `--no-estimate` alone gives `option_conflict` (exit 2).
+
 ### Read the estimate
 
 Follow links mode checks the Seed origin's robots.txt for sitemap addresses.
@@ -36,6 +46,11 @@ URLs listed there, even when a filter would keep one from becoming a Page.
 The basis is `sitemaps`, as in Follow links mode. Confidence is `high` for a
 complete inventory and `low` when a file fails or reading ends at a limit.
 A valid empty file counts as read. A missing file counts as failed.
+
+If the network is unavailable and no request gets an HTTP response, the
+preview still returns the checked settings and command. Look for
+`estimate_unavailable` in `warnings`. The count is `null`, with basis and
+confidence `none`. Allow for a large Crawl until you can check its size.
 
 In all modes, `urls_listed` includes repeated valid entries before filtering.
 The counters `sitemaps_read` and `sitemaps_failed` include indexes.
@@ -64,6 +79,7 @@ Check `warnings` before handing the command to another person or agent.
 
 | Code | What to do |
 |---|---|
+| `estimate_unavailable` | Check network access and repeat the dry run for an estimate. |
 | `estimate_exceeds_max_urls` | Raise the limit or narrow the input if the Crawl needs to cover the known URLs. |
 | `secrets_redacted` | Supply the secret values securely in place of `***`. |
 | `list_from_stdin` | Pipe the original list into `--list -` again. The dry run saves no Seeds. |

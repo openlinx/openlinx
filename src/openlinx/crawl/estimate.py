@@ -27,6 +27,19 @@ class Estimate:
 class EstimateResult:
     estimate: Estimate
     known_urls: int
+    network_unavailable: bool = False
+
+
+def skipped_estimate() -> EstimateResult:
+    return EstimateResult(
+        Estimate(
+            urls=None,
+            basis="none",
+            confidence="none",
+            explanation="The URL estimate was disabled with --no-estimate. " + _FOLLOW,
+        ),
+        0,
+    )
 
 
 def list_estimate(urls: int, listed: int) -> EstimateResult:
@@ -49,6 +62,7 @@ def sitemap_estimate(
     read: int,
     failed: int,
     limited: bool,
+    network_unavailable: bool,
 ) -> EstimateResult:
     known = len(urls)
     explanation = _FOLLOW
@@ -66,7 +80,7 @@ def sitemap_estimate(
             explanation += " Reading stopped at a sitemap limit."
         if failed:
             explanation += " One or more sitemaps failed."
-    basis = bool(read or explicit)
+    basis = bool(read or explicit) and not network_unavailable
     confidence: Literal["high", "medium", "low", "none"] = "high" if explicit else "medium"
     if not basis:
         confidence = "none"
@@ -81,4 +95,4 @@ def sitemap_estimate(
         sitemaps_failed=failed,
         explanation=explanation,
     )
-    return EstimateResult(estimate, known)
+    return EstimateResult(estimate, known, network_unavailable)

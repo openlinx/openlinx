@@ -334,6 +334,12 @@ MAX_URLS_REACHED = _declare(
     "that continues it with a higher limit.",
     kept="run",
 )
+ESTIMATE_UNAVAILABLE = _declare(
+    "estimate_unavailable",
+    "warning",
+    None,
+    "No HTTP response was available for the URL estimate.",
+)
 ESTIMATE_EXCEEDS_MAX_URLS = _declare(
     "estimate_exceeds_max_urls",
     "warning",

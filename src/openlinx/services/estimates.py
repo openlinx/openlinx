@@ -19,6 +19,7 @@ from openlinx.crawl.fetch.requester import (
 )
 from openlinx.crawl.following import redirect_target
 from openlinx.crawl.robots.loader import RobotsLoader
+from openlinx.crawl.robots.reader import OriginRobots
 from openlinx.crawl.sitemap_input import INDEX_LEVELS, sitemap_locations
 from openlinx.crawl.urls import InvalidUrl, NormalizedUrl, normalize_url, url_origin
 from openlinx.services.crawl_planning import CrawlPlan, RunPlan, new_run_plan
@@ -84,6 +85,8 @@ class _Inventory:
         self.scheduled: set[NormalizedUrl] = set()
         self.visited: set[NormalizedUrl] = set()
         self.requested: set[NormalizedUrl] = set()
+        self.started_any = False
+        self.answered = False
         self.reading_file = False
         self.urls: set[NormalizedUrl] = set()
         self.listed = self.files = self.failed = 0
@@ -92,6 +95,7 @@ class _Inventory:
     async def started(self, url: NormalizedUrl) -> None:
         # Count actual starts, even if the deadline cuts off a response. Policy
         # requests are separate even when robots.txt is itself a listed URL.
+        self.started_any = True
         if self.reading_file:
             self.requested.add(url)
 
@@ -104,6 +108,7 @@ class _Inventory:
             read=self.files,
             failed=self.failed,
             limited=self.limited,
+            network_unavailable=self.started_any and not self.answered,
         )
 
     def _enqueue(self, url: NormalizedUrl, depth: int) -> None:
@@ -115,11 +120,17 @@ class _Inventory:
         self.scheduled.add(url)
         self.pending.append((url, depth))
 
-    async def _discover(self, robots: RobotsLoader) -> None:
-        seed = self.plan.seeds[0]
-        origin = await robots.robots_of(seed)
+    async def _policy(self, robots: RobotsLoader, url: NormalizedUrl) -> OriginRobots:
+        origin = await robots.robots_of(url)
         if isinstance(origin, NotStarted):
             raise RuntimeError("A preview has no Crawl to stop")
+        if origin.status_code is not None:
+            self.answered = True
+        return origin
+
+    async def _discover(self, robots: RobotsLoader) -> None:
+        seed = self.plan.seeds[0]
+        origin = await self._policy(robots, seed)
         names = origin.rules.sitemaps if origin.rules else ()
         for name in names or (f"{url_origin(seed)}/sitemap.xml",):
             url = normalize_url(name, self.plan.strip_params)
@@ -161,6 +172,7 @@ class _Inventory:
                 self.failed += 1
                 return
             response = attempt.outcome
+            self.answered = True
             if response.status_code == 200:
                 if response.body_truncated or not is_decodable(
                     joined_header(response.headers, "Content-Encoding")
@@ -207,9 +219,7 @@ class _Inventory:
         decision = self.plan.scope.decide(url)
         if decision.skip_reason is not None:
             return None
-        policy = await robots.robots_of(url)
-        if isinstance(policy, NotStarted):
-            raise RuntimeError("A preview has no Crawl to stop")
+        policy = await self._policy(robots, url)
         if policy.state == "unreachable" or not policy.allows(url):
             return None
         self.reading_file = True

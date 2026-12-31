@@ -1,9 +1,13 @@
 """Check the dry run at the HTTP and clock boundaries."""
 
 from contextlib import nullcontext
+from functools import partial
 
+from openlinx.clock import SystemClock
+from openlinx.crawl.fetch.fetcher import aiohttp_fetcher
 from openlinx.services.crawl_planning import CrawlRequest, plan_crawl
 from openlinx.services.preflight import preview_crawl
+from tests.fixture_site.hosts import FixtureResolver
 from tests.support.clock import FakeClock
 from tests.support.fetcher import FakeFetcher, FakePage
 from tests.support.workspace import TempWorkspace
@@ -47,3 +51,34 @@ def test_the_reading_budget_includes_waiting_for_the_host(temp_workspace: TempWo
     assert estimate["confidence"] == "low"
     assert estimate["urls"] == estimate["sitemaps_read"] == 2
     assert "incomplete" in estimate["explanation"].lower()
+
+
+def test_a_dry_run_without_network_still_validates(temp_workspace: TempWorkspace) -> None:
+    seed = "http://site.test/"
+    resolver = FixtureResolver({})
+    plan = plan_crawl(
+        CrawlRequest(
+            seed=seed,
+            cwd=temp_workspace.root,
+            home=temp_workspace.home,
+            workspace=None,
+            command_argv=["linx", "crawl", seed, "--dry-run"],
+            flags={},
+            secret_flags={},
+        )
+    )
+
+    result = preview_crawl(
+        plan,
+        seed,
+        SystemClock(),
+        detach=False,
+        fetchers=partial(aiohttp_fetcher, resolver=resolver),
+    )
+
+    assert resolver.lookups == ("site.test",)
+    assert result["dry_run"] is True
+    assert result["command"]["argv"] == ("linx", "crawl", seed)
+    assert result["estimate"]["urls"] is None
+    assert [w["code"] for w in result["warnings"]] == ["estimate_unavailable"]
+    assert "network" in result["warnings"][0]["hint"].lower()

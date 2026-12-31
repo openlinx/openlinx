@@ -4,6 +4,7 @@ from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Robots, Site, Sitemap, SitemapIndex, Status
 from tests.support.cli import run_cli
+from tests.support.network import closed_port
 from tests.support.proxy import StartProxy
 from tests.support.workspace import TempWorkspace
 
@@ -238,3 +239,18 @@ def test_a_list_limit_counts_distinct_valid_seeds(
     ]
     assert result["warnings"][-1]["details"] == {"urls": 2, "max_urls": 1}
     assert not site.requests
+
+
+def test_an_unreachable_sitemap_still_returns_the_plan(temp_workspace: TempWorkspace) -> None:
+    url = f"http://127.0.0.1:{closed_port()}/sitemap.xml"
+
+    reply = run_cli("crawl", "--sitemap", url, "--dry-run", "--retries", "0")
+
+    assert reply.exit_code == 0, reply.stderr
+    result = reply.json()
+    assert result["command"]["argv"] == ["linx", "crawl", "--sitemap", url, "--retries", "0"]
+    assert result["estimate"]["urls"] is None
+    assert result["estimate"]["confidence"] == "none"
+    assert [w["code"] for w in result["warnings"]] == ["estimate_unavailable"]
+    assert "network" in result["warnings"][0]["hint"].lower()
+    assert not list(temp_workspace.home.rglob("*.sqlite"))

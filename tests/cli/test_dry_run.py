@@ -1,5 +1,6 @@
 """Check Crawl planning through the same Command that starts a real Crawl."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -7,7 +8,8 @@ import pytest
 from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
-from tests.support.cli import run_cli
+from tests.support.cli import CRAWL_PROCESS_TIMEOUT, run_cli, run_cli_process
+from tests.support.crawls import crawl_row
 from tests.support.proxy import StartProxy
 from tests.support.workspace import TempWorkspace
 
@@ -188,3 +190,78 @@ def test_detach_is_reproduced_without_starting_a_background_process(
     ]
     assert "secrets_redacted" in [w["code"] for w in result["warnings"]]
     assert list(temp_workspace.home.rglob("*.sqlite")) == []
+
+
+@pytest.mark.parametrize("mode", ["links", "sitemap", "list"])
+def test_nothing_is_requested_without_an_estimate(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, mode: str
+) -> None:
+    site = fixture_site(Site({"/": Page(body="Home")}))
+    source = {
+        "links": [site.url("/")],
+        "sitemap": ["--sitemap", site.url("/index.xml")],
+        "list": ["--list", "-"],
+    }[mode]
+
+    reply = run_cli("crawl", *source, "--dry-run", "--no-estimate", input=site.url("/"))
+
+    assert reply.exit_code == 0, reply.stderr
+    assert not site.requests
+    result = reply.json()
+    assert result["crawl_mode"] == mode
+    assert set(result) == {"dry_run", "crawl_mode", "config", "command", "estimate", "warnings"}
+    assert result["command"]["argv"] == ["linx", "crawl", *source]
+    estimate = result["estimate"]
+    assert estimate["urls"] is None
+    assert estimate["basis"] == estimate["confidence"] == "none"
+    assert estimate["sitemaps_read"] == estimate["sitemaps_failed"] == 0
+    assert all(w["code"] != "estimate_unavailable" for w in result["warnings"])
+
+
+def test_no_estimate_alone_cannot_start_a_crawl(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/": Page(body="Home")}))
+
+    reply = run_cli("crawl", site.url("/"), "--no-estimate")
+
+    assert reply.exit_code == 2, reply.stderr
+    assert [error["code"] for error in reply.errors()] == ["option_conflict"]
+    assert "--dry-run" in reply.errors()[0]["message"]
+    assert "--no-estimate" in reply.errors()[0]["message"]
+    assert not site.requests
+    assert not (temp_workspace.root / ".openlinx").exists()
+    assert not (temp_workspace.home / ".openlinx").exists()
+
+
+def test_the_command_reproduces_the_config(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/blog/": Page(body="The blog")}))
+    preview = run_cli_process(
+        "crawl",
+        site.url("/blog/"),
+        "--scope",
+        "subfolder",
+        "--exclude",
+        "/tag/",
+        "--max-depth",
+        "3",
+        "--dry-run",
+        timeout=CRAWL_PROCESS_TIMEOUT,
+    )
+    assert preview.exit_code == 0, preview.stderr
+    plan = preview.json()
+    argv = plan["command"]["argv"]
+    assert argv[0] == "linx"
+
+    started = run_cli_process(*argv[1:], timeout=CRAWL_PROCESS_TIMEOUT)
+
+    assert started.exit_code == 0, started.stderr
+    assert started.json()["state"] == "completed"
+    assert [r.method for r in site.requests if r.path == "/blog/"] == ["GET"]
+    config = json.loads(crawl_row(Path(started.json()["crawl_file"]))["config"])
+    assert config["crawl"] == plan["config"]["crawl"]
+    assert config["crawl"]["scope"] == "subfolder"
+    assert config["crawl"]["exclude"] == ["/tag/"]
+    assert config["crawl"]["max_depth"] == 3

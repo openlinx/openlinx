@@ -350,6 +350,13 @@ def crawl(
             help="Check the plan without starting a Crawl. May request robots.txt and sitemaps.",
         ),
     ] = False,
+    no_estimate: Annotated[
+        bool,
+        typer.Option(
+            "--no-estimate",
+            help="With --dry-run, skip the URL estimate and send no requests.",
+        ),
+    ] = False,
     crawl_name: Annotated[
         str | None,
         typer.Option(
@@ -383,6 +390,8 @@ def crawl(
     arities = option_arities(ctx.command)
     source: str | ListedSeeds | SitemapFiles
     command_input: str | Path | tuple[str, ...]
+    if no_estimate and not dry_run:
+        raise OpenLinxError(OPTION_CONFLICT, "Use --no-estimate only with --dry-run.")
     if sum((url is not None, list_file is not None, bool(sitemap))) > 1:
         raise OpenLinxError(MODE_CONFLICT, "Choose one input: a Seed URL, --list or --sitemap.")
     if (list_file is not None or sitemap) and (detach or invocation.background is not None):
@@ -420,7 +429,9 @@ def crawl(
     if dry_run:
         from openlinx.services.preflight import preview_crawl
 
-        return preview_crawl(plan, command_input, invocation.clock, detach=detach)
+        return preview_crawl(
+            plan, command_input, invocation.clock, detach=detach, estimate=not no_estimate
+        )
     clock = invocation.clock
     background = invocation.background
     if detach and background is None:

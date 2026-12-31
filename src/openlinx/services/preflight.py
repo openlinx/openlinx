@@ -8,10 +8,12 @@ from msgspec import to_builtins
 
 from openlinx.clock import Clock
 from openlinx.crawl.commandline import render_command
+from openlinx.crawl.estimate import skipped_estimate
 from openlinx.crawl.fetch.fetcher import FetcherFactory, aiohttp_fetcher
 from openlinx.naming import SETTINGS_FILE_NAME
 from openlinx.output.codes import (
     ESTIMATE_EXCEEDS_MAX_URLS,
+    ESTIMATE_UNAVAILABLE,
     LIST_FROM_STDIN,
     SECRETS_REDACTED,
     SETTINGS_NOT_IN_COMMAND,
@@ -37,6 +39,7 @@ def preview_crawl(
     clock: Clock,
     *,
     detach: bool,
+    estimate: bool = True,
     fetchers: FetcherFactory = aiohttp_fetcher,
 ) -> dict[str, Any]:
     request = plan.new_crawl
@@ -71,7 +74,15 @@ def preview_crawl(
                 {"keys": keys},
             )
         )
-    result = estimate_crawl(plan, clock, fetchers)
+    result = estimate_crawl(plan, clock, fetchers) if estimate else skipped_estimate()
+    if result.network_unavailable:
+        warnings.append(
+            Diagnostic.of(
+                ESTIMATE_UNAVAILABLE,
+                "The preview received no HTTP response for the URL estimate.",
+                "Check network access or use --dry-run --no-estimate to validate offline.",
+            )
+        )
     limit = plan.settings.max_urls
     known = result.known_urls
     if limit is not None and known > limit:

@@ -197,10 +197,10 @@ Seams (docs/testing.md):
   Check both sides of the limit, file redirects, a repeated entry, robots.txt
   and the unchanged listed counts. Check the explanation for a partial estimate
   with a failed file and at the reading limit.
-- [ ] 10.19 [CLI] Drive "Nothing is requested without an estimate": `--no-estimate`.
-- [ ] 10.20 [HTTP] Drive "A dry run without network still validates", with `020`'s DNS resolver hook failing every lookup.
-- [ ] 10.21 [Subprocess] Drive "The command reproduces the config": the round trip.
-- [ ] 10.22 Docs: document the dry run, the estimate (basis, confidence, what it does not count, a null estimate) and the Hand-off command in `docs/crawl-control.md`.
+- [x] 10.19 [CLI] Drive "Nothing is requested without an estimate": `--no-estimate`.
+- [x] 10.20 [HTTP] Drive "A dry run without network still validates", with `020`'s DNS resolver hook failing every lookup.
+- [x] 10.21 [Subprocess] Drive "The command reproduces the config": the round trip.
+- [x] 10.22 Docs: document the dry run, the estimate (basis, confidence, what it does not count, a null estimate) and the Hand-off command in `docs/crawl-control.md`.
 - [ ] 10.23 Review: run the code-review skill on group 10's commits, then refactor with affected checks green.
 
 ## 11. (v0.2) Listing, showing and removing Crawls
