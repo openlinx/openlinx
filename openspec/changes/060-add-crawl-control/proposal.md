@@ -39,6 +39,9 @@ The v0.1 writer ownership slice takes the OS claim before creating a crawl file 
 - **`linx crawl … --dry-run`** with **`--no-estimate`**:
   - It validates exactly like a real Crawl and writes nothing.
   - It prints the resolved config, the equivalent command (argv, POSIX shell and PowerShell forms) and a URL estimate.
+  - Replaying the command preserves explicit overrides, even at their defaults.
+    It warns when a setting must stay in the destination Workspace to preserve
+    the User-Agent sent to Internal and External URLs.
   - The estimate comes from sitemaps, or from the list. It has a stated basis and a confidence, and `urls` may be null.
   - In Sitemap mode, `estimate.urls` counts distinct listed URLs. The warning about
     `--max-urls` also counts sitemap files and their redirects, once per distinct URL.

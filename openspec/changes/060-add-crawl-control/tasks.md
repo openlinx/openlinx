@@ -188,6 +188,7 @@ Seams (docs/testing.md):
 - [x] 10.11 [CLI] Drive "Secrets are placeholders".
 - [x] 10.12 [HTTP] Drive "Sitemaps named in robots.txt are counted": the Follow links estimate over `024`'s sitemap reader and `020`'s `ScopeRules.decide`.
 - [x] 10.13 [HTTP] Drive "Only robots.txt and sitemaps are requested".
+- [ ] 10.13a [HTTP] Verify "External maps keep their own policy and receive no credentials" against both origins' request logs.
 - [x] 10.14 [HTTP] Drive "The Scope filters the count".
 - [x] 10.15 [HTTP] Drive "No sitemap means no estimate": the `/sitemap.xml` fallback.
 - [x] 10.16 [CLI] Drive "A list is counted exactly".
@@ -200,6 +201,8 @@ Seams (docs/testing.md):
 - [x] 10.19 [CLI] Drive "Nothing is requested without an estimate": `--no-estimate`.
 - [x] 10.20 [HTTP] Drive "A dry run without network still validates", with `020`'s DNS resolver hook failing every lookup.
 - [x] 10.21 [Subprocess] Drive "The command reproduces the config": the round trip.
+- [ ] 10.21a [CLI] Drive "Explicit defaults override the Workspace again". Replay the empty Auth and proxy flags along with the explicit concurrency and External request defaults.
+- [ ] 10.21b [HTTP] Drive "The command preserves User-Agent precedence". Check the warning, the request policy and both origins on replay.
 - [x] 10.22 Docs: document the dry run, the estimate (basis, confidence, what it does not count, a null estimate) and the Hand-off command in `docs/crawl-control.md`.
 - [ ] 10.23 Review: run the code-review skill on group 10's commits, then refactor with affected checks green.
 
