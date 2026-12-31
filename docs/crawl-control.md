@@ -102,15 +102,15 @@ file and start a new Crawl.
 - `started_at` is the start of the first run. `completed_at` records when the
   Crawl completed. For a failed Crawl, `error` gives its recorded diagnostic
   when available.
-- `crawl_mode` is `links` for Follow links mode or `list` for [List mode](crawling.md#list-mode).
-  `seed` gives the first Seed,
-  `seed_count` the number of Seeds, and `section_crawl` whether Scope is limited
-  to a site section.
+- `crawl_mode` is `links` for Follow links mode, `list` for [List mode](crawling.md#list-mode)
+  or `sitemap` for [Sitemap mode](crawling.md#sitemap-mode). `seed` gives the first Seed and
+  `seed_count` the number of Seeds. These are `null` and 0 until a sitemap supplies a Seed.
+  `section_crawl` indicates whether Scope is limited to a site section.
 - `urls` gives the discovered, fetched, error, skipped and queued counts.
   `status_classes` groups HTTP responses by class. A fetched 404 counts in
   `fetched` and `4xx`. While running, the counts come from the latest committed
-  heartbeat or the starting snapshot, which includes the queued Seed for a new
-  Crawl. A busy Store can delay the five-second heartbeat. After the run ends,
+  heartbeat or the starting snapshot, which includes the queued Seeds or
+  sitemap files. A busy Store can delay the five-second heartbeat. After the run ends,
   Status counts directly from the Store.
 - `pid` and `detached` describe the last run. `log_file` gives the absolute
   path if a background log exists. `heartbeat_age_s` is null until a heartbeat
@@ -202,10 +202,12 @@ Resume keeps the saved Seeds, Scope and request policy. It continues queued
 URLs, retries recorded errors and URLs skipped because robots.txt was
 unreachable, and fetches robots.txt again for each origin it requests. URLs with
 a recorded response keep their results. Proxy environment variables are read
-again from the resuming process.
+again from the resuming process. In [Sitemap mode](crawling.md#sitemap-mode)
+Resume finishes the saved file queue first. It can start with zero Seeds,
+for example after a Stop while reading the first index.
 
 If Resume reports `secrets_required` (exit 2), start a new Crawl with the
-same Seed. Set the indicated credential in the
+same input (Seed, URL list or sitemaps). Set the indicated credential in the
 [site's own settings file](workspace.md#which-settings-file-applies).
 An explicit `--workspace` or `--workspace-name` can select a local or named
 Workspace for the new Crawl even when the file is a copy. Without either

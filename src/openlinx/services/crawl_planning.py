@@ -76,9 +76,14 @@ _SEED_PROBLEMS: Mapping[InvalidUrlReason, str] = {
 }
 
 
+@dataclass(frozen=True)
+class SitemapFiles:
+    urls: tuple[str, ...]
+
+
 @dataclass(frozen=True, kw_only=True)
 class CrawlRequest:
-    seed: str | ListedSeeds
+    seed: str | ListedSeeds | SitemapFiles
     cwd: Path
     home: Path
     workspace: Path | None
@@ -156,14 +161,22 @@ class RunPlan:
 def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> CrawlPlan:
     """Validation and config resolution, before anything is created; `tables`
     are the built-in ones unless given."""
-    # The call's own input first: the Seed, stripped once the settings are read, and the
-    # flags that conflict.
-    if isinstance(request.seed, ListedSeeds):
-        if not request.seed.seeds:
+    # The first input selects the Workspace before we know its strip_params setting.
+    source = request.seed
+    mode: CrawlMode
+    if isinstance(source, ListedSeeds):
+        mode = "list"
+        if not source.seeds:
             raise OpenLinxError(EMPTY_LIST, "The list contains no valid HTTP or HTTPS URLs.")
-        initial_seed = request.seed.seeds[0].url
+        initial_url = source.seeds[0].url
+    elif isinstance(source, SitemapFiles):
+        mode = "sitemap"
+        if not source.urls:
+            raise TypeError("Sitemap mode requires an input URL.")
+        initial_url = _sitemap_url(source.urls[0], None)
     else:
-        initial_seed = _seed(request.seed, None)
+        mode = "links"
+        initial_url = _seed(source, None)
     if request.crawl_name is not None:
         supplied_name(request.crawl_name, "--crawl-name")
     flags = _with_subdomains(request.flags) if request.subdomains else request.flags
@@ -172,13 +185,13 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
         if request.workspace_name is not None
         else resolve_workspace(cwd=request.cwd, flag=request.workspace, home=request.home)
     )
-    workspace = workspace_for_seed(workspace, initial_seed)
+    workspace = workspace_for_seed(workspace, initial_url)
     if tables is None:
         tables = default_tables()
     settings = load_settings(workspace, tables, flags)
     crawl_settings = settings.table(CrawlSettings)
-    if isinstance(request.seed, ListedSeeds):
-        _check_input_policy("list", crawl_settings.auth, crawl_settings.header)
+    if mode != "links":
+        _check_input_policy(mode, crawl_settings.auth, crawl_settings.header)
         if crawl_settings.scope == "subfolder":
             raise OpenLinxError(OPTION_CONFLICT, "A subfolder Scope needs Follow links mode.")
         if "max_depth" not in crawl_settings.model_fields_set:
@@ -193,22 +206,25 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
         or ("header" in supplied and supplied.get("user_agent") is None)
     )
     strip_params = strip_params_pattern(crawl_settings.strip_params)
-    mode: CrawlMode
-    if isinstance(request.seed, ListedSeeds):
-        mode = "list"
-        seeds = request.seed.distinct(strip_params)
-        warnings = request.seed.warnings
+    warnings: tuple[Diagnostic, ...] = ()
+    files: tuple[NormalizedUrl, ...] = ()
+    if isinstance(source, ListedSeeds):
+        seeds = source.distinct(strip_params)
+        warnings = source.warnings
+    elif isinstance(source, SitemapFiles):
+        files = tuple(dict.fromkeys(_sitemap_url(text, strip_params) for text in source.urls))
+        seeds = ()
     else:
-        mode = "links"
-        seeds = (Seed(request.seed, _seed(request.seed, strip_params)),)
-        warnings = ()
+        seeds = (Seed(source, _seed(source, strip_params)),)
     include = _patterns(crawl_settings.include, "include")
     exclude = _patterns(crawl_settings.exclude, "exclude")
     urls = tuple(seed.url for seed in seeds)
     if mode == "links":
         scope = scope_rules(urls[0], scope=crawl_settings.scope, include=include, exclude=exclude)
     else:
-        scope = input_scope(urls, scope=crawl_settings.scope, include=include, exclude=exclude)
+        scope = input_scope(
+            files or urls, scope=crawl_settings.scope, include=include, exclude=exclude
+        )
     if scope.folder == "/":
         raise _subfolder_is_root(seeds[0].url)
     for seed in seeds:
@@ -220,6 +236,7 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
         workspace=workspace,
         crawl_mode=mode,
         seeds=[seed.given for seed in seeds],
+        sitemap_inputs=files,
         crawl_name=request.crawl_name,
         command_argv=request.command_argv,
         cwd=request.cwd,
@@ -292,6 +309,18 @@ def _fetch_policy(
 def _environment(proxies: ProxyVariables) -> dict[str, dict[str, str]]:
     used = proxies.recorded()
     return {"environment": used} if used else {}
+
+
+def _sitemap_url(text: str, strip_params: re.Pattern[str] | None) -> NormalizedUrl:
+    url = normalize_url(text, strip_params)
+    if isinstance(url, InvalidUrl):
+        raise OpenLinxError(
+            INVALID_URL,
+            "Invalid sitemap URL.",
+            hint="Give --sitemap an absolute HTTP or HTTPS URL without credentials.",
+            details={"reason": url.reason},
+        )
+    return url
 
 
 def _seed(

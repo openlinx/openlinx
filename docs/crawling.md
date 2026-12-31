@@ -61,24 +61,62 @@ standard input. It restores any missing Seed rows in the URL queue, retains
 fetched URLs and checks the same restrictions on saved and supplied credentials
 and custom headers before starting a new run.
 
-### Pending sitemap files
+### Sitemap mode
 
-This checkout can resume a saved Sitemap Crawl that already has Seeds. Starting
-one with `--sitemap` is still in development.
+Start a foreground Crawl with `--sitemap` and an absolute HTTP or HTTPS URL.
+Repeat the option to combine files in one Crawl. Use this mode to check the
+addresses published in your sitemaps even if no Page links to them.
 
-Resume reads the queued files before requesting any listed URL. It follows up
-to three levels of XML indexes, reads XML URL sets and accepts plain text with
-one URL per line. A file can contain gzip data regardless of its name. The
+```sh
+linx crawl --sitemap https://example.org/sitemap.xml
+linx crawl --sitemap https://example.org/products.xml.gz --sitemap https://example.org/news.txt
+```
+
+OpenLinx reads XML URL sets, up to three levels of XML indexes and UTF-8 text
+with one URL per line. It recognises gzip by content. The
 [HTTP body limits](#body-size-and-compression) apply first. If the decoded file
 is itself gzip data, the reader caps its expansion at 100 MiB across all members.
+A file that exceeds this limit produces `sitemap_too_large`. A fetch or parse
+failure produces `sitemap_failed`. Other files can still supply Seeds.
 
-Each file request counts towards [the URL limit](#the-url-limit). The Store
-records a supplied file as `sitemap_input`, a child as `sitemap_index` and a
-redirect target as `redirect`. A file and its entries are recorded together.
-Resume keeps the files already fetched. New listed URLs enter the queue at
-Crawl Depth 0 with `discovered_via = 'xml_sitemap'` and no referring URL.
-All Seed hosts contribute to Scope before the first Page request. The same
-restrictions on Basic Auth and custom headers apply as in [List mode](#list-mode).
+Each distinct [normalised URL](#normalisation) listed for crawling becomes a
+Seed. The first spelling is kept in encounter order, including any fragment.
+OpenLinx reads the files before it requests the listed URLs. The hosts of all
+Seeds contribute to Scope, including those from the last file. The default
+maximum Crawl Depth is 0. As in [List mode](#list-mode), OpenLinx follows
+redirects and checks Resources. Set `crawl.max_depth` in the Workspace or
+use `--max-depth` to follow more Links.
+
+Choose one Crawl Mode. Combining `--sitemap` with a positional Seed or `--list`
+gives `mode_conflict`. Both List and Sitemap modes reject `--scope subfolder`,
+`--detach`, Basic Auth and custom request headers with `option_conflict`.
+OpenLinx checks request identity before it requests even robots.txt or the
+first sitemap. You can set `--user-agent`.
+
+#### File requests, Stop and Resume
+
+Each requested file counts towards [the URL limit](#the-url-limit). For
+example, an index and ten child files take eleven requests before the first
+listed URL. Allow for those files, redirects and Resources in the budget.
+
+```sh
+linx crawl --sitemap https://example.org/index.xml --max-urls 1
+# If the Crawl stopped at the limit, replace the example ID with its crawl_id.
+linx resume --crawl 20261014-101500-k3f9 --max-urls 1000
+```
+
+The Store records each supplied file as `sitemap_input`, a child as
+`sitemap_index` and a redirect target as `redirect`. A file and its entries
+are recorded together. An index cycle cannot queue a fetched file again.
+New listed URLs enter the queue at Crawl Depth 0 with
+`discovered_via = 'xml_sitemap'` and no referring URL.
+
+After [Stop](#stopping-a-crawl) or a URL limit, Resume uses the saved queue
+and keeps fetched files. This works even when the Crawl stopped on an index
+before finding a Seed. The `crawl_started` event counts the Seeds known when
+each run begins. Until a file supplies a Seed, the result and Status report
+`"seed": null` and `"seed_count": 0`. An empty URL set can therefore finish
+as `completed` with zero Seeds and zero Pages.
 
 Check the file [warnings](#warnings) even if the Crawl is `completed` and
 `urls.errors` is 0. For example, a 404 is a response. It can leave a
@@ -91,7 +129,8 @@ cannot establish that all the inputs were read.
 Use `--workspace PATH` or `--workspace-name NAME` to choose where to store the
 Crawl and [which settings file to read](workspace.md#which-settings-file-applies).
 If the [Workspace search](workspace.md#finding-the-workspace) ends at the
-global Workspace, the first valid Seed host selects a named Workspace.
+global Workspace, the first valid Seed host selects a named Workspace. In
+Sitemap mode the host of the first input file selects it before any Seed is known.
 
 ```sh
 linx crawl https://shop.example.com/ --workspace-name shop --crawl-name spring
@@ -121,7 +160,7 @@ Every crawl setting is an option of `linx crawl` and a key of the `[crawl]` tabl
 | `--strip-params <globs>` | `strip_params` | `[]` | Query parameters removed from every URL before it is recorded or requested (see [Stripping query parameters](#stripping-query-parameters)). |
 | `--include <regex>` | `include` | `[]` | When given, an Internal URL that matches no include pattern is checked but not followed; give the option once per pattern. |
 | `--exclude <regex>` | `exclude` | `[]` | A URL that the pattern matches is never requested; give the option once per pattern (see [Include and exclude patterns](#include-and-exclude-patterns)). |
-| `--max-depth <n>` | `max_depth` | unlimited in Follow links mode, 0 in List mode | The deepest Crawl Depth whose URLs are requested, 0 or more. Resources of followed Pages are requested one deeper (see [Crawl Depth](#crawl-depth)). |
+| `--max-depth <n>` | `max_depth` | unlimited in Follow links mode, 0 in List and Sitemap modes | The deepest Crawl Depth whose URLs are requested, 0 or more. Resources of followed Pages are requested one deeper (see [Crawl Depth](#crawl-depth)). |
 | `--max-urls <n>` | `max_urls` | none | The most URL requests the Crawl starts over its whole life, 1 or more (see [The URL limit](#the-url-limit)). |
 | `--network-wait <seconds>` | `network_wait` | `1800` | How long a Crawl that lost the network waits for its Seed to answer before it fails, 0 or more; 0 fails at once (see [The network pause](#the-network-pause)). |
 | `--ignore-robots` | `ignore_robots` | `false` | Request URLs that robots.txt disallows; they are still recorded with `blocked_by_robots_txt` = 1 (see [`--ignore-robots`](#--ignore-robots)). |
@@ -214,7 +253,7 @@ file and match a query over `urls`.
 | `state` | The Crawl State: `completed` when nothing is left `queued`. |
 | `stop_reason` | Why the Crawl ended early, or `null`. |
 | `crawl_mode` | `links` for Follow links mode, `list` for List mode or `sitemap` for Sitemap mode. |
-| `seed` | The first Seed, as given. |
+| `seed` | The first Seed, as given, or `null` when no sitemap has supplied a Seed. |
 | `seed_count` | The number of Seeds. |
 | `section_crawl` | Whether the Scope is one part of a site. |
 | `started_at`, `ended_at` | UTC timestamps, `YYYY-MM-DDTHH:MM:SS.sssZ`. |
@@ -325,7 +364,7 @@ overrides. The Crawl Service takes these steps.
 3. runs as a new Crawl would: it requests only `queued` URLs, so no URL fetched before is requested again, and it runs the post-crawl passes again when it ends
 
 If Resume reports `secrets_required`, follow its Workspace hint and start a
-new Crawl of the same Seed.
+new Crawl with the same input.
 
 For an earlier Follow links file, the Continue result and its `crawl_started` event
 report `links`. The [stored Crawl Mode](schema.md#table-crawl) keeps its original value.
@@ -457,7 +496,8 @@ What normalisation never changes:
 
 In Follow links mode the Seed is the positional URL given to `linx crawl`.
 Without a scheme it gets `https://`. For example, `site.test/shop` becomes
-`https://site.test/shop`. [List mode](#list-mode) requires a scheme on each URL.
+`https://site.test/shop`. [List mode](#list-mode) and [Sitemap mode](#sitemap-mode)
+require a scheme on each URL.
 
 A Seed has a scheme when it starts with a scheme name and `:`, unless a port number follows the `:`:
 
@@ -494,7 +534,8 @@ The Scope decides which URLs a Crawl follows. Every recorded URL is either an In
 
 A URL is internal when its host is a Seed host, whatever its scheme and port.
 For the Seed `http://site.test/`, `https://site.test:8443/x` is internal too.
-[List mode](#list-mode) uses the hosts in the input. Follow links mode uses
+[List mode](#list-mode) and [Sitemap mode](#sitemap-mode) use all the listed
+Seed hosts. Follow links mode uses
 - the Seed's host
 - `www.` followed by the Seed's host, when the Seed's host is a registrable domain (an apex, such as `site.test` or `shop.co.uk`)
 
@@ -574,7 +615,7 @@ http://site.test/news/n        internal, outside the Scope: checked, not followe
 http://site.test/blog/draft-1  skipped: excluded
 ```
 
-An invalid pattern is rejected with `invalid_pattern` (the pattern in `details.pattern`) before any crawl file is created. A Seed outside its own Scope, one that an exclude pattern matches or that no include pattern matches, is rejected with `seed_out_of_scope` before any crawl file is created, since nothing would be crawled.
+An invalid pattern is rejected with `invalid_pattern` (the pattern in `details.pattern`) before any crawl file is created. In Follow links and List modes, a Seed outside its own Scope gives `seed_out_of_scope` before a crawl file is created. This happens when an exclude pattern matches it or no include pattern matches it. Sitemap mode discovers Seeds after the Crawl starts.
 
 **Slow patterns.** Every pattern runs against every URL the Crawl finds, and the URLs come from the site. A pattern with nested quantifiers, such as `(a+)+$`, can take seconds on one long URL. Prefer plain substrings and anchors, such as `/logout$` or `\?sessionid=`.
 
@@ -922,7 +963,9 @@ The Crawl reads Links from every response it parses: an in-Scope 2xx HTML respon
 The schema also reserves `xml_sitemap`, `sitemap_hreflang` and
 `javascript_redirect`. A Crawl in Follow links mode records none of these types.
 
-A URL's `discovered_via` records the Link type or `seed`. Its `found_on_url_id`
+For URLs discovered from Pages, `discovered_via` records the Link type.
+For Seeds it records `seed`, `list` or `xml_sitemap` according to the Crawl Mode.
+For a Link, `found_on_url_id`
 points to the URL whose response supplied the Link. A Page that links to
 the same URL several times records it once. If a followed Link reaches a URL
 after Links that were not followed, the first Page that follows it supplies

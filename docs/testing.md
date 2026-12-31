@@ -154,7 +154,11 @@ and request identity on [start](../tests/cli/test_mode_identity.py) and
 The [sitemap reader tests](../tests/crawl/test_sitemap_input.py) cover XML namespaces,
 plain text and the expansion budget across gzip members. The
 [fixture tests](../tests/fixture_site/test_robots_and_sitemaps.py) verify the bytes
-served for indexes and oversized files. Start with a
+served for indexes and oversized files. The [Sitemap Command tests](../tests/cli/test_sitemap_mode.py)
+start with files alone, including an index that exhausts the URL limit.
+The [Sitemap Scope test](../tests/crawl/test_sitemap_scope.py) reads the recorded hosts
+before either listed Page responds. The [executor tests](../tests/crawl/test_page_executor.py)
+check that an empty sitemap leaves Page preparation idle. Start with a
 [stopped Crawl](../tests/support/input_crawls.py) to check
 [Scope and the shared URL limit](../tests/cli/test_sitemap_resume.py),
 [redirects and index depth](../tests/cli/test_sitemap_redirects.py) and

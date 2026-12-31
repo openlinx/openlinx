@@ -264,7 +264,8 @@ Commands that use a Workspace accept `--workspace <dir>` or
 `--workspace-name <name>`. Supply only one. `linx init` and `linx crawl`
 can create a named Workspace. Other Commands require an existing name.
 With neither flag, the nearest local or named Workspace takes precedence.
-If neither is found, new global Crawls are grouped by Seed host. A global read includes
+If neither is found, new global Crawls are grouped by the first Seed host or,
+in [Sitemap mode](crawling.md#sitemap-mode), the first file host. A global read includes
 the legacy folder and all named sites. [Workspace layout](workspace.md)
 
 Only `linx crawl` takes `--crawl-name <label>`. It replaces the host prefix

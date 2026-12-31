@@ -134,8 +134,9 @@ def resume(
             diagnostic.message,
             hint=(
                 f"Set {key} in {where}. "
-                f"Start a new Crawl from the same Seed with {COMMAND_NAME} crawl <url> "
-                "in that Workspace. Use --workspace when running from elsewhere."
+                f"Start a new Crawl in that Workspace with {COMMAND_NAME} crawl and the "
+                "original input (<url>, --list <file> or --sitemap <url>). "
+                "Use --workspace when running from elsewhere."
             ),
             details=diagnostic.details,
         ) from None

@@ -320,22 +320,25 @@ def test_a_foreground_crawl_records_and_reports_links(
     ) == ("links", "links", "links", "links", "links", [["links"]])
 
 
-def test_crawl_help_names_follow_links_and_list_inputs() -> None:
+def test_crawl_help_names_all_three_modes() -> None:
     help_reply = run_cli("crawl", "--help")
     commands_reply = run_cli("commands")
     assert help_reply.exit_code == 0, help_reply.stderr
     assert commands_reply.exit_code == 0, commands_reply.stderr
     crawl = next(entry for entry in commands_reply.json()["commands"] if entry["name"] == "crawl")
 
-    for mode in ("Follow links", "List mode"):
+    for mode in ("Follow links", "List mode", "Sitemap mode"):
         assert mode in crawl["description"]
         assert mode.encode() in help_reply.stdout
     assert b"--list" in help_reply.stdout
+    assert b"--sitemap" in help_reply.stdout
     assert [(argument["name"], argument["required"]) for argument in crawl["arguments"]] == [
         ("url", False)
     ]
     options = {option["name"]: option for option in crawl["options"]}
     assert (options["--list"]["type"], options["--list"]["required"]) == ("path", False)
+    sitemap = options["--sitemap"]
+    assert (sitemap["type"], sitemap["required"], sitemap["multiple"]) == ("string", False, True)
 
 
 def test_crawl_requires_an_input(temp_workspace: TempWorkspace) -> None:

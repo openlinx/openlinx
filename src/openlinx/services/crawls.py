@@ -64,7 +64,7 @@ def create_crawl_with_admission(
     redacted = redact(request.command_argv, request.config, request.secret_names)
     request = replace(
         request,
-        workspace=workspace_for_seed(request.workspace, request.seeds[0]),
+        workspace=workspace_for_seed(request.workspace, request.first_input),
         command_argv=redacted.command_argv,
         config=redacted.config,
     )

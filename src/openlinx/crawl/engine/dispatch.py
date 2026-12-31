@@ -67,9 +67,10 @@ async def run_crawl(
     request_rate: RequestRate,
     started: float,
     activity: RunActivity,
-) -> None:
-    seed = seeds[0]
-    seed_chain = SeedChain(context.planned_scope, seed, follow_links=context.crawl_mode == "links")
+) -> NormalizedUrl | None:
+    """Return the first actual Seed for failure reporting, including one learned in this run."""
+    seed = next(iter(seeds), None)
+    seed_chain = SeedChain(context.planned_scope, seed if context.crawl_mode == "links" else None)
     if context.crawl_mode == "list":
         await start_pages(context, seed_chain.scope)
     concurrency = context.settings.concurrency
@@ -126,7 +127,7 @@ async def run_crawl(
         candidate = await context.writer.run_async(answered_input)
         if candidate in seeds:
             answered = candidate
-    elif await context.writer.run_async(seed_answered(seed)):
+    elif seed is not None and await context.writer.run_async(seed_answered(seed)):
         answered = seed
     pause = NetworkPause(
         concurrency=concurrency,
@@ -183,7 +184,7 @@ async def run_crawl(
         if context.crawl_mode == "sitemap":
             await _read_sitemaps(run)
             if not _stopping(run):
-                await settle_sitemaps(run, answered)
+                seed = await settle_sitemaps(run, answered)
         while depth is not None and not _stopping(run):
             await _crawl_depth(run, depth, sweep)
             if run.seed_chain.is_open and not _stopping(run):
@@ -250,6 +251,7 @@ async def run_crawl(
     # Only once every outcome is in: a failure among them outranks the stop.
     if limit is not None and context.stop.reason == "max_urls":
         context.warnings.warn(url_limit_reached(context.crawl_file, limit))
+    return seed
 
 
 def _redirect_wait(run: Run, queued: QueuedUrl) -> tuple[float, bool] | None:

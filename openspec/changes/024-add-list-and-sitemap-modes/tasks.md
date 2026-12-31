@@ -46,9 +46,9 @@ the Command and the fixture request log. Keep documentation with the behaviour.
 
 ## 3. List input and conflicting options
 
-- [ ] 3.1 [1] Drive "Two Crawl Modes at once are rejected". Check `mode_conflict`,
+- [x] 3.1 [1] Drive "Two Crawl Modes at once are rejected". Check `mode_conflict`,
   exit 2 and no Crawl.
-- [ ] 3.2 [1] Drive "A subfolder Scope needs Follow links mode". Check `option_conflict`,
+- [x] 3.2 [1] Drive "A subfolder Scope needs Follow links mode". Check `option_conflict`,
   exit 2 and no Crawl.
 - [x] 3.3 [1] Drive "A list without URLs is rejected". Check `empty_list`, exit 2 and no Crawl.
 - [x] 3.4 [4] Drive "Comments, blank lines and duplicates are ignored". Check the two
@@ -59,48 +59,48 @@ the Command and the fixture request log. Keep documentation with the behaviour.
 - [x] 3.7 [4] Drive "A UTF-16 list written by Windows PowerShell is read (Windows)"
   with the BOM and CR LF.
 - [x] 3.8 Document encodings, Windows PowerShell input and diagnostics in `docs/crawling.md`.
-- [ ] 3.9 Review group 3 for Standards and Spec. Recheck CLI option metadata and
+- [x] 3.9 Review group 3 for Standards and Spec. Recheck CLI option metadata and
   refactor with green checks.
-- [ ] 3.10 [1+3] Drive "An input cannot make a request with Basic Auth or custom headers"
+- [x] 3.10 [1+3] Drive "An input cannot make a request with Basic Auth or custom headers"
   before enabling each mode. Cover CLI and Workspace settings, no values in diagnostics,
   no Crawl and no requests, including robots.txt and sitemap files.
 - [x] 3.11 [1+2+3+6] Drive "Resume checks the policy before admitting another run".
   Check saved and supplied credentials and headers, no requests and unchanged run and URL rows.
-- [ ] 3.12 [1+3] Drive "A dedicated User-Agent is allowed". Check the request log for
+- [x] 3.12 [1+3] Drive "A dedicated User-Agent is allowed". Check the request log for
   both modes and rerun the Follow links request identity cases.
 
 ## 4. Sitemap mode
 
-- [ ] 4.1 [1+3+6] Drive "URLs listed in a sitemap become Seeds" with `--sitemap`.
+- [x] 4.1 [1+3+6] Drive "URLs listed in a sitemap become Seeds" with `--sitemap`.
   Verify mode `sitemap`, both ordered Seeds and both fetched `urls` rows with
   depth 0, `xml_sitemap` and NULL. Exercise the mode and subfolder conflicts from group 3.
-- [ ] 4.2 [1+3+6] Drive "A sitemap index with a gzip-compressed sitemap is read".
+- [x] 4.2 [1+3+6] Drive "A sitemap index with a gzip-compressed sitemap is read".
   Check that URLs from both children are fetched.
-- [ ] 4.3 [3+6] Drive "A sitemap file is recorded as a URL". Verify `sitemap_input`
+- [x] 4.3 [3+6] Drive "A sitemap file is recorded as a URL". Verify `sitemap_input`
   and `sitemap_index` on the file rows.
-- [ ] 4.4 [2+3+6] Drive "Scope includes Seeds from the last sitemap". Check request
+- [x] 4.4 [2+3+6] Drive "Scope includes Seeds from the last sitemap". Check request
   order and the saved hosts before releasing the first Seed response.
-- [ ] 4.5 [1+3+6] Drive "Sitemap mode requests only the listed URLs by default".
+- [x] 4.5 [1+3+6] Drive "Sitemap mode requests only the listed URLs by default".
   Check the stored 0, the `max_depth` skip and the absence of a request for `/c`.
-- [ ] 4.6 [1+3+6] Drive "Sitemap mode honours an explicit Workspace depth".
+- [x] 4.6 [1+3+6] Drive "Sitemap mode honours an explicit Workspace depth".
   Check the stored 1 and the fetched URL at Crawl Depth 1.
 - [x] 4.7 [4] Drive "A plain-text sitemap is read". Check both URLs in order.
-- [ ] 4.8 [3] Drive "Index files that list each other are read once". Count requests
+- [x] 4.8 [3] Drive "Index files that list each other are read once". Count requests
   for both indexes and check the three-level nesting limit.
-- [ ] 4.9 [1+3+6] Drive "A failed sitemap is reported and skipped" with repeated
+- [x] 4.9 [1+3+6] Drive "A failed sitemap is reported and skipped" with repeated
   `--sitemap`. Check one `sitemap_failed` warning and the successful sibling's URL.
 - [x] 4.10 [3] For "An oversized compressed sitemap is not expanded", test the
   110 MiB gzip fixture first in `tests/fixture_site/`.
-- [ ] 4.11 [1+3] Drive "An oversized compressed sitemap is not expanded" through
+- [x] 4.11 [1+3] Drive "An oversized compressed sitemap is not expanded" through
   the Command. Check the 100 MiB reader cap and one `sitemap_too_large` warning.
-- [ ] 4.12 Document formats, indexes, depth, limits and warnings in `docs/crawling.md`.
+- [x] 4.12 Document formats, indexes, depth, limits and warnings in `docs/crawling.md`.
 - [ ] 4.13 Review group 4 and the whole change for Standards and Spec. Verify each
   scenario has a named test and refactor with green checks.
-- [ ] 4.14 [1+3+6] Drive "An index reaches the limit before the first Seed". Verify
+- [x] 4.14 [1+3+6] Drive "An index reaches the limit before the first Seed". Verify
   Workspace and filename selection from the first input, startup counts, queued child,
   null first Seed and one request per URL across the limit and Resume.
-- [ ] 4.15 [1+3+6] Drive "Stop while reading the first index" with the foreground
+- [x] 4.15 [1+3+6] Drive "Stop while reading the first index" with the foreground
   barrier. Check the stopped file queue, the same Crawl ID and no repeated GET on Resume.
-- [ ] 4.16 [1+2+3+6] Drive "No file yielded a Seed". Check the completed result and
+- [x] 4.16 [1+2+3+6] Drive "No file yielded a Seed". Check the completed result and
   stored input. Keep rejecting a missing Seed in other modes and a Sitemap Crawl with
   neither a Seed nor an input. Document the empty result and Resume behaviour.

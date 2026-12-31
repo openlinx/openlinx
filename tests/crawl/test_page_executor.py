@@ -12,8 +12,9 @@ from openlinx.crawl.pages.preparation import PageSettings, PreparedPage, prepare
 from openlinx.crawl.urls import NormalizedUrl
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.output.reporter import Collected
+from openlinx.services.crawl_planning import SitemapFiles
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Page, Site
+from tests.fixture_site.routes import Page, Site, Sitemap
 from tests.support.clock import FakeClock
 from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import crawl_row, query
@@ -67,6 +68,20 @@ def test_the_page_executor_starts_once_before_the_seed_and_closes_at_the_end(
         f"prepare {server.url('/a')}",
         "close",
     ]
+
+
+def test_no_file_yielded_a_seed_so_page_preparation_never_starts(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/empty.xml": Sitemap([])}))
+    executor = RecordingExecutor()
+
+    result = crawl_result(SitemapFiles((site.url("/empty.xml"),)), pages=lambda: executor)
+
+    assert result.summary.state == "completed"
+    assert result.summary.seed_count == 0
+    assert [r.path for r in site.requests] == ["/robots.txt", "/empty.xml"]
+    assert executor.events == ["close"]
 
 
 def _failing(message: str) -> Callable[[PassContext], Awaitable[None]]:

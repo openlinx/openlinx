@@ -15,6 +15,7 @@ from openlinx.crawl.fetch.fetcher import Fetcher, FetcherFactory, aiohttp_fetche
 from openlinx.crawl.list_input import ListedSeeds
 from openlinx.crawl.pages.preparation import InProcessExecutor, PageExecutor
 from openlinx.output.reporter import Collected, Reporter
+from openlinx.services.crawl_planning import SitemapFiles
 from openlinx.services.crawling import (
     CrawlOverrides,
     CrawlRequest,
@@ -42,7 +43,7 @@ def crawled(*args: str) -> Path:
 
 
 def crawl_result(
-    seed: str | ListedSeeds,
+    seed: str | ListedSeeds | SitemapFiles,
     hooks: Hooks | None = None,
     *,
     resolver: AbstractResolver | None = None,
@@ -68,14 +69,18 @@ def crawl_result(
     """
     if tables is None:
         tables = default_tables()
+    if isinstance(seed, str):
+        args = [seed]
+    elif isinstance(seed, SitemapFiles):
+        args = [arg for url in seed.urls for arg in ("--sitemap", url)]
+    else:
+        args = ["--list", "-"]
     request = CrawlRequest(
         seed=seed,
         cwd=Path.cwd(),
         home=Path.home(),
         workspace=None,
-        command_argv=["linx", "crawl", seed]
-        if isinstance(seed, str)
-        else ["linx", "crawl", "--list", "-"],
+        command_argv=["linx", "crawl", *args],
         flags={"crawl": crawl},
         secret_flags={},
     )

@@ -17,11 +17,14 @@ class SeedChain:
     External and checked, never followed. No other URL is decided with it, since a chain is
     3xx responses and no Link exists before it ends."""
 
-    def __init__(self, scope: ScopeRules, seed: NormalizedUrl, *, follow_links: bool) -> None:
+    def __init__(self, scope: ScopeRules, seed: NormalizedUrl | None) -> None:
         self.scope = scope
-        self.seed = seed
-        self._provisional = scope.admitting_the_domain_of(seed) if follow_links else scope
-        self.is_open = follow_links
+        self._seed = seed
+        self._provisional = scope.admitting_the_domain_of(seed) if seed is not None else scope
+
+    @property
+    def is_open(self) -> bool:
+        return self._seed is not None
 
     def holds(self, queued: QueuedUrl) -> bool:
         """Whether `queued` is a URL of the open chain: a chain is 3xx responses at depth 0."""
@@ -31,11 +34,13 @@ class SeedChain:
         rules = self._provisional if self.is_open and in_chain else self.scope
         return rules.decide(url)
 
-    def end(self) -> None:
+    def end(self) -> NormalizedUrl:
         """Closes the chain, once: a second end is a bug."""
-        if not self.is_open:
-            raise RuntimeError(f"the Seed's Redirect Chain of {self.seed} is already closed")
-        self.is_open = False
+        seed = self._seed
+        if seed is None:
+            raise RuntimeError("The Seed's Redirect Chain is already closed.")
+        self._seed = None
+        return seed
 
     def settle(
         self, chain: SeedChainUrls, *, responded: bool
@@ -61,13 +66,11 @@ async def end_seed_chain(context: CrawlContext, chain: SeedChain, *, responded: 
     triggers: the chain's last response, before its own Page is prepared; a URL of the chain
     decided without a response; and, after depth 0, a chain that no URL decided."""
     # Before any await, so no second trigger can pass while this one reads the store.
-    chain.end()
-    urls = await context.writer.run_async(
-        seed_chain_urls(chain.seed, context.settings.max_redirects)
-    )
+    seed = chain.end()
+    urls = await context.writer.run_async(seed_chain_urls(seed, context.settings.max_redirects))
     final_url = urls[-1][1]
     if chain.scope.is_out_of_scope(final_url):
-        context.warnings.warn(seed_redirected_out_of_scope(chain.seed, final_url))
+        context.warnings.warn(seed_redirected_out_of_scope(seed, final_url))
     widened, decisions = chain.settle(urls, responded=responded)
     await context.writer.run_async(
         settle_seed_chain(

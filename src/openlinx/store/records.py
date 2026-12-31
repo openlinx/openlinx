@@ -271,12 +271,17 @@ class NewCrawl:
     section_crawl: bool
     settings_file: Path | None = None
     crawl_name: str | None = None
+    sitemap_inputs: tuple[NormalizedUrl, ...] = ()
+
+    @property
+    def first_input(self) -> str:
+        return self.sitemap_inputs[0] if self.sitemap_inputs else self.seeds[0]
 
     @property
     def file_label(self) -> str:
         if self.crawl_name is not None:
             return supplied_name(self.crawl_name, "--crawl-name")
-        return seed_label(self.seeds[0])
+        return seed_label(self.first_input)
 
 
 @dataclass(frozen=True)
@@ -455,6 +460,7 @@ class RecordedCrawl:
     scope: RecordedScope
     seeds: tuple[str, ...]
     warnings: tuple[Diagnostic, ...]
+    first_sitemap: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -466,7 +472,7 @@ class CrawlSummary:
     crawl_mode: CrawlMode
     section_crawl: bool
     started_at: str
-    seed: str
+    seed: str | None
     seed_count: int
 
 

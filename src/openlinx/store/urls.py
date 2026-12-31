@@ -309,16 +309,16 @@ def record_seed(
     return record_seeds((seed,))
 
 
-def record_seeds(seeds: Sequence[NewUrl]) -> Callable[[Connection], int]:
-    """Queue missing Seeds in order in the admission transaction. Return the first ID."""
-    if not seeds:
-        raise RuntimeError("A Crawl needs at least one Seed.")
+def record_seeds(inputs: Sequence[NewUrl]) -> Callable[[Connection], int]:
+    """Queue missing Seeds or input files in order on admission. Return the first ID."""
+    if not inputs:
+        raise RuntimeError("Admission requires a Seed or a sitemap file.")
 
     def unit(connection: Connection) -> int:
-        for batch in batched(seeds, 500):
+        for batch in batched(inputs, 500):
             rows = [_new_row(seed, None) | {"crawl_depth": 0} for seed in batch]
             insert_urls(connection, _INSERT_URL, rows)
-        url_id: int = connection.execute(_URL_ID, {"url": seeds[0].url}).scalar_one()
+        url_id: int = connection.execute(_URL_ID, {"url": inputs[0].url}).scalar_one()
         return url_id
 
     return unit

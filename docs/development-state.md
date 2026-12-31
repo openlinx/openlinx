@@ -217,13 +217,13 @@ of URLs with the development CLI, run `uv run linx crawl --list urls.txt`.
 The Crawl stores the ordered Seeds. After Stop, `uv run linx resume --crawl <id>`
 uses the saved queue even if the input file has gone.
 
-[Sitemap mode](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md#4-sitemap-mode)
-is in progress. The reader accepts XML, indexes, gzip and plain text. The
-[Resume tests](../tests/cli/test_sitemap_resume.py) start with a saved Crawl containing
-a Seed and [pending sitemap files](crawling.md#pending-sitemap-files). The CLI does
-not yet expose `--sitemap`. The remaining work includes starting a Crawl with just the
-sitemap files and resuming after an index reaches the URL limit before any listed
-Seed is known.
+[Sitemap mode](crawling.md#sitemap-mode) starts with
+`uv run linx crawl --sitemap https://example.org/sitemap.xml`. Repeat `--sitemap`
+for more files. The [Command tests](../tests/cli/test_sitemap_mode.py) cover
+XML, indexes, gzip, empty inputs and Resume after the URL limit is reached
+before the first Seed. [Resume tests](../tests/cli/test_sitemap_resume.py)
+also cover earlier Seeds and pending files. Both new modes run in the
+foreground. See the [024 checklist](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
 
 ## Historical checkpoints
 
@@ -323,7 +323,7 @@ contains 24 requirements and 140 scenarios.
 
 | Change | Status at this checkpoint |
 |---|---|
-| [024 Crawl Modes](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md) | List (`--list`) and Sitemap (`--sitemap`) are v0.2 drafts. In v0.1, `linx crawl <url>` runs a foreground Crawl in Follow links mode from one URL Seed. |
+| [024 Crawl Modes](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md) | The development CLI adds foreground List and Sitemap modes. RC1 starts a Crawl in Follow links mode from one URL Seed. |
 | [026 parse pool](../openspec/changes/026-add-parse-pool/tasks.md) | Page preparation runs in-process. Integrate the pool and qualify bounded shutdown and the 10k HTTP fixture for v0.1. The 500k-URL baseline and pool sweep follow publication. |
 | [030 Page data](../openspec/changes/030-add-page-data/tasks.md) | Page data used by the 42 Rules is in main. Task 6.14 covers meta refresh at this checkpoint. The Links layout and writer-capacity benchmarks and whole-change review remain open. |
 | [040 Rules](../openspec/changes/archive/2026-11-28-040-add-rules/tasks.md) | The 42 Rules, their settings, catalogue Commands, saved and live Issue readers, and Health Score are in main. All 122 tasks are complete and the change is archived. |

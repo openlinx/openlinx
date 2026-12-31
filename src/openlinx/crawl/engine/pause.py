@@ -170,9 +170,16 @@ class NetworkPause:
         self, seeds: Sequence[NormalizedUrl], answered_seed: NormalizedUrl | None
     ) -> None:
         """Set the probe and initial origins before dispatch, once the Seeds are known."""
-        self._seed = answered_seed or seeds[0]
+        self._probe_seed = answered_seed or next(iter(seeds), None)
         # A dead origin says nothing about the others. Try each before the initial pause.
         self._untried = None if answered_seed else {url_origin(seed) for seed in seeds}
+
+    @property
+    def _seed(self) -> NormalizedUrl:
+        # A sitemap file failure is a warning. Only Page traffic can open a pause.
+        if self._probe_seed is None:
+            raise RuntimeError("A network pause needs a Seed to probe.")
+        return self._probe_seed
 
     @property
     def paused(self) -> bool:
@@ -190,7 +197,7 @@ class NetworkPause:
             self._recorded.clear()
             # A different Seed may work even when the first one's origin is down.
             if queued.discovered_via in {"list", "xml_sitemap"}:
-                self._seed = queued.url
+                self._probe_seed = queued.url
         self._untried = None
 
     def attempts_of(

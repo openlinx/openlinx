@@ -149,7 +149,10 @@ def _check_resume(
     if recorded.state == "completed":
         argv = (COMMAND_NAME, *recorded.command_argv[1:])
         if len(argv) == 1:
-            argv = (COMMAND_NAME, "crawl", recorded.seeds[0])
+            if recorded.first_sitemap is not None:
+                argv = (COMMAND_NAME, "crawl", "--sitemap", recorded.first_sitemap)
+            else:
+                argv = (COMMAND_NAME, "crawl", recorded.seeds[0])
         raise OpenLinxError(
             CRAWL_COMPLETED,
             f"Crawl {selected.id} is already completed.",

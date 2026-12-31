@@ -67,7 +67,8 @@ and detached Crawls from a single URL Seed in Follow links mode.
 The table distinguishes implementation from acceptance. See the
 [release checklist](docs/releasing.md)
 for how to pin the source and verify the build. The [development checkout](docs/development-state.md#current-crawl-work-after-pr-103)
-adds foreground List mode. Sitemap mode is in progress.
+adds foreground [List mode](docs/crawling.md#list-mode) and
+[Sitemap mode](docs/crawling.md#sitemap-mode).
 
 | # | Change | Capabilities (specs) | Commands | Status |
 |---|---|---|---|---|
@@ -226,7 +227,7 @@ If a change needs something another change owns, it depends on that change inste
   - **(v0.2)** Bot-challenge detection, with the hostile-site work: a bot-protection or WAF challenge page, recognised by the headers, cookies and body markers of the common CDNs and WAFs, marks its URL `blocked`, never a Page with a missing title or H1. It detects and classifies; it never evades.
   - **(v0.2)** With that detection, an External URL that answers 403 or a challenge is checked again with a browser-like request before it counts as broken. External URLs are already checked with GET, never HEAD.
   - **(v0.2)** Web Bot Auth, opt-in: requests are signed per RFC 9421 (Ed25519, with the public key served from a key directory), so a site owner behind a bot gatekeeper can verify the crawler and allow it. With no key configured, requests go out unsigned.
-- **024-add-list-and-sitemap-modes** (v0.2, draft):
+- **024-add-list-and-sitemap-modes** (v0.2, development checkout):
   - List mode (`--list <file|->`) and Sitemap mode (`--sitemap <url>`, repeatable, with index files and gzip).
   - `mode_conflict` when two Crawl Modes are given.
 - **026-add-parse-pool** (v0.1: the pool and its benchmark):
@@ -359,7 +360,7 @@ If a change needs something another change owns, it depends on that change inste
 - 022 (v0.1):
   - The request timeout covers the body read. Fixture routes: a stalled body, a body that trickles forever, and a 503 whose body stalls.
   - A `Location` that is not http(s) is refused.
-- 024: sitemap URLs are taken round-robin across child sitemaps, capped relative to `--max-urls`, within a total time budget. A walk cut short is `truncated` ("unknown", not "missing"). `Sitemap:` lines that are not http(s) are ignored.
+- 024 uses [the saved queue](docs/crawling.md#file-requests-stop-and-resume) for explicitly supplied sitemaps. File requests share the Crawl's URL limit. Resume continues from the same queue. Round-robin sampling and automatic discovery from robots.txt remain possible future work.
 - 026 (weighed 2026-10-14, at its re-grounding: adopted in its design D6): a seeded synthetic site (deterministic, an injected Issue mix with recorded counts, a latency option, and a direct writer into the crawl store) for the 500k-URL benchmark and Rule performance. Benchmark method: interleave runs and take the minimum, use a fresh store per stage, prefer counts to wall time, and keep retracted rows.
 - 080: `skill install --project` and `--dry-run`, detecting files the user edited, and atomic writes.
 - 110: a small `--fail-on` grammar (`score<90`, `severity>=error`, `errors>0`). Exit 2 for a tripped gate, with the result printed first.
@@ -372,7 +373,7 @@ These changes use the same Crawl Service and saved Crawl files as Follow links m
 
 | # | Change | Capabilities (specs) | Commands | Status |
 |---|---|---|---|---|
-| 024 | `024-add-list-and-sitemap-modes` | `crawl-modes` | `crawl --list`, `crawl --sitemap` | [List mode implemented, Sitemap in progress](openspec/changes/024-add-list-and-sitemap-modes/tasks.md). RC1 accepts one Seed in Follow links mode. |
+| 024 | `024-add-list-and-sitemap-modes` | `crawl-modes` | `crawl --list`, `crawl --sitemap` | [Both foreground modes in development](openspec/changes/024-add-list-and-sitemap-modes/tasks.md). RC1 accepts one Seed in Follow links mode. |
 | 060 | `060-add-crawl-control` | `crawl-control` | `resume` credential overrides, `crawl --dry-run`, `crawls`, detached List mode | planned, rest after v0.1 |
 | 070 | `070-add-html-report` | `reporting` | `report`, `report brief` | planned |
 | 110 | `110-add-ci-gate` | decided when it is drafted | `diff A B`, `--fail-on`; a GitHub Action | planned, not drafted yet |

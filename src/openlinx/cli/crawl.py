@@ -112,6 +112,14 @@ def crawl(
             show_default=False,
         ),
     ] = None,
+    sitemap: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--sitemap",
+            help="Start a Sitemap Crawl from an HTTP or HTTPS sitemap URL. Repeat for more files.",
+            show_default=False,
+        ),
+    ] = None,
     concurrency: Annotated[
         int,
         typer.Option(
@@ -342,15 +350,18 @@ def crawl(
     workspace_name: WorkspaceNameOpt = None,
     output_format: FormatOpt = Format.JSON,
 ) -> dict[str, Any] | Outcome:
-    """Crawl from a Seed in Follow links mode or from a URL list in List mode.
+    """Crawl from a Seed, a URL list or one or more sitemaps.
 
-    Follows Links from the Seed within the Scope and records each URL in a new crawl file
-    of the Workspace. Foreground progress goes to stderr, and the result goes to stdout.
+    Follow links mode starts from a single Seed.
+
+    List mode and Sitemap mode run in the foreground and default to a maximum Crawl
+    Depth of 0. Progress goes to stderr and the result goes to stdout.
     """
     # Imported here: the crawler stays off the CLI's startup path.
     from msgspec import to_builtins
 
     from openlinx.crawl.list_input import ListedSeeds, read_list
+    from openlinx.services.crawl_planning import SitemapFiles
     from openlinx.services.crawling import CrawlRequest, plan_crawl, start_crawl
     from openlinx.services.detach import detach_new_crawl, verify_reservation
     from openlinx.services.hooks import default_hooks, in_process_page_executor
@@ -358,22 +369,24 @@ def crawl(
     invocation: Invocation = ctx.obj
     command_argv = (invocation.command, *invocation.argv)
     arities = option_arities(ctx.command)
-    source: str | ListedSeeds
+    source: str | ListedSeeds | SitemapFiles
+    if sum((url is not None, list_file is not None, bool(sitemap))) > 1:
+        raise OpenLinxError(MODE_CONFLICT, "Choose one input: a Seed URL, --list or --sitemap.")
+    if (list_file is not None or sitemap) and (detach or invocation.background is not None):
+        raise OpenLinxError(OPTION_CONFLICT, "List and Sitemap modes require a foreground Crawl.")
     if list_file is not None:
-        if url is not None:
-            raise OpenLinxError(MODE_CONFLICT, "Give either a Seed URL or --list.")
-        if detach or invocation.background is not None:
-            raise OpenLinxError(OPTION_CONFLICT, "--list requires a foreground Crawl.")
         _check_list_option(invocation.argv, arities)
         source = read_list(_read_list(list_file))
         if not source.seeds:
             # There will be no Crawl to report or persist its input warnings.
             for warning in source.warnings:
                 invocation.reporter.warn(warning)
+    elif sitemap:
+        source = SitemapFiles(tuple(sitemap))
     elif url is not None:
         source = url
     else:
-        raise OpenLinxError(USAGE_ERROR, "Give a Seed URL or use --list.")
+        raise OpenLinxError(USAGE_ERROR, "Give a Seed URL or use --list or --sitemap.")
     request = CrawlRequest(
         seed=source,
         crawl_name=crawl_name,

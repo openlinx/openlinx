@@ -1,5 +1,7 @@
 """Check sitemap failures and keep file responses out of Page analysis."""
 
+from pathlib import Path
+
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import (
     Bytes,
@@ -14,6 +16,38 @@ from tests.support.crawls import query
 from tests.support.input_crawls import pending_sitemaps
 from tests.support.network import closed_port
 from tests.support.workspace import TempWorkspace
+
+
+def test_a_failed_sitemap_is_reported_and_skipped(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site({"/missing.xml": Status(404), "/sitemap.xml": Sitemap(["/a"]), "/a": Page(body="A")})
+    )
+    missing = site.url("/missing.xml")
+    sibling = site.url("/sitemap.xml")
+
+    done = run_cli("crawl", "--sitemap", missing, "--sitemap", sibling)
+
+    assert done.exit_code == 0, done.stderr
+    result = done.json()
+    assert (result["state"], result["seed"], result["seed_count"]) == (
+        "completed",
+        site.url("/a"),
+        1,
+    )
+    assert [(w["code"], w["details"]["url"]) for w in result["warnings"]] == [
+        ("sitemap_failed", missing)
+    ]
+    assert query(
+        Path(result["crawl_file"]),
+        "SELECT url, discovered_via, fetch_state, status_code FROM urls ORDER BY id",
+    ) == [
+        (missing, "sitemap_input", "fetched", 404),
+        (sibling, "sitemap_input", "fetched", 200),
+        (site.url("/a"), "xml_sitemap", "fetched", 200),
+    ]
+    assert [r.path for r in site.requests] == ["/robots.txt", "/missing.xml", "/sitemap.xml", "/a"]
 
 
 def test_failed_files_leave_their_sibling_available(
@@ -55,6 +89,23 @@ def test_failed_files_leave_their_sibling_available(
         (site.url("/b"),),
     ]
     assert [r.path for r in site.requests].count("/b") == 1
+
+
+def test_an_oversized_compressed_sitemap_stops_at_the_expansion_limit(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/bomb.xml.gz": oversized_sitemap()}))
+    url = site.url("/bomb.xml.gz")
+
+    done = run_cli("crawl", "--sitemap", url)
+
+    assert done.exit_code == 0, done.stderr
+    result = done.json()
+    assert (result["state"], result["seed_count"], result["pages"]) == ("completed", 0, 0)
+    assert [(w["code"], w["details"]["url"]) for w in result["warnings"]] == [
+        ("sitemap_too_large", url)
+    ]
+    assert [r.path for r in site.requests] == ["/robots.txt", "/bomb.xml.gz"]
 
 
 def test_an_oversized_sitemap_does_not_replace_the_seeds_already_found(
@@ -179,4 +230,29 @@ def test_sitemap_bodies_are_never_passed_to_html_extraction(
     assert query(crawl.path, "SELECT address FROM pages ORDER BY address") == [
         (site.url("/a"),),
         (site.url("/b"),),
+    ]
+
+
+def test_the_first_listed_seed_can_fail_without_an_http_response(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    seed = f"http://127.0.0.1:{closed_port()}/dead"
+    site = fixture_site(Site({"/map.txt": Bytes(seed.encode(), content_type="text/plain")}))
+
+    failed = run_cli(
+        "crawl", "--sitemap", site.url("/map.txt"), "--network-wait", "0", "--retries", "0"
+    )
+
+    assert failed.exit_code == 8, failed.stderr
+    result = failed.json()
+    assert (result["state"], result["stop_reason"], result["seed"]) == (
+        "failed",
+        "seed_unreachable",
+        seed,
+    )
+    [error] = failed.errors()
+    assert (error["code"], error["details"]["seed"]) == ("seed_unreachable", seed)
+    assert query(Path(result["crawl_file"]), "SELECT url, fetch_state FROM urls ORDER BY id") == [
+        (site.url("/map.txt"), "fetched"),
+        (seed, "error"),
     ]

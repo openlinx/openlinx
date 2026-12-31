@@ -2,7 +2,8 @@
 
 A Workspace keeps Crawls and settings together. You can start a Crawl without
 running `linx init`. Outside a local or named Workspace, OpenLinx groups new
-Crawls by the host of the first Seed.
+Crawls by the host of the first Seed or, in [Sitemap mode](crawling.md#sitemap-mode),
+the first sitemap file.
 
 ## Layout
 
@@ -47,6 +48,8 @@ choosing the [journal mode](crawl-store.md#the-journal-mode).
 
 For a **new Crawl**, a global choice selects a named Workspace from the first
 Seed's [host label](crawl-store.md#crawl-files) before loading settings.
+In Sitemap mode the first `--sitemap` URL supplies this label, even if the
+file redirects or lists Pages on other hosts.
 A local or named Workspace keeps all its Crawls together, even across hosts.
 For an **existing Crawl**, a global choice searches across sites. See
 [Selecting a Crawl](crawl-store.md#selecting-a-crawl) for the search by id or `latest`.

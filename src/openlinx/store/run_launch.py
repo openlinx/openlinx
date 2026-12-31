@@ -37,7 +37,7 @@ _ADMITTED = (
 def reserve_crawl_log(
     request: NewCrawl, at: datetime, choice: Choice
 ) -> Iterator[tuple[CrawlFile, Path, BinaryIO]]:
-    workspace = workspace_for_seed(request.workspace, request.seeds[0])
+    workspace = workspace_for_seed(request.workspace, request.first_input)
     label = request.file_label
     create_data_folder(workspace)
     while True:

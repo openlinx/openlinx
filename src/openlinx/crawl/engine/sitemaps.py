@@ -111,10 +111,13 @@ def _settled(
     return tuple(listed), scope, changes
 
 
-async def settle_sitemaps(run: Run, answered: NormalizedUrl | None) -> None:
+async def settle_sitemaps(run: Run, answered: NormalizedUrl | None) -> NormalizedUrl | None:
     """Publish one Scope for the completed set, including files read by previous runs."""
     context = run.context
     spellings, inputs = await context.writer.run_async(sitemap_inputs)
+    if not spellings:
+        # Leave the input Scope intact. There are no Pages to prepare.
+        return None
     with context.clock.off_loop():
         listed, scope, changes = await asyncio.to_thread(
             _settled, spellings, inputs, context.planned_scope, context.strip_params
@@ -123,3 +126,4 @@ async def settle_sitemaps(run: Run, answered: NormalizedUrl | None) -> None:
     run.seed_chain.scope = scope
     await context.writer.run_async(record_sitemap_scope(scope.to_json(), changes), commit=True)
     await start_pages(context, scope)
+    return listed[0]

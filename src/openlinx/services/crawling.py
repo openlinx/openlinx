@@ -22,6 +22,7 @@ from openlinx.crawl.fetch.fetcher import FetcherFactory, aiohttp_fetcher
 from openlinx.crawl.fetch.politeness import RequestLimits
 from openlinx.crawl.fetch.requester import RequestRate
 from openlinx.crawl.pages.preparation import PageExecutor
+from openlinx.crawl.urls import NormalizedUrl
 from openlinx.output.diagnostics import Diagnostic, OpenLinxError
 from openlinx.output.events import timestamp_text
 from openlinx.output.reporter import Reporter
@@ -125,16 +126,18 @@ class CrawlResult:
         }
 
 
-def _seed_urls(plan: RunPlan) -> tuple[NewUrl, ...]:
+def _input_urls(
+    plan: RunPlan, sitemap_inputs: tuple[NormalizedUrl, ...] = ()
+) -> tuple[NewUrl, ...]:
     via: DiscoveredVia = "seed"
     if plan.crawl_mode == "list":
         via = "list"
     elif plan.crawl_mode == "sitemap":
-        via = "xml_sitemap"
-    seeds = []
-    for url in plan.seeds:
+        via = "sitemap_input" if sitemap_inputs else "xml_sitemap"
+    inputs = []
+    for url in sitemap_inputs or plan.seeds:
         decision = plan.scope.decide(url)
-        seeds.append(
+        inputs.append(
             NewUrl(
                 url=url,
                 discovered_via=via,
@@ -142,7 +145,7 @@ def _seed_urls(plan: RunPlan) -> tuple[NewUrl, ...]:
                 in_scope=decision.in_scope,
             )
         )
-    return tuple(seeds)
+    return tuple(inputs)
 
 
 def start_crawl(
@@ -166,7 +169,7 @@ def start_crawl(
     log = WarningLog(reporter)
     planned = new_run_plan(plan)
     started = clock.monotonic()
-    write_seed = record_seeds(_seed_urls(planned))
+    write_seed = record_seeds(_input_urls(planned, plan.new_crawl.sitemap_inputs))
     with create_crawl_with_admission(
         plan.new_crawl, clock, seed=write_seed, chosen_id=chosen_id, reserved_at=reserved_at
     ) as (
@@ -344,7 +347,7 @@ async def _crawl_and_end(crawl: _Crawl) -> _End:
                     run_pid=os.getpid() if crawl.stop_after is not None else None,
                     launch=crawl.launch,
                     stop_after=crawl.stop_after,
-                    seed=record_seeds(_seed_urls(crawl.plan)),
+                    seed=record_seeds(_input_urls(crawl.plan)) if crawl.plan.seeds else None,
                 ),
                 commit=True,
             )
@@ -376,14 +379,15 @@ async def _crawl_through_end(
     activity: RunActivity,
     finish_checks: Callable[[], Awaitable[None]] | None = None,
 ) -> _End:
-    await run_crawl(context, crawl.plan.seeds, counters, rate, crawl.started, activity)
+    seed = await run_crawl(context, crawl.plan.seeds, counters, rate, crawl.started, activity)
     stop = context.stop
     reason = stop.close()
     if reason == "write_failed":
         raise _WriteFailed(stop.cause)
     if reason is not None and reason in NETWORK_FAILURES:
-        plan = crawl.plan
-        failure = NETWORK_FAILURES[reason](plan.seeds[0], plan.settings, crawl.crawl_file)
+        if seed is None:
+            raise RuntimeError("A network failure requires a Seed.")
+        failure = NETWORK_FAILURES[reason](seed, crawl.plan.settings, crawl.crawl_file)
         return await _end(
             crawl, context.writer, "failed", reason, finish_checks=finish_checks, failure=failure
         )

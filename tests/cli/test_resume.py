@@ -14,7 +14,16 @@ import pytest
 
 from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Answer, Page, Responses, Robots, Site, Sitemap, Status
+from tests.fixture_site.routes import (
+    Answer,
+    Page,
+    Responses,
+    Robots,
+    Site,
+    Sitemap,
+    SitemapIndex,
+    Status,
+)
 from tests.fixture_site.server import ServerHandle
 from tests.support.cli import (
     CRAWL_PROCESS_TIMEOUT,
@@ -162,6 +171,48 @@ def test_a_stopped_list_crawl_resumes_without_its_list_file(
     assert query(file, seeds) == [(1, a), (2, b), (3, c)]
     assert query(file, states) == [(a, "fetched"), (b, "fetched"), (c, "fetched")]
     assert seed_requests() == ["/a", "/b", "/c"]
+
+
+@pytest.mark.slow
+def test_stop_while_reading_the_first_index(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/index": SitemapIndex(["/child"], after="/release"),
+                "/child": Sitemap(["/a"]),
+                "/a": Page(body="A"),
+                "/ready": Page(body="ready", after="/index"),
+                "/release": Page(body="ready"),
+            }
+        )
+    )
+    rows = "SELECT url, discovered_via, fetch_state FROM urls ORDER BY id"
+
+    def check_inputs(file: Path) -> None:
+        assert query(file, "SELECT url FROM seeds") == []
+        assert query(file, rows) == [(site.url("/index"), "sitemap_input", "queued")]
+
+    crawl_id, file = _stop_at_barrier(
+        site, 0, "crawl", "--sitemap", site.url("/index"), on_started=check_inputs
+    )
+
+    assert query(file, "SELECT url FROM seeds") == []
+    assert query(file, rows) == [
+        (site.url("/index"), "sitemap_input", "fetched"),
+        (site.url("/child"), "sitemap_index", "queued"),
+    ]
+    assert [r.path for r in site.requests if r.path in {"/child", "/a"}] == []
+
+    resumed = run_cli_process("resume", "--crawl", crawl_id, timeout=CRAWL_PROCESS_TIMEOUT)
+
+    assert resumed.exit_code == 0, resumed.stderr
+    result = resumed.json()
+    assert (result["crawl_id"], result["run"], result["state"]) == (crawl_id, 2, "completed")
+    assert query(file, "SELECT position, url FROM seeds") == [(1, site.url("/a"))]
+    paths = [r.path for r in site.requests if r.path not in {"/robots.txt", "/ready", "/release"}]
+    assert paths == ["/index", "/child", "/a"]
 
 
 @pytest.mark.slow

@@ -60,6 +60,7 @@ from openlinx.store.schema import (
     metadata,
     rules,
     seeds,
+    urls,
 )
 from openlinx.store.transitions import check_transition
 from openlinx.store.urls import reclassify_urls, requeue_for_a_continue, seed_spellings, url_counts
@@ -151,6 +152,9 @@ _SUMMARY = select(
     crawl.c.started_at,
 )
 _FIRST_SEED = select(seeds.c.url).order_by(seeds.c.position).limit(1)
+_FIRST_SITEMAP = (
+    select(urls.c.url).where(urls.c.discovered_via == "sitemap_input").order_by(urls.c.id).limit(1)
+)
 _SEED_COUNT = select(func.count()).select_from(seeds)
 _ARGV = Decoder(tuple[str, ...])
 _SCOPE = Decoder(RecordedScope)
@@ -273,8 +277,10 @@ def read_recorded(path: Path, *, selected: CrawlFile | None = None) -> RecordedC
             check_crawl_id(selected.path, selected.id, row.id)
         check_rule_schema(connection, path)
         _check_health_columns(connection, path)
-        urls = seed_spellings(connection)
-        if not urls:
+        mode = decode_crawl_mode(row.crawl_mode)
+        spellings = seed_spellings(connection)
+        sitemap = connection.scalar(_FIRST_SITEMAP) if mode == "sitemap" else None
+        if not spellings and sitemap is None:
             raise OpenLinxError(
                 CRAWL_FILE_INVALID,
                 f"The crawl file {path} has no recorded Seeds.",
@@ -291,11 +297,12 @@ def read_recorded(path: Path, *, selected: CrawlFile | None = None) -> RecordedC
         return RecordedCrawl(
             state=row.state,
             command_argv=_read_crawl_value(row.command_argv, _ARGV.decode, path, "command_argv"),
-            crawl_mode=decode_crawl_mode(row.crawl_mode),
+            crawl_mode=mode,
             config=config,
             rule_queries=recorded_queries(connection, config),
             scope=_read_crawl_value(row.scope, recorded_scope, path, "scope"),
-            seeds=urls,
+            seeds=spellings,
+            first_sitemap=sitemap,
             warnings=_read_crawl_value(row.warnings, decode_recorded_warnings, path, "warnings"),
         )
 
@@ -530,13 +537,17 @@ def crawl_summary() -> Callable[[Connection], CrawlSummary]:
 
     def unit(connection: Connection) -> CrawlSummary:
         row = connection.execute(_SUMMARY).one()
+        mode = decode_crawl_mode(row.crawl_mode)
+        first = connection.scalar(_FIRST_SEED)
+        if first is None and (mode != "sitemap" or connection.scalar(_FIRST_SITEMAP) is None):
+            raise ValueError("The Crawl has no Seed or sitemap input.")
         return CrawlSummary(
             state=row.state,
             stop_reason=row.stop_reason,
-            crawl_mode=decode_crawl_mode(row.crawl_mode),
+            crawl_mode=mode,
             section_crawl=bool(row.section_crawl),
             started_at=row.started_at,
-            seed=connection.execute(_FIRST_SEED).scalar_one(),
+            seed=first,
             seed_count=connection.execute(_SEED_COUNT).scalar_one(),
         )
 
@@ -671,13 +682,14 @@ def _write_new_file(
                 platform=platform.platform(),
             )
         )
-        connection.execute(
-            insert(seeds),
-            [
-                {"position": position, "url": url}
-                for position, url in enumerate(request.seeds, start=1)
-            ],
-        )
+        if request.seeds:
+            connection.execute(
+                insert(seeds),
+                [
+                    {"position": position, "url": url}
+                    for position, url in enumerate(request.seeds, start=1)
+                ],
+            )
         if seed is not None:
             seed(connection)
         counts = url_counts()(connection)
