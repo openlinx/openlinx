@@ -39,6 +39,9 @@ With the default settings, OpenLinx behaves as follows.
 - It retries up to twice after a timeout, a connection refusal or other
   connection error, or a 5xx or 429 response.
 - A valid `Retry-After` delays new requests to that host by up to 120 seconds.
+  When a redirect leads to a new request, the same wait applies to that
+  request even on another host. This includes redirects while fetching
+  `robots.txt`. A URL already in the queue keeps its turn.
   A 429 without a valid `Retry-After` pauses them for 10 seconds.
 - If the site stops responding, the Crawl can pause and probe its starting
   URL. Probes are scheduled 5, 10, 20 and 40 seconds into the pause,

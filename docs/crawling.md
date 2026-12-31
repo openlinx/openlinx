@@ -630,8 +630,9 @@ The `response_headers` table keeps the headers of each URL whose last attempt go
   `/old` responds at second 2 with a 302 to a new URL and `Retry-After: 7`, the target
   can start at second 9 at the earliest. The Crawl does not retry the redirect.
   An independently queued URL keeps its turn, and other URLs on the destination host
-  can still start. Stop leaves an unrequested target queued. As with host pauses,
-  Resume starts without the previous run's wait.
+  can still start. Each redirect while retrieving `robots.txt` also honours the
+  wait, even across hosts. Stop leaves an unrequested target queued. As with
+  host pauses, Resume starts without the previous run's wait.
 - **What is recorded:** the last attempt's response or failure, and `urls.attempt_count`, the number of requests made for the URL, 0 when it was not requested. A retry is the same URL, so only its first attempt counts towards `--max-urls`.
 
 ### Body size and compression

@@ -18,6 +18,6 @@ Related slices for one outcome may share a green commit.
 
 ## 2. Redirects while retrieving robots.txt
 
-- [ ] 2.1 Drive “A robots.txt redirect to another host waits” at the same seam. Check the target's start, the original origin's verdict and absence of a request for the Seed. Run the related Stop, robots.txt identity and same-host timing cases.
-- [ ] 2.2 Update the crawler's [request policy](../../../docs/crawler.md) and check it against both redirect paths. Run `uv run pytest tests/test_docs_links.py --no-cov`.
-- [ ] 2.3 Review the group's commits for Standards and Spec. Verify the single timing policy, original robots.txt context, per-hop identity, no extra URL attempts and unchanged public schema. Refactor with affected checks green. Use GitHub Actions for the full suite before merge.
+- [x] 2.1 Drive “A robots.txt redirect to another host waits” at the same seam. Check the target's start, the original origin's verdict and absence of a request for the Seed. Run the related Stop, robots.txt identity and same-host timing cases.
+- [x] 2.2 Update the crawler's [request policy](../../../docs/crawler.md) and check it against both redirect paths. Run `uv run pytest tests/test_docs_links.py --no-cov`.
+- [x] 2.3 Review the group's commits for Standards and Spec. Verify the single timing policy, original robots.txt context, per-hop identity, no extra URL attempts and unchanged public schema. Refactor with affected checks green. Use GitHub Actions for the full suite before merge.

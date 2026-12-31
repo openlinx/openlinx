@@ -478,3 +478,66 @@ def test_a_checked_target_can_start_while_an_unrelated_check_is_in_flight(
         ("/slow", 0),
         ("/soon", 2),
     ]
+
+
+def test_a_robots_txt_redirect_to_another_host_waits(temp_workspace: TempWorkspace) -> None:
+    clock = FakeClock()
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/robots.txt": FakePage(
+                "",
+                status=307,
+                headers=(("Location", "http://other.test/rules"), ("Retry-After", "4")),
+                delay=1,
+            ),
+            "/rules": FakePage("User-agent: *\nDisallow: /private\n", content_type="text/plain"),
+            "/private": FakePage("<p>Private</p>"),
+        },
+    )
+
+    result = crawl_result("http://site.test/private", clock=clock, fetcher=fetcher, retries=0)
+
+    assert fetcher.starts == [
+        ("http://site.test/robots.txt", 0.0),
+        ("http://other.test/rules", 5.0),
+    ]
+    assert query(
+        result.crawl_file, "SELECT origin, robots_state, robots_status_code FROM origins"
+    ) == [("http://site.test", "ok", 200)]
+    assert query(
+        result.crawl_file, "SELECT url, blocked_by_robots_txt, attempt_count FROM urls"
+    ) == [("http://site.test/private", 1, 0)]
+
+
+def test_stop_ends_a_redirect_wait_without_a_robots_txt_verdict(
+    temp_workspace: TempWorkspace,
+) -> None:
+    clock, stop = FakeClock(), StopSignal()
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/": FakePage(
+                '<a href="http://www.site.test/private">Private</a><a href="/slow">S</a>'
+            ),
+            "/slow": FakePage("<p>Slow</p>", delay=2),
+            "http://www.site.test/robots.txt": FakePage(
+                "",
+                status=307,
+                headers=(("Location", "http://other.test/rules"), ("Retry-After", "60")),
+            ),
+            "/rules": FakePage("User-agent: *\nDisallow: /private\n", content_type="text/plain"),
+        },
+        on_answer={"/slow": lambda: stop.set("interrupt")},
+    )
+
+    stopped = crawl_result("http://site.test/", clock=clock, fetcher=fetcher, retries=0, stop=stop)
+
+    assert (stopped.summary.stop_reason, clock.monotonic()) == ("interrupt", 2)
+    assert ("http://www.site.test/robots.txt", 0) in fetcher.starts
+    assert "/rules" not in [path for path, _ in fetcher.path_starts]
+    assert query(
+        stopped.crawl_file,
+        "SELECT robots_state, fetch_state, attempt_count FROM urls "
+        "JOIN origins ON origins.id = urls.origin_id WHERE url = 'http://www.site.test/private'",
+    ) == [(None, "queued", 0)]

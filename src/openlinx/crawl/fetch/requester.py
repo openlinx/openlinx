@@ -77,8 +77,8 @@ class _Never:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Attempted:
-    """The last attempt's outcome of a URL's request, how many attempts it took, and whether
-    the network pause's closed gate ended its retries while one was due."""
+    """The final attempt and its count. A gated retry ended at a network pause.
+    A redirect deadline, if present, is on the same monotonic clock as the host pause."""
 
     outcome: FetchResult | FetchFailure
     attempt_count: int
@@ -210,19 +210,22 @@ class Requester:
         self._rate.give_back(start)
 
     async def request_robots_txt(
-        self, url: NormalizedUrl, *, is_internal: bool
-    ) -> FetchResult | FetchFailure | NotStarted:
+        self, url: NormalizedUrl, *, is_internal: bool, redirect_at: float | None
+    ) -> Attempted | NotStarted:
         """One hop of an origin's robots.txt, with its retries, which the URL limit never
         counts. After a stop, none starts. A retry waits at the network
         pause's gate: robots.txt is no URL of the pause's count, and its origin's URLs wait for
         its verdict (022-add-fetch-policy D4)."""
+        if redirect_at is not None and not await self._before(
+            self._new_requests, redirect_at - self._clock.monotonic()
+        ):
+            return NotStarted()
         request = Request(url, is_internal=is_internal)
         async with self._gated_slots(url, self._new_requests) as passed:
             if not passed:
                 return NotStarted()
             last, wait = await self._send(request)
-        retried = await self._retried(request, last, wait, None, ends_at_gate=False)
-        return retried if isinstance(retried, NotStarted) else retried.outcome
+        return await self._retried(request, last, wait, None, ends_at_gate=False)
 
     async def request_probe(self, url: NormalizedUrl, *, is_internal: bool) -> ProbeResult:
         """A probe of the network pause: through the host's slot, its turn and the global cap,

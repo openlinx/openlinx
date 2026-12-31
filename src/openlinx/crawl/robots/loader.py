@@ -98,22 +98,25 @@ class RobotsLoader:
 
     async def _load(self, robots_url: NormalizedUrl) -> OriginRobots | NotStarted:
         url = robots_url
-        response = await self._requester.request_robots_txt(url, is_internal=self._is_internal(url))
         redirect: FetchResult | None = None
+        redirect_at: float | None = None
         # Up to five hops, as RFC 9309 asks; a longer chain ends on a 3xx, which is missing.
-        for _ in range(_REDIRECT_HOPS):
-            if isinstance(response, (FetchFailure, NotStarted)):
+        hops = 0
+        while True:
+            last = await self._requester.request_robots_txt(
+                url, is_internal=self._is_internal(url), redirect_at=redirect_at
+            )
+            if isinstance(last, NotStarted):
+                # The origin's URLs stay queued until a verdict is available.
+                return last
+            response = last.outcome
+            if isinstance(response, FetchFailure) or hops == _REDIRECT_HOPS:
                 break
             target = redirect_target(url, response.status_code, response.header("Location"), None)
             if target is None:
                 break
-            redirect, url = response, target
-            response = await self._requester.request_robots_txt(
-                url, is_internal=self._is_internal(url)
-            )
-        if isinstance(response, NotStarted):
-            # A stop: nothing is recorded, and the origin's URLs stay queued.
-            return response
+            redirect, url, redirect_at = response, target, last.redirect_at
+            hops += 1
         if isinstance(response, FetchFailure) and redirect is not None:
             # The origin answered; only where it sent the request failed.
             robots, text = _failed_redirect(redirect, url, response), None
