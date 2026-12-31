@@ -81,23 +81,25 @@ def test_method_order_and_missing_evidence(
 
 
 @pytest.mark.parametrize(
-    ("key", "filters"),
+    ("key", "value"),
     [
         ("$.include", '["["]'),
         ("$.exclude", '["a{4294967296}"]'),
         ("$.hosts", "[]"),
+        ("$.folder", '"/blog/"'),
+        ("$.mode", '"subfolder"'),
     ],
-    ids=["include", "exclude", "empty-hosts"],
+    ids=["include", "exclude", "empty-hosts", "host-with-folder", "missing-folder"],
 )
 def test_two_invalid_scopes_cannot_confirm_a_new_noindex(
-    temp_workspace: TempWorkspace, fixture_site: StartSite, key: str, filters: str
+    temp_workspace: TempWorkspace, fixture_site: StartSite, key: str, value: str
 ) -> None:
     page = Page(body="Blue")
     hidden = Page(body='<meta name="robots" content="noindex">Blue')
     site = fixture_site(Site({"/p": Responses([page, hidden])}))
     request = pair(site, "/p")
     assert counts(crawl_diff(request)) == (1, 1, 1, 0, 0)
-    edit = "UPDATE crawl SET scope=json_set(scope, ?, json(?))", (key, filters)
+    edit = "UPDATE crawl SET scope=json_set(scope, ?, json(?))", (key, value)
     result = crawl_diff(
         CrawlDiffRequest(
             edited(request.baseline, edit), edited(request.candidate, edit), request.urls

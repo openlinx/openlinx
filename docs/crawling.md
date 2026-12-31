@@ -258,8 +258,12 @@ diagnostics include the selected path in `details.file`.
 | Exit code | Error code | When |
 |---|---|---|
 | 5 | `crawl_locked` | another process holds the claim; the hint names `linx status --crawl <id>` |
-| 6 | `crawl_file_invalid` | the stored Crawl id differs from the one selected |
+| 6 | `crawl_file_invalid` | the stored Crawl id differs from the one selected, or the recorded metadata is invalid |
 | 7 | `crawl_not_writable` | the selected file or symlink target changed or became unavailable, the file has multiple hard links, or a filesystem error prevents the service from taking the claim |
+
+Resume checks the recorded Scope before starting a new run. A `subfolder` Scope
+requires a folder below the root, with a leading and trailing `/`, such as `/blog/`.
+For `host` and `subdomains` the saved folder must be null.
 
 Of the settings on this page, a continue may change the URL limit, to a higher one or none,
 concurrency and rate through `CrawlOverrides`. The URL limit counts over the Crawl's whole

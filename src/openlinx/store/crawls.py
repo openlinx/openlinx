@@ -306,6 +306,17 @@ def recorded_scope(data: str | Mapping[str, object]) -> RecordedScope:
     scope = _SCOPE.decode(data) if isinstance(data, str) else convert(data, type=RecordedScope)
     if not scope["hosts"]:
         raise ValueError("the hosts list is empty")
+    folder = scope["folder"]
+    if scope["mode"] == "subfolder":
+        if (
+            folder is None
+            or len(folder) < 2
+            or not folder.startswith("/")
+            or not folder.endswith("/")
+        ):
+            raise ValueError("a subfolder Scope requires an absolute directory below the root")
+    elif folder is not None:
+        raise ValueError("only a subfolder Scope can have a folder")
     try:
         for expression in (*scope["include"], *scope["exclude"]):
             re.compile(expression)

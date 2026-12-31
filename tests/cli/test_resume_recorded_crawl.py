@@ -38,6 +38,9 @@ def stopped_crawl(
     return file, site
 
 
+_SET_SUBFOLDER = "UPDATE crawl SET scope = json_set(scope, '$.mode', 'subfolder', '$.folder', ?)"
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("detached", [False, True], ids=["foreground", "background"])
 @pytest.mark.parametrize(
@@ -80,6 +83,9 @@ def stopped_crawl(
             "crawl.scope",
             id="scope-field-type",
         ),
+        pytest.param(_SET_SUBFOLDER, ("/blog",), "crawl.scope", id="scope-partial-folder"),
+        pytest.param(_SET_SUBFOLDER, ("blog/",), "crawl.scope", id="scope-relative-folder"),
+        pytest.param(_SET_SUBFOLDER, ("/",), "crawl.scope", id="scope-root-folder"),
         pytest.param(
             "UPDATE crawl SET scope = json_set(scope, '$.exclude', json_array(?))",
             ("[",),
