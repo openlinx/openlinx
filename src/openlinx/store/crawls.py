@@ -62,7 +62,7 @@ from openlinx.store.schema import (
     seeds,
 )
 from openlinx.store.transitions import check_transition
-from openlinx.store.urls import reclassify_urls, requeue_for_a_continue, url_counts
+from openlinx.store.urls import reclassify_urls, requeue_for_a_continue, seed_spellings, url_counts
 from openlinx.workspace.creation import as_workspace_not_writable, create_data_folder
 from openlinx.workspace.discovery import Workspace
 
@@ -273,9 +273,7 @@ def read_recorded(path: Path, *, selected: CrawlFile | None = None) -> RecordedC
             check_crawl_id(selected.path, selected.id, row.id)
         check_rule_schema(connection, path)
         _check_health_columns(connection, path)
-        urls: list[str] = list(
-            connection.execute(select(seeds.c.url).order_by(seeds.c.position)).scalars()
-        )
+        urls = seed_spellings(connection)
         if not urls:
             raise OpenLinxError(
                 CRAWL_FILE_INVALID,
@@ -297,7 +295,7 @@ def read_recorded(path: Path, *, selected: CrawlFile | None = None) -> RecordedC
             config=config,
             rule_queries=recorded_queries(connection, config),
             scope=_read_crawl_value(row.scope, recorded_scope, path, "scope"),
-            seeds=tuple(urls),
+            seeds=urls,
             warnings=_read_crawl_value(row.warnings, decode_recorded_warnings, path, "warnings"),
         )
 

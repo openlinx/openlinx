@@ -82,9 +82,20 @@ async def sitemap_entries(
 
 
 def _settled(
-    inputs: tuple[SitemapInput, ...], planned: ScopeRules
+    spellings: tuple[str, ...],
+    inputs: tuple[SitemapInput, ...],
+    planned: ScopeRules,
+    strip_params: re.Pattern[str] | None,
 ) -> tuple[tuple[NormalizedUrl, ...], ScopeRules, list[Reclassified]]:
-    listed = tuple(item.url for item in inputs if item.listed)
+    # A previous redirect may have given a later Seed an earlier URL id. Use
+    # seeds.position and reuse the stored key for already normalised spellings.
+    keys: dict[str, NormalizedUrl] = {item.url: item.url for item in inputs if item.listed}
+    listed = []
+    for given in spellings:
+        key = keys.get(given) or normalize_url(given, strip_params)
+        if isinstance(key, InvalidUrl):
+            raise RuntimeError("A sitemap Seed was invalid after admission.")
+        listed.append(key)
     scope = input_scope(
         listed, scope=planned.mode, include=planned.include, exclude=planned.exclude
     )
@@ -97,15 +108,17 @@ def _settled(
                     url_id=item.url_id, is_internal=final.is_internal, in_scope=final.in_scope
                 )
             )
-    return listed, scope, changes
+    return tuple(listed), scope, changes
 
 
 async def settle_sitemaps(run: Run, answered: NormalizedUrl | None) -> None:
     """Publish one Scope for the completed set, including files read by previous runs."""
     context = run.context
-    inputs = await context.writer.run_async(sitemap_inputs)
+    spellings, inputs = await context.writer.run_async(sitemap_inputs)
     with context.clock.off_loop():
-        listed, scope, changes = await asyncio.to_thread(_settled, inputs, context.planned_scope)
+        listed, scope, changes = await asyncio.to_thread(
+            _settled, spellings, inputs, context.planned_scope, context.strip_params
+        )
     run.pause.set_seeds(listed, answered)
     run.seed_chain.scope = scope
     await context.writer.run_async(record_sitemap_scope(scope.to_json(), changes), commit=True)

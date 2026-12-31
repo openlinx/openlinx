@@ -359,8 +359,12 @@ _SITEMAP_TARGET = _SITEMAP_ROWS.where(
 )
 
 
-def sitemap_inputs(connection: Connection) -> tuple[SitemapInput, ...]:
-    """Read the listed URLs in order and follow only redirects from sitemap files."""
+def seed_spellings(connection: Connection) -> tuple[str, ...]:
+    return tuple(connection.scalars(select(seeds.c.url).order_by(seeds.c.position)))
+
+
+def sitemap_inputs(connection: Connection) -> tuple[tuple[str, ...], tuple[SitemapInput, ...]]:
+    """Keep Seed order separate from URL discovery order. Follow only file redirects."""
     statement = _SITEMAP_ROWS.where(
         urls.c.discovered_via.in_(("sitemap_input", "sitemap_index", "xml_sitemap"))
     ).order_by(urls.c.id)
@@ -386,7 +390,7 @@ def sitemap_inputs(connection: Connection) -> tuple[SitemapInput, ...]:
             if following is None:
                 break
             row = following
-    return tuple(entries)
+    return seed_spellings(connection), tuple(entries)
 
 
 def pending_file(after: int, max_redirects: int) -> Callable[[Connection], QueuedUrl | None]:

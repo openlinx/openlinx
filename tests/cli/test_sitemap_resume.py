@@ -264,3 +264,56 @@ def test_file_and_origin_flags_follow_the_final_scope_before_the_first_seed(
         ("http://target.test/end", 1, 1, 1),
         ("http://target.test/omit", 1, 0, 1),
     ]
+
+
+def test_scope_uses_seed_order_even_when_a_redirect_knew_the_last_host_first(
+    temp_workspace: TempWorkspace, fixture_named_hosts: StartNamedHosts, fixture_site: StartSite
+) -> None:
+    root = fixture_site(
+        Site(
+            {
+                "/a": Page(body="A"),
+                "/r": Redirect("http://last.test/c"),
+                "/map": Bytes(
+                    b"http://first.test/b\nhttp://LAST.test/c#top\n", content_type="text/plain"
+                ),
+            }
+        )
+    )
+    hosts = fixture_named_hosts(
+        {
+            "first.test": Site({"/b": Page(body="B")}),
+            "last.test": Site({"/c": Page(body="C")}),
+        }
+    )
+    crawl = pending_sitemaps(
+        temp_workspace, root.url("/a"), root.url("/r"), root.url("/map"), max_redirects=0
+    )
+
+    result = continue_crawl(
+        crawl,
+        CrawlOverrides(),
+        SystemClock(),
+        Collected(),
+        hooks=None,
+        fetchers=partial(aiohttp_fetcher, resolver=hosts.resolver),
+    )
+
+    assert result.summary.state == "completed"
+    assert query(crawl.path, "SELECT url FROM seeds ORDER BY position") == [
+        (root.url("/a"),),
+        ("http://first.test/b",),
+        ("http://LAST.test/c#top",),
+    ]
+    assert query(
+        crawl.path, "SELECT u.url FROM pages p JOIN urls u ON u.id = p.url_id ORDER BY u.url"
+    ) == [
+        (root.url("/a"),),
+        ("http://first.test/b",),
+        ("http://last.test/c",),
+    ]
+    assert json.loads(crawl_row(crawl.path)["scope"])["hosts"] == [
+        "127.0.0.1",
+        "first.test",
+        "last.test",
+    ]
