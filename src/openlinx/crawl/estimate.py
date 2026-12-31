@@ -1,7 +1,10 @@
 """Describe a Crawl estimate separately from the work of gathering its inputs."""
 
+from collections.abc import Set
 from dataclasses import dataclass
 from typing import Literal
+
+from openlinx.crawl.urls import NormalizedUrl
 
 _FOLLOW = (
     "A Follow links Crawl usually finds more Pages than its sitemaps list. "
@@ -20,30 +23,62 @@ class Estimate:
     explanation: str
 
 
-def list_estimate(urls: int, listed: int) -> Estimate:
-    return Estimate(
+@dataclass(frozen=True, slots=True)
+class EstimateResult:
+    estimate: Estimate
+    known_urls: int
+
+
+def list_estimate(urls: int, listed: int) -> EstimateResult:
+    estimate = Estimate(
         urls=urls,
         basis="list",
         confidence="high",
         urls_listed=listed,
         explanation="The list counts distinct valid Seeds. " + _FOLLOW,
     )
+    return EstimateResult(estimate, urls)
 
 
-def sitemap_estimate(*, urls: int, listed: int, read: int, failed: int, limited: bool) -> Estimate:
+def sitemap_estimate(
+    *,
+    urls: Set[NormalizedUrl],
+    requested: Set[NormalizedUrl],
+    explicit: bool,
+    listed: int,
+    read: int,
+    failed: int,
+    limited: bool,
+) -> EstimateResult:
+    known = len(urls)
     explanation = _FOLLOW
+    if explicit:
+        # A file, including a redirect hop, can itself be a Seed. Only subtract
+        # from the smaller request set so we never copy a large list of Seeds.
+        known += len(requested - urls)
+        explanation = (
+            f"The URL limit covers {known} distinct URLs including sitemap files and "
+            f"their redirects. Only listed URLs contribute to the estimate. {_FOLLOW}"
+        )
     if limited or failed:
         explanation += " The estimate is incomplete."
         if limited:
             explanation += " Reading stopped at a sitemap limit."
         if failed:
             explanation += " One or more sitemaps failed."
-    return Estimate(
-        urls=urls if read else None,
-        basis="sitemaps" if read else "none",
-        confidence=("low" if failed or limited else "medium") if read else "none",
+    basis = bool(read or explicit)
+    confidence: Literal["high", "medium", "low", "none"] = "high" if explicit else "medium"
+    if not basis:
+        confidence = "none"
+    elif failed or limited:
+        confidence = "low"
+    estimate = Estimate(
+        urls=len(urls) if basis else None,
+        basis="sitemaps" if basis else "none",
+        confidence=confidence,
         urls_listed=listed,
         sitemaps_read=read,
         sitemaps_failed=failed,
         explanation=explanation,
     )
+    return EstimateResult(estimate, known)

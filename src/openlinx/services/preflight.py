@@ -10,7 +10,12 @@ from openlinx.clock import Clock
 from openlinx.crawl.commandline import render_command
 from openlinx.crawl.fetch.fetcher import FetcherFactory, aiohttp_fetcher
 from openlinx.naming import SETTINGS_FILE_NAME
-from openlinx.output.codes import LIST_FROM_STDIN, SECRETS_REDACTED, SETTINGS_NOT_IN_COMMAND
+from openlinx.output.codes import (
+    ESTIMATE_EXCEEDS_MAX_URLS,
+    LIST_FROM_STDIN,
+    SECRETS_REDACTED,
+    SETTINGS_NOT_IN_COMMAND,
+)
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.services.crawl_planning import CrawlPlan
 from openlinx.services.estimates import estimate_crawl
@@ -66,11 +71,23 @@ def preview_crawl(
                 {"keys": keys},
             )
         )
+    result = estimate_crawl(plan, clock, fetchers)
+    limit = plan.settings.max_urls
+    known = result.known_urls
+    if limit is not None and known > limit:
+        warnings.append(
+            Diagnostic.of(
+                ESTIMATE_EXCEEDS_MAX_URLS,
+                f"The inventory contains {known} distinct URLs, above --max-urls {limit}.",
+                "Raise --max-urls or narrow the input before starting the Crawl.",
+                {"urls": known, "max_urls": limit},
+            )
+        )
     return {
         "dry_run": True,
         "crawl_mode": request.crawl_mode,
         "config": config,
         "command": to_builtins(command),
-        "estimate": to_builtins(estimate_crawl(plan, clock, fetchers)),
+        "estimate": to_builtins(result.estimate),
         "warnings": [warning.to_json() for warning in warnings],
     }

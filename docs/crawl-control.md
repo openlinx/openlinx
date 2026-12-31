@@ -29,9 +29,27 @@ When no sitemap could be read, the count is `null` and the basis and confidence
 are `none`. Treat the size of that Crawl as unknown.
 
 List mode counts distinct valid Seeds without sending requests. Its basis is
-`list` and confidence is `high`. In either mode, `urls_listed` includes repeated
-valid entries before filtering. The counters `sitemaps_read` and `sitemaps_failed`
-include indexes.
+`list` and confidence is `high`.
+
+Sitemap mode starts from the files you give it. It counts distinct normalised
+URLs listed there, even when a filter would keep one from becoming a Page.
+The basis is `sitemaps`, as in Follow links mode. Confidence is `high` for a
+complete inventory and `low` when a file fails or reading ends at a limit.
+A valid empty file counts as read. A missing file counts as failed.
+
+In all modes, `urls_listed` includes repeated valid entries before filtering.
+The counters `sitemaps_read` and `sitemaps_failed` include indexes.
+
+With `--max-urls`, check for `estimate_exceeds_max_urls`. The warning compares
+`details.urls` with `details.max_urls`. For Follow links and List modes the
+first number is `estimate.urls`. Sitemap mode also counts distinct URLs
+requested for files, including redirects and failed requests. A file also
+listed as a Seed counts once. Requests for robots.txt policy spend no places.
+
+For example, if `/start` redirects to `/index`, which names `/child`, and
+`/child` lists itself, `/a` and `/a#again`, the result has `urls_listed: 3`
+and `urls: 2`. Those four distinct addresses need four places in the limit.
+Links, Resources and further redirects can add requests during a Crawl.
 
 ### Hand off the command
 
@@ -46,6 +64,7 @@ Check `warnings` before handing the command to another person or agent.
 
 | Code | What to do |
 |---|---|
+| `estimate_exceeds_max_urls` | Raise the limit or narrow the input if the Crawl needs to cover the known URLs. |
 | `secrets_redacted` | Supply the secret values securely in place of `***`. |
 | `list_from_stdin` | Pipe the original list into `--list -` again. The dry run saves no Seeds. |
 | `settings_not_in_command` | Copy the settings named in `details.keys` into the destination Workspace's `openlinx.toml`. |

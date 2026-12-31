@@ -334,6 +334,12 @@ MAX_URLS_REACHED = _declare(
     "that continues it with a higher limit.",
     kept="run",
 )
+ESTIMATE_EXCEEDS_MAX_URLS = _declare(
+    "estimate_exceeds_max_urls",
+    "warning",
+    None,
+    "The known URL count exceeds the Crawl's --max-urls limit.",
+)
 SECRETS_REDACTED = _declare(
     "secrets_redacted",
     "warning",

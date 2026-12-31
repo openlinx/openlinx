@@ -195,3 +195,46 @@ def test_external_maps_keep_their_own_policy_and_receive_no_credentials(
     estimate = reply.json()["estimate"]
     assert estimate["confidence"] == "low"
     assert estimate["urls"] == estimate["sitemaps_read"] == estimate["sitemaps_failed"] == 1
+
+
+def test_an_estimate_above_the_url_limit_is_flagged(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({"/sitemap.xml": Sitemap([f"/item/{i}" for i in range(12)])}))
+
+    reply = run_cli("crawl", site.url("/"), "--max-urls", "10", "--dry-run")
+
+    assert reply.exit_code == 0, reply.stderr
+    result = reply.json()
+    assert result["estimate"]["urls"] == 12
+    assert [w["code"] for w in result["warnings"]] == ["estimate_exceeds_max_urls"]
+    warning = result["warnings"][0]
+    assert warning["details"] == {"urls": 12, "max_urls": 10}
+    assert "12" in warning["message"]
+    assert "10" in warning["message"]
+
+    equal = run_cli("crawl", site.url("/"), "--max-urls", "12", "--dry-run")
+
+    assert equal.exit_code == 0, equal.stderr
+    assert equal.json()["warnings"] == []
+
+
+def test_a_list_limit_counts_distinct_valid_seeds(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(Site({}))
+    lines = f"# input\n/invalid\n{site.url('/a')}\n{site.url('/a#x')}\n{site.url('/b')}\n"
+
+    reply = run_cli("crawl", "--list", "-", "--max-urls", "1", "--dry-run", input=lines)
+
+    assert reply.exit_code == 0, reply.stderr
+    result = reply.json()
+    assert result["estimate"]["urls_listed"] == 3
+    assert result["estimate"]["urls"] == 2
+    assert [w["code"] for w in result["warnings"]] == [
+        "list_invalid_lines",
+        "list_from_stdin",
+        "estimate_exceeds_max_urls",
+    ]
+    assert result["warnings"][-1]["details"] == {"urls": 2, "max_urls": 1}
+    assert not site.requests

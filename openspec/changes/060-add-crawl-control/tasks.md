@@ -192,8 +192,8 @@ Seams (docs/testing.md):
 - [x] 10.15 [HTTP] Drive "No sitemap means no estimate": the `/sitemap.xml` fallback.
 - [x] 10.16 [CLI] Drive "A list is counted exactly".
 - [x] 10.17 [HTTP] Drive "Too many sitemaps lower the confidence": the 50-file and 60-second budget.
-- [ ] 10.18 [HTTP] Drive "An estimate above the URL limit is flagged".
-- [ ] 10.18a [HTTP] Drive "A sitemap URL also listed as a Seed costs one place".
+- [x] 10.18 [HTTP] Drive "An estimate above the URL limit is flagged".
+- [x] 10.18a [HTTP] Drive "A sitemap URL also listed as a Seed costs one place".
   Check both sides of the limit, file redirects, a repeated entry, robots.txt
   and the unchanged listed counts. Check the explanation for a partial estimate
   with a failed file and at the reading limit.
