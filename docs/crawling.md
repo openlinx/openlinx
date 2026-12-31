@@ -110,6 +110,11 @@ The Store records each supplied file as `sitemap_input`, a child as
 are recorded together. An index cycle cannot queue a fetched file again.
 New listed URLs enter the queue at Crawl Depth 0 with
 `discovered_via = 'xml_sitemap'` and no referring URL.
+An address first reached through a redirect or a Link can become a Seed when
+a file lists it. This includes files that first succeed on Resume. The Store
+retains the response of an already fetched URL and updates the Crawl Depth
+of its Page. A Seed can be requested even if a previous path exceeded the
+Crawl Depth or redirect limit. Exclusions and robots.txt still apply.
 
 After [Stop](#stopping-a-crawl) or a URL limit, Resume uses the saved queue
 and keeps fetched files. This works even when the Crawl stopped on an index

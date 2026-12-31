@@ -11,6 +11,7 @@ from sqlalchemy import (
     insert,
     inspect,
     select,
+    update,
 )
 from sqlalchemy.schema import CreateTable, DropTable
 
@@ -29,6 +30,15 @@ _INSERT_PAGE = insert(pages).values(
 _COLUMNS = tuple(field.name for field in fields(PageRow))
 _INSERT_COOKIE = insert(cookies)
 _COOKIE_COLUMNS = tuple(field.name for field in fields(CookieRow))
+_SEED_DEPTH = (
+    update(pages).where(pages.c.url_id.in_(bindparam("ids", expanding=True))).values(crawl_depth=0)
+)
+
+
+def promote_seed_pages(connection: Connection, ids: Sequence[int]) -> None:
+    """Keep Pages fetched before a sitemap recovered at the same depth as their URL."""
+    if ids:
+        connection.execute(_SEED_DEPTH, {"ids": ids})
 
 
 def write_pages(connection: Connection, rows: Sequence[PageRow]) -> None:

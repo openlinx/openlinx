@@ -2,6 +2,8 @@
 
 from contextlib import nullcontext
 
+import pytest
+
 from openlinx.crawl.pages.preparation import InProcessExecutor
 from openlinx.output.reporter import Collected
 from openlinx.services.crawling import CrawlOverrides, continue_crawl
@@ -99,8 +101,9 @@ def test_an_index_redirect_honours_the_cross_host_wait_before_reading_the_file(
     ]
 
 
-def test_a_redirect_limit_does_not_hide_an_explicitly_listed_seed(
-    temp_workspace: TempWorkspace, fixture_site: StartSite
+@pytest.mark.parametrize("max_redirects", [0, 5])
+def test_a_redirect_does_not_hide_an_explicitly_listed_seed(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, max_redirects: int
 ) -> None:
     site = fixture_site(
         Site(
@@ -113,7 +116,11 @@ def test_a_redirect_limit_does_not_hide_an_explicitly_listed_seed(
         )
     )
     crawl = pending_sitemaps(
-        temp_workspace, site.url("/a"), site.url("/r"), site.url("/map"), max_redirects=0
+        temp_workspace,
+        site.url("/a"),
+        site.url("/r"),
+        site.url("/map"),
+        max_redirects=max_redirects,
     )
 
     resumed = run_cli("resume", "--crawl", crawl.id)
@@ -129,6 +136,11 @@ def test_a_redirect_limit_does_not_hide_an_explicitly_listed_seed(
         "WHERE discovered_via = 'xml_sitemap' ORDER BY url",
     ) == [(site.url("/a"), 0, None, 200, None), (site.url("/b"), 0, None, 200, None)]
     assert [r.path for r in site.requests].count("/b") == 1
+    assert query(
+        crawl.path,
+        "SELECT target.url, target.parsed FROM urls AS source "
+        "JOIN urls AS target ON target.id = source.redirect_url_id",
+    ) == [(site.url("/b"), 1)]
     assert resumed.json()["urls"] == {
         "discovered": 4,
         "fetched": 4,

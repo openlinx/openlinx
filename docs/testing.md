@@ -164,6 +164,9 @@ check that an empty sitemap leaves Page preparation idle. Start with a
 [redirects and index depth](../tests/cli/test_sitemap_redirects.py) and
 [failed or mislabelled files](../tests/cli/test_sitemap_responses.py).
 These cases read the recorded queue, including Seeds from an earlier run.
+The [file recovery test](../tests/cli/test_sitemap_recovery.py) checks that a
+file first read on Resume can supply Seeds already known through Links without
+repeating a request or losing a Page.
 The [foreground Stop tests](../tests/cli/test_resume.py) release a sitemap response
 during the grace period and check that its Seeds survive with the response.
 

@@ -29,6 +29,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from openlinx.crawl.urls import NormalizedUrl, Seed, url_host, url_origin
 from openlinx.store.origins import ORIGIN_ID, origin_rows, record_origins
+from openlinx.store.pages import promote_seed_pages
 from openlinx.store.records import (
     RESOURCE_LINK_TYPES,
     DiscoverySkipReason,
@@ -69,18 +70,23 @@ _INSERT = insert(urls).values(origin_id=ORIGIN_ID)
 
 
 _INSERT_URL = _INSERT.on_conflict_do_nothing(index_elements=[urls.c.url])
-# A redirect limit applies to that chain. A later explicit Seed can request its target.
+# A file that succeeds on Resume may list a URL already seen through a Link.
+# Promote it without discarding a response or undoing a robots.txt decision.
+_SEED_REQUEUES = one_of(
+    urls.c.skip_reason,
+    [*sorted(literal_values(DiscoverySkipReason)), "max_depth", "external_not_checked"],
+)
 _INSERT_LISTED = _INSERT.on_conflict_do_update(
     index_elements=[urls.c.url],
     set_={
-        "fetch_state": "queued",
-        "skip_reason": null(),
+        "fetch_state": case((_SEED_REQUEUES, "queued"), else_=urls.c.fetch_state),
+        "skip_reason": case((_SEED_REQUEUES, null()), else_=urls.c.skip_reason),
         "crawl_depth": 0,
         "discovered_via": "xml_sitemap",
         "found_on_url_id": null(),
     },
-    where=urls.c.skip_reason == "max_redirects",
-).returning(urls.c.url)
+    where=~one_of(urls.c.discovered_via, ("sitemap_input", "sitemap_index", "xml_sitemap")),
+).returning(urls.c.url, urls.c.fetch_state, urls.c.id)
 _LAST_POSITION = select(func.max(seeds.c.position))
 _INSERT_SEED = insert(seeds)
 # A row that dispatch decides again when a better Link reaches it.
@@ -574,7 +580,7 @@ _OTHER_RESPONSE = UrlTally(status_other=1)
 
 
 def _append_seeds(connection: Connection, listed: Sequence[Seed]) -> UrlTally:
-    """Keep the original spellings of just the URLs first seen in this file."""
+    """Keep the original spellings of URLs first listed as Seeds in this file."""
     position: int = connection.execute(_LAST_POSITION).scalar() or 0
     tally = UrlTally()
     for batch in batched(listed, _READ_CHUNK):
@@ -591,18 +597,24 @@ def _append_seeds(connection: Connection, listed: Sequence[Seed]) -> UrlTally:
         ]
         before = _states(connection, [row["url"] for row in rows])
         # RETURNING identifies the admitted Seeds but does not guarantee their order.
-        inserted = set(insert_urls(connection, _INSERT_LISTED, rows).scalars())
-        if inserted:
-            requeued = len(inserted.intersection(before))
-            tally += UrlTally(
-                discovered=len(inserted) - requeued, queued=len(inserted), skipped=-requeued
-            )
-            fresh = (text for url, text in given.items() if url in inserted)
+        admitted: dict[str, FetchState] = {}
+        fetched = []
+        for row in insert_urls(connection, _INSERT_LISTED, rows):
+            admitted[row.url] = row.fetch_state
+            if row.fetch_state == "fetched":
+                fetched.append(row.id)
+        if admitted:
+            promote_seed_pages(connection, fetched)
+            if before:
+                tally += _discovered_tally(before, admitted.items())
+            else:
+                tally += UrlTally(discovered=len(admitted), queued=len(admitted))
+            fresh = (text for url, text in given.items() if url in admitted)
             connection.execute(
                 _INSERT_SEED,
                 [{"position": i, "url": text} for i, text in enumerate(fresh, position + 1)],
             )
-            position += len(inserted)
+            position += len(admitted)
     return tally
 
 
