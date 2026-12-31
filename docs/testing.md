@@ -144,6 +144,9 @@ The [redirect timing tests](../tests/crawl/test_redirect_waits.py) use the
 Crawl Service with a fake clock and the real Store. They compare request
 times with queued URLs and recorded attempts across Stop and Resume.
 
+The [dry run tests](../tests/cli/test_dry_run.py) check the resolved settings,
+validation errors and absence of Workspace writes before a Crawl.
+
 The [List input tests](../tests/crawl/test_list_input.py) check line decoding and
 deduplication. The [List Command tests](../tests/cli/test_list_mode.py) compare
 input with requests and recorded Seeds. The [Scope tests](../tests/crawl/test_list_scope.py)

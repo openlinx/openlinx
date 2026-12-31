@@ -9,6 +9,7 @@ each URL in a new [crawl file](crawl-store.md#crawl-files). Give one
 [Seed](#seeds), either an HTTP or HTTPS URL or a host such as `site.test`.
 OpenLinx adds `https://` to a bare host and records the original input in `seeds`.
 Use `--detach` to start the same Crawl in a [background process](crawl-control.md#run-a-crawl-in-the-background).
+Use `--dry-run` to [preview a Crawl](crawl-control.md#preview-a-crawl) in the development checkout.
 
 ```
 linx crawl site.test

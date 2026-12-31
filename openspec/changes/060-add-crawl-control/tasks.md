@@ -175,9 +175,9 @@ Seams (docs/testing.md):
 
 ## 10. (v0.2) Dry run, estimate and equivalent command
 
-- [ ] 10.1 [CLI] Drive "The resolved config is printed": `--dry-run` reusing `020`'s `plan_crawl` (validation and config resolution, `openlinx.services.crawling`).
-- [ ] 10.2 [CLI] Drive "A dry run writes nothing".
-- [ ] 10.3 [CLI] Drive "Invalid arguments fail as in a real Crawl".
+- [x] 10.1 [CLI] Drive "The resolved config is printed": `--dry-run` reusing `020`'s `plan_crawl` (validation and config resolution, `openlinx.services.crawling`).
+- [x] 10.2 [CLI] Drive "A dry run writes nothing".
+- [x] 10.3 [CLI] Drive "Invalid arguments fail as in a real Crawl".
 - [ ] 10.4 [Pure] Drive "Quoting for POSIX shells": the command renderer, with its flag order and default suppression.
 - [ ] 10.5 [Pure] Drive "Quoting for PowerShell".
 - [ ] 10.6 [Pure] Drive "A Windows list path is quoted for PowerShell (Windows)".

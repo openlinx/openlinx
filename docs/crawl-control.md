@@ -1,5 +1,18 @@
 # Crawl control
 
+## Preview a Crawl
+
+In the development checkout, add `--dry-run` to validate the input and inspect
+the resolved settings before starting a Crawl.
+
+```sh
+linx crawl https://example.org/ --concurrency 2 --dry-run
+```
+
+The result includes `dry_run: true`, the `crawl_mode` and the same redacted
+`config` a new Crawl would record. A dry run creates no Workspace or Crawl
+file. Invalid inputs give the same errors as a regular start.
+
 ## Crawl State
 
 A new Crawl starts as `running`. It can end as `completed`, `stopped` or `failed`.

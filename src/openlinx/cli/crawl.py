@@ -343,6 +343,12 @@ def crawl(
     detach: Annotated[
         bool, typer.Option("--detach", help="Run the Crawl as a separate background process.")
     ] = False,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run", help="Check the inputs and show the plan without starting a Crawl."
+        ),
+    ] = False,
     crawl_name: Annotated[
         str | None,
         typer.Option(
@@ -406,6 +412,10 @@ def crawl(
         option_arities=arities,
     )
     plan = plan_crawl(request, invocation.settings_tables)
+    if dry_run:
+        from openlinx.services.preflight import preview_crawl
+
+        return preview_crawl(plan)
     clock = invocation.clock
     background = invocation.background
     if detach and background is None:
