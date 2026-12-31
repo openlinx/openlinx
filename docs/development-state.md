@@ -139,8 +139,9 @@ After a separate backup and refresh, all six files matched the tag.
   checks remain open for 0.1.0 as noted above.
 
 The D6 comparison, both 500,000-URL runs and tuning follow publication.
-MCP is scoped to v0.1.1. List and Sitemap modes, Segments and HTML Reports
-belong to v0.2. See the [Roadmap](../ROADMAP.md#v01-first-public-pre-release).
+See the [current priorities](../ROADMAP.md#priorities-after-rc1) for the
+order of new features and the [remaining release checks](#work-remaining-for-v01)
+for stable 0.1.0.
 
 ### Crawl file trust in v0.1
 
@@ -163,6 +164,11 @@ Confirm your checkout's revision and task status, and make changes in a
 separate checkout. Start with the [repository instructions](../AGENTS.md),
 [first contribution guide](../CONTRIBUTING.md#first-contribution),
 [release notes](releases/v0.1.0rc1.md) and [Roadmap](../ROADMAP.md).
+
+[PR #102](https://github.com/openlinx/openlinx/pull/102) and
+[PR #103](https://github.com/openlinx/openlinx/pull/103) brought the work
+below to `main`. [CI passed on 65f2bb24](https://github.com/openlinx/openlinx/actions/runs/52738420872).
+The published RC1 stays at `f37e832d`.
 
 The [development Skill](skill.md#investigate-a-saved-crawl) adds three
 recipes for internal Links, robots.txt and XML sitemaps. Preview them in a
