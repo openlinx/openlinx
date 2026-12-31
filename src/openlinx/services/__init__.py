@@ -2,6 +2,7 @@
 
 control: StopRequest, request_stop.
 crawl_diff: CrawlDiff, CrawlDiffRequest, crawl_diff.
+crawl_planning: SitemapFiles.
 crawling: CrawlOverrides, CrawlRequest, KEEP, continue_crawl, plan_crawl, start_crawl.
 detach: RESUME_LOCKED_EXIT, DetachedChild, detach_new_crawl, detach_resume, read_handover,
 verify_reservation.
