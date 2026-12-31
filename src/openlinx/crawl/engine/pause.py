@@ -170,7 +170,9 @@ class NetworkPause:
         self, seeds: Sequence[NormalizedUrl], answered_seed: NormalizedUrl | None
     ) -> None:
         """Set the probe and initial origins before dispatch, once the Seeds are known."""
-        self._probe_seed = answered_seed or next(iter(seeds), None)
+        # A listed Seed may still be excluded or blocked by robots.txt. Only a
+        # dispatch that reached the network can supply a probe address.
+        self._probe_seed = answered_seed
         # A dead origin says nothing about the others. Try each before the initial pause.
         self._untried = None if answered_seed else {url_origin(seed) for seed in seeds}
 
@@ -196,7 +198,7 @@ class NetworkPause:
         if self._paused is None:
             self._recorded.clear()
             # A different Seed may work even when the first one's origin is down.
-            if queued.discovered_via in {"list", "xml_sitemap"}:
+            if self._probe_seed is None or queued.discovered_via in {"list", "xml_sitemap"}:
                 self._probe_seed = queued.url
         self._untried = None
 
@@ -267,6 +269,8 @@ class NetworkPause:
     ) -> None:
         if fetch_error not in _NO_RESPONSE or url_origin(queued.url) in self._dead_origins:
             return
+        if self._probe_seed is None:
+            self._probe_seed = queued.url
         counted = CountedUrl(queued, start)
         if self._paused is not None:
             self._count.append(counted)

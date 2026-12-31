@@ -256,3 +256,35 @@ def test_the_first_listed_seed_can_fail_without_an_http_response(
         (site.url("/map.txt"), "fetched"),
         (seed, "error"),
     ]
+
+
+def test_excluded_origins_do_not_hide_an_unreachable_sitemap_seed(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    excluded = "http://127.0.0.1:81/logout"
+    dead = f"http://127.0.0.1:{closed_port()}/dead"
+    listed = Bytes(f"{excluded}\n{dead}\n".encode(), content_type="text/plain")
+    site = fixture_site(Site({"/map.txt": listed}))
+
+    failed = run_cli(
+        "crawl",
+        "--sitemap",
+        site.url("/map.txt"),
+        "--exclude",
+        "/logout$",
+        "--network-wait",
+        "0",
+        "--retries",
+        "0",
+    )
+
+    assert failed.exit_code == 8, failed.stderr
+    result = failed.json()
+    assert (result["seed"], result["seed_count"]) == (excluded, 2)
+    [error] = failed.errors()
+    assert (error["code"], error["details"]["seed"]) == ("seed_unreachable", dead)
+    assert query(Path(result["crawl_file"]), "SELECT url, fetch_state FROM urls ORDER BY id") == [
+        (site.url("/map.txt"), "fetched"),
+        (excluded, "skipped"),
+        (dead, "error"),
+    ]

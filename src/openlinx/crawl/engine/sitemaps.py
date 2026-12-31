@@ -100,15 +100,19 @@ def _settled(
         listed, scope=planned.mode, include=planned.include, exclude=planned.exclude
     )
     changes = []
+    skipped: set[NormalizedUrl] = set()
     for item in inputs:
         final = scope.decide(item.url)
+        if item.listed and final.skip_reason is not None:
+            skipped.add(item.url)
         if final.is_internal != item.is_internal or final.in_scope != item.in_scope:
             changes.append(
                 Reclassified(
                     url_id=item.url_id, is_internal=final.is_internal, in_scope=final.in_scope
                 )
             )
-    return tuple(listed), scope, changes
+    # A skipped Seed still defines Scope, but its origin cannot answer a probe.
+    return tuple(seed for seed in listed if seed not in skipped), scope, changes
 
 
 async def settle_sitemaps(run: Run, answered: NormalizedUrl | None) -> NormalizedUrl | None:
@@ -119,11 +123,11 @@ async def settle_sitemaps(run: Run, answered: NormalizedUrl | None) -> Normalize
         # Leave the input Scope intact. There are no Pages to prepare.
         return None
     with context.clock.off_loop():
-        listed, scope, changes = await asyncio.to_thread(
+        eligible, scope, changes = await asyncio.to_thread(
             _settled, spellings, inputs, context.planned_scope, context.strip_params
         )
-    run.pause.set_seeds(listed, answered)
+    run.pause.set_seeds(eligible, answered)
     run.seed_chain.scope = scope
     await context.writer.run_async(record_sitemap_scope(scope.to_json(), changes), commit=True)
     await start_pages(context, scope)
-    return listed[0]
+    return next(iter(eligible), None)

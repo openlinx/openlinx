@@ -14,6 +14,7 @@ from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.list_input import read_list
 from openlinx.output.reporter import CliReporter, Collected
 from openlinx.output.writer import Output
+from openlinx.services.crawl_planning import SitemapFiles
 from openlinx.services.crawling import CrawlOverrides
 from openlinx.services.status import StatusResult, show_status
 from tests.fixture_site.hosts import StartHosts
@@ -67,6 +68,52 @@ def test_a_list_probes_a_seed_that_answered_when_the_first_origin_is_dead(
     if resume:
         expected.append(("http://site.test/down/7", 5))
     assert [(url, at) for url, at in fetcher.starts if at >= 5] == expected
+
+
+@pytest.mark.parametrize(
+    ("exclude", "robots", "reason"),
+    [
+        (["/logout$"], "", "excluded"),
+        ([], "User-agent: *\nDisallow: /logout\n", "blocked_by_robots_txt"),
+    ],
+)
+def test_a_network_probe_cannot_request_a_skipped_sitemap_seed(
+    temp_workspace: TempWorkspace, exclude: list[str], robots: str, reason: str
+) -> None:
+    clock = FakeClock()
+    unreachable = FakePage("", fails="connection_refused")
+    listed = "http://site.test/logout\n" + "".join(f"http://site.test/down/{i}\n" for i in range(8))
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/robots.txt": FakePage(robots, content_type="text/plain"),
+            "/map": FakePage(listed, content_type="text/plain"),
+            "/logout": FakePage("Not allowed"),
+            **{f"/down/{i}": (unreachable, FakePage("Up again")) for i in range(8)},
+        },
+    )
+
+    result = crawl_result(
+        SitemapFiles(("http://site.test/map",)),
+        clock=clock,
+        fetcher=fetcher,
+        concurrency=1,
+        retries=0,
+        network_wait=6,
+        exclude=exclude,
+    )
+
+    assert result.summary.state == "completed"
+    assert query(
+        result.crawl_file, "SELECT url, skip_reason FROM urls WHERE fetch_state='skipped'"
+    ) == [("http://site.test/logout", reason)]
+    assert [path for path, _ in fetcher.path_starts] == [
+        "/robots.txt",
+        "/map",
+        *(f"/down/{i}" for i in range(8)),
+        "/down/0",
+    ]
+    assert fetcher.path_starts[-1] == ("/down/0", 5)
 
 
 def test_no_seed_origin_answers_in_a_list(temp_workspace: TempWorkspace) -> None:

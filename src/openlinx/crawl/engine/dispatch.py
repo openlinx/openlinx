@@ -68,7 +68,7 @@ async def run_crawl(
     started: float,
     activity: RunActivity,
 ) -> NormalizedUrl | None:
-    """Return the first actual Seed for failure reporting, including one learned in this run."""
+    """Return the first eligible Seed for failure reporting, including one learned this run."""
     seed = next(iter(seeds), None)
     seed_chain = SeedChain(context.planned_scope, seed if context.crawl_mode == "links" else None)
     if context.crawl_mode == "list":

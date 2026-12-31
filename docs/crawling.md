@@ -338,6 +338,13 @@ When requests stop getting answers, the Crawl pauses instead of recording the re
 - **An interrupt or `linx stop`** ends a pause at once. It cancels the probes, keeps the recorded errors and leaves URLs that were waiting at the pause `queued`. A Crawl that reaches its URL limit during a network pause waits for the pause to end.
 - **The Seed:** until the Seed's origin has answered, one request of its robots.txt or of the Seed without a response pauses the Crawl at once, since a network may come up or switch just as a Crawl starts. A probe that answers then requests robots.txt and the Seed again; when none does, the Crawl fails with `seed_unreachable`.
 
+In List and Sitemap modes, a failure at one Seed origin leaves the other origins
+eligible for requests. The initial `seed_unreachable` check considers only origins
+the Crawl can try. A probe uses a Seed that answered when one is available.
+Otherwise it uses an address from the failed requests. An excluded Seed or one
+blocked by robots.txt cannot become a probe just by appearing first in a file.
+The first listed Seed stays in the Crawl summary even if it is skipped.
+
 The events `crawl_paused` and `crawl_resumed` mark a pause, `progress` events go on during it with `paused` = true, and the counted `network_paused` warning says how often and how long the Crawl paused. It is written to stderr when the first pause begins, and the result counts every pause.
 
 ### Backstops
