@@ -156,6 +156,10 @@ plain text and the expansion budget across gzip members. The
 [fixture tests](../tests/fixture_site/test_robots_and_sitemaps.py) verify the bytes
 served for indexes and oversized files. The [Sitemap Command tests](../tests/cli/test_sitemap_mode.py)
 start with files alone, including an index that exhausts the URL limit.
+The [file and Seed tests](../tests/cli/test_sitemap_roles.py) compare both input
+orders, the queued file at the limit and its single request across Resume.
+They also cover a shorter redirect to a child file and the difference
+between a file response and a reachable Page.
 The [Sitemap Scope tests](../tests/crawl/test_sitemap_scope.py) check recorded hosts
 before either listed Page responds and flags on earlier Links after a file
 recovers on Resume. The [executor tests](../tests/crawl/test_page_executor.py)
@@ -166,9 +170,10 @@ check that an empty sitemap leaves Page preparation idle. Start with a
 [redirect failures](../tests/cli/test_sitemap_failures.py) and
 [failed or mislabelled files](../tests/cli/test_sitemap_responses.py).
 These cases read the recorded queue, including Seeds from an earlier run.
-The [file recovery test](../tests/cli/test_sitemap_recovery.py) checks that a
+The [file recovery tests](../tests/cli/test_sitemap_recovery.py) check that a
 file first read on Resume can supply Seeds already known through Links without
-repeating a request or losing a Page.
+repeating a request or losing a Page. A recovered index can also name a child
+file previously skipped at the Page depth limit.
 The [foreground Stop tests](../tests/cli/test_resume.py) release a sitemap response
 during the grace period and check that its Seeds survive with the response.
 

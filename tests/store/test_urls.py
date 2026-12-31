@@ -131,7 +131,14 @@ def test_a_sitemap_appends_new_seeds_in_the_unit_that_records_the_file(
         written = writer.run(
             record_fetched(
                 fetched,
-                sitemap_seeds=(Seed(c + "#top", c), Seed(a.url, a.url), Seed(b, b), Seed(c, c)),
+                sitemap_seeds=(
+                    Seed(c + "#top", c),
+                    Seed(sitemap.url + "#first", sitemap.url),
+                    Seed(a.url, a.url),
+                    Seed(b, b),
+                    *((Seed(c, c),) * 500),
+                    Seed(sitemap.url, sitemap.url),
+                ),
             )
         )
         assert written.tally == UrlTally(
@@ -142,7 +149,8 @@ def test_a_sitemap_appends_new_seeds_in_the_unit_that_records_the_file(
     assert query(crawl.path, "SELECT position, url FROM seeds ORDER BY position") == [
         (1, "https://site.test/a#earlier"),
         (2, "https://site.test/c#top"),
-        (3, "https://site.test/b"),
+        (3, "https://site.test/map#first"),
+        (4, "https://site.test/b"),
     ]
     assert query(
         crawl.path,

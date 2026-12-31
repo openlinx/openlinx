@@ -354,7 +354,13 @@ async def _fetched(
         entries = await sitemap_entries(context, fetched, url_response, response.body)
         listed, discovered = entries.listed, entries.children
     record = _fetched_record(fetched, url_response, discovered, rows, redirect=redirect)
-    return Recorded(fetched, record_fetched(record, sitemap_seeds=listed), failed_handlers)
+    return Recorded(
+        fetched,
+        record_fetched(
+            record, sitemap_seeds=listed, sitemap_max_redirects=context.settings.max_redirects
+        ),
+        failed_handlers,
+    )
 
 
 # Each record reads its values from the UrlResult, and from the outcome's record in it.

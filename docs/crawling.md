@@ -85,7 +85,7 @@ It produces no extra request or warning.
 
 Each distinct [normalised URL](#normalisation) listed for crawling becomes a
 Seed. The first spelling is kept in encounter order, including any fragment.
-OpenLinx reads the files before it requests the listed URLs. The hosts of all
+OpenLinx reads the files before it requests Pages. The hosts of all
 Seeds contribute to Scope, including those from the last file. The default
 maximum Crawl Depth is 0. As in [List mode](#list-mode), OpenLinx follows
 redirects and checks Resources. Set `crawl.max_depth` in the Workspace or
@@ -113,13 +113,25 @@ The Store records each supplied file as `sitemap_input`, a child as
 `sitemap_index` and a redirect target as `redirect`. A file and its entries
 are recorded together. OpenLinx finishes redirects at the current index
 level before reading the next level. Redirects do not add a nesting level.
-New listed URLs enter the queue at Crawl Depth 0 with
+New listed URLs normally enter the queue at Crawl Depth 0 with
 `discovered_via = 'xml_sitemap'` and no referring URL.
+
+A URL can have both roles. For example, a URL set can list a child file from
+an index. Its first listing in a URL set or text sitemap determines its spelling
+and position in `seeds`. The single `urls` row keeps the file's index depth
+and parent, or depth 0 and no parent for an explicit `--sitemap` input.
+If a redirect reaches the same child at a shallower level, the row records
+that redirect and the shorter path. The file still supplies its entries.
+OpenLinx reads the file once without requesting a separate Page, including
+across Stop and Resume. Naming a file only in an index or on the command
+line does not add a Seed.
+
 An address first reached through a redirect or a Link can become a Seed when
 a file lists it. This includes files that first succeed on Resume. The Store
 retains the response of an already fetched URL and updates the Crawl Depth
-of its Page. A Seed can be requested even if a previous path exceeded the
-Crawl Depth or redirect limit. Exclusions and robots.txt still apply.
+of its Page. A Seed or child file can be requested even if a previous
+path exceeded the Crawl Depth or redirect limit. Exclusions and robots.txt
+still apply.
 If a recovered file adds a Seed host, OpenLinx updates the Scope flags of
 URLs already found through Links before continuing the queue. An excluded
 URL on the new host becomes Internal and stays outside Scope.
@@ -200,13 +212,20 @@ When 10 responses in a row from one Internal host have status 403 or 429, the re
 
 ### Crawl Depth
 
-The Seed has `crawl_depth` = 0, and every other URL the fewest Links followed from the Seed to reach it, whatever order the responses come in. A Resource is one deeper than the Page that references it.
+Page requests start at `crawl_depth` = 0 for each Seed. Other URLs reached
+through Links take the shortest path from any Seed, whatever order the
+responses come in. A Resource is one deeper than the Page that references it.
+[Sitemap files](#file-requests-stop-and-resume) use the index depth.
 
 - **The depth barrier:** a Crawl Depth ends only when every followed URL of it is done, an Internal URL in the Scope reached by a Link that is not a Resource. A followed URL one deeper never starts before that, so a slow Page holds the next depth back, and the depth stays the shortest path.
 - **Checked URLs never wait:** External URLs, URLs outside the Scope and Resources are Checked URLs. They start in their depth's turn but never hold the next depth back, so a slow image or a slow outbound link costs no time.
 - **A Checked URL that is HTML:** a Resource Link to in-Scope HTML is parsed when it answers, even after its depth has ended. When nothing is left to start, the Crawl waits for every Checked URL and reads the queue again from the smallest depth, so what such a URL found is still crawled. A URL it reaches that is still `queued`, or in flight, takes the shorter depth, and the URLs found on a URL are recorded one deeper than its depth as the crawl file holds it; a URL already fetched keeps its depth.
 
-With `--max-depth <n>`, a URL deeper than `n` is not requested: it is recorded with `fetch_state` = `skipped` and `skip_reason` = `max_depth`. Resources of followed Pages are the exception, one deeper than `n` and no deeper, so with `--max-depth 0` the Seed's images are still checked. A URL that a Page reaches through a Resource Link is a Resource, even when that Page or another Page at the same depth or above hyperlinked it first, while it was not yet requested: an image that a gallery hyperlinks is still checked beyond the limit. There is no depth limit by default.
+With `--max-depth <n>`, a URL deeper than `n` is not requested: it is recorded with `fetch_state` = `skipped` and `skip_reason` = `max_depth`. Resources of followed Pages are the exception, one deeper than `n` and no deeper, so with `--max-depth 0` the Seed's images are still checked. A URL that a Page reaches through a Resource Link is a Resource, even when that Page or another Page at the same depth or above hyperlinked it first, while it was not yet requested: an image that a gallery hyperlinks is still checked beyond the limit.
+
+Follow links mode has no default depth limit. List and Sitemap modes default
+to a maximum Crawl Depth of 0. The nesting limit for sitemap indexes applies
+independently.
 
 The rows of `linx crawl site.test --max-depth 1`, for a Seed that links to `/a` and holds `/logo.png`, where `/a` links to `/b` and holds `/a.png`:
 
@@ -985,6 +1004,8 @@ The schema also reserves `xml_sitemap`, `sitemap_hreflang` and
 
 For URLs discovered from Pages, `discovered_via` records the Link type.
 For Seeds it records `seed`, `list` or `xml_sitemap` according to the Crawl Mode.
+An address also read as a [sitemap file](#file-requests-stop-and-resume)
+keeps `sitemap_input` or `sitemap_index`.
 For a Link, `found_on_url_id`
 points to the URL whose response supplied the Link. A Page that links to
 the same URL several times records it once. If a followed Link reaches a URL

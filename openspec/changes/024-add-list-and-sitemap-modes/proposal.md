@@ -17,7 +17,7 @@ results from the same Store as a Crawl in Follow links mode.
   `crawl.crawl_mode` is `list` or `sitemap`. Listed URLs use `list` or `xml_sitemap`
   respectively and have no referring URL. A sitemap file also listed as a Seed keeps
   its position in `seeds` and its file role in `urls`. Read it once as a file.
-- Resolve Scope from all Seeds before dispatching any Seed. The default maximum Crawl Depth
+- Resolve Scope from all Seeds before requesting Pages. The default maximum Crawl Depth
   is 0, with the usual Resource exception. An explicit `--max-depth` or Workspace
   `crawl.max_depth` takes precedence.
 - Input files and sitemaps can name hosts the operator did not choose. Reject Basic Auth

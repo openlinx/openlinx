@@ -222,8 +222,10 @@ uses the saved queue even if the input file has gone.
 for more files. The [Command tests](../tests/cli/test_sitemap_mode.py) cover
 XML, indexes, gzip, empty inputs and Resume after the URL limit is reached
 before the first Seed. [Resume tests](../tests/cli/test_sitemap_resume.py)
-also cover earlier Seeds and pending files. Both new modes run in the
-foreground. See the [024 checklist](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
+also cover earlier Seeds and pending files. A [file that is also a Seed](../tests/cli/test_sitemap_roles.py)
+retains its first listed spelling and is requested just once as a file.
+Both new modes run in the foreground. See the
+[024 checklist](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
 
 ## Historical checkpoints
 

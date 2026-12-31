@@ -374,7 +374,8 @@ seeds = public_table(
         comment="The 1-based order in which the Seed was given.",
     ),
     Column("url", Text, nullable=False, comment="The Seed URL as given."),
-    comment="The Seeds the Crawl started from, in the order they were given.",
+    comment="Seeds in input order. Sitemap mode records the first spelling listed for each "
+    "normalised URL, including URLs also read as sitemap files.",
     change=15,
 )
 
@@ -414,7 +415,13 @@ urls = public_table(
         nullable=False,
         comment="1 when the URL is inside the Scope, so it may be followed.",
     ),
-    Column("crawl_depth", Integer, nullable=False, comment="Crawl Depth; 0 for Seeds."),
+    Column(
+        "crawl_depth",
+        Integer,
+        nullable=False,
+        comment="Crawl Depth. Seeds start at 0. Sitemap files keep their index depth even "
+        "when listed as Seeds.",
+    ),
     Column(
         "discovered_via",
         Text,
@@ -427,7 +434,8 @@ urls = public_table(
         "found_on_url_id",
         Integer,
         ForeignKey("urls.id"),
-        comment="The URL whose response gave that Link; NULL for Seeds.",
+        comment="The URL that supplied the Link or child sitemap. NULL for Seeds unless "
+        "the row records a child sitemap.",
     ),
     Column(
         "fetch_state",
@@ -1385,6 +1393,20 @@ def _seed_snapshot(public: Table) -> Table:
 
 seed_chain_pages = _seed_snapshot(pages)
 seed_chain_cookies = _seed_snapshot(cookies)
+
+# A file can be listed as a Seed or lose its index parent to a shorter redirect.
+# Save only those overlaps while the Crawl can still discover more files.
+_OVERLAP_COLUMNS = (
+    Column("url_id", Integer, primary_key=True, autoincrement=False),
+    Column("listed", Flag, nullable=False),
+)
+sitemap_overlaps = Table(
+    "_sitemap_overlaps",
+    MetaData(),
+    *_OVERLAP_COLUMNS,
+    *_checks("_sitemap_overlaps", _OVERLAP_COLUMNS),
+    sqlite_strict=True,
+)
 
 links = public_table(
     "links",

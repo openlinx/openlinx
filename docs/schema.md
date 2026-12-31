@@ -17,6 +17,11 @@ Seed's Redirect Chain settles without a final response. The Crawl creates these
 tables only when it needs to keep excluded rows for Continue. It drops them
 when the chain settles with a response or the Crawl completes.
 
+`_sitemap_overlaps` keeps file roles that a single frontier row cannot express.
+It records a file's URL ID and whether it has already been listed as a Seed.
+This also preserves an index reference when a shorter redirect takes precedence.
+The Crawl drops this internal table on completion.
+
 ## How to read a table section
 
 Each table has a section headed ``## Table `<name>` ``, with a description and one row per column, in table order:
@@ -131,7 +136,7 @@ The Crawl's metadata, in exactly one row.
 
 ## Table `seeds`
 
-The Seeds the Crawl started from, in the order they were given.
+Seeds in input order. Sitemap mode records the first spelling listed for each normalised URL, including URLs also read as sitemap files.
 
 | Column | Type | Null | Key | Format | Values | Description |
 |---|---|---|---|---|---|---|
@@ -150,9 +155,9 @@ One row for each distinct normalised URL of the Crawl; the frontier is its queue
 | `origin_id` | INTEGER | no | → `origins.id` | | | The URL's origin: its scheme, host and port. |
 | `is_internal` | INTEGER | no | | `boolean` | | 1 for an Internal URL, 0 for an External URL. |
 | `in_scope` | INTEGER | no | | `boolean` | | 1 when the URL is inside the Scope, so it may be followed. |
-| `crawl_depth` | INTEGER | no | | | | Crawl Depth; 0 for Seeds. |
+| `crawl_depth` | INTEGER | no | | | | Crawl Depth. Seeds start at 0. Sitemap files keep their index depth even when listed as Seeds. |
 | `discovered_via` | TEXT | no | | | `seed`, `hyperlink`, `canonical`, `pagination`, `hreflang`, `iframe`, `meta_refresh`, `http_refresh`, `image`, `css`, `javascript`, `video`, `audio`, `media`, `amphtml`, `mobile_alternate`, `misc`, `xml_sitemap`, `sitemap_hreflang`, `javascript_redirect`, `redirect`, `list`, `sitemap_input`, `sitemap_index` | How the URL was found: seed, or the type of the Link the Provenance rule takes, a followed one once one has reached it, a Resource Link over another type. |
-| `found_on_url_id` | INTEGER | yes | → `urls.id` | | | The URL whose response gave that Link; NULL for Seeds. |
+| `found_on_url_id` | INTEGER | yes | → `urls.id` | | | The URL that supplied the Link or child sitemap. NULL for Seeds unless the row records a child sitemap. |
 | `fetch_state` | TEXT | no | | | `queued`, `fetched`, `error`, `skipped` | Frontier state: waiting, a response was recorded, no response, or not requested. |
 | `ever_processed` | INTEGER | no | | `boolean` | | 1 once a fetched or error outcome has committed for this URL, otherwise 0. |
 | `skip_reason` | TEXT | yes | | | `excluded`, `blocked_by_robots_txt`, `robots_unreachable`, `nofollow`, `link_type_not_followed`, `external_not_checked`, `max_depth`, `max_redirects`, `url_too_long` | Why a skipped URL was not requested. |

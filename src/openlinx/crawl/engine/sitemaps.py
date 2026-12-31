@@ -97,8 +97,10 @@ def _settled(
     scope = input_scope(
         listed, scope=planned.mode, include=planned.include, exclude=planned.exclude
     )
-    # A skipped Seed still defines Scope, but its origin cannot answer a probe.
-    eligible = tuple(seed for seed in listed if scope.decide(seed).skip_reason is None)
+    # Files and skipped Seeds contribute hosts to Scope but cannot answer Page probes.
+    eligible = tuple(
+        seed for seed in listed if seed in keys and scope.decide(seed).skip_reason is None
+    )
     return eligible, scope
 
 
@@ -113,7 +115,7 @@ async def settle_sitemaps(run: Run, answered: NormalizedUrl | None) -> Normalize
         eligible, scope = await asyncio.to_thread(
             _settled, spellings, keys, context.planned_scope, context.strip_params
         )
-    run.pause.set_seeds(eligible, answered)
+    run.pause.set_seeds(eligible, answered if answered in eligible else None)
     run.seed_chain.scope = scope
     changed_hosts = scope.seed_hosts != context.planned_scope.seed_hosts
     await context.writer.run_async(

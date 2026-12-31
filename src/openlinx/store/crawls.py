@@ -15,6 +15,7 @@ from msgspec import DecodeError, convert
 from msgspec.json import Decoder
 from sqlalchemy import Connection, Integer, bindparam, func, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.schema import DropTable
 
 from openlinx import __version__
 from openlinx.file_open import create_file_no_follow
@@ -60,6 +61,7 @@ from openlinx.store.schema import (
     metadata,
     rules,
     seeds,
+    sitemap_overlaps,
     urls,
 )
 from openlinx.store.transitions import check_transition
@@ -223,6 +225,7 @@ def set_state(
     )
     if state == "completed":
         discard_seed_pages(connection)
+        connection.execute(DropTable(sitemap_overlaps, if_exists=True))
 
 
 def record_state(
