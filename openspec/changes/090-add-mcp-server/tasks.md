@@ -1,6 +1,11 @@
 > **Draft** — re-grounded against the code with `/opsx:update` before this change starts; `Green:` names are hints, not requirements.
 
-Drive each scenario from red to green. [Related tasks for one outcome](../../../CONTRIBUTING.md#commits-and-pull-requests) may share one commit. Use the release scope in proposal.md. The v0.1.1 tools include `crawl_resume`. List, Sitemap, dry run, the Report tools and the plugin are v0.2.
+[Revisit this plan](../../../ROADMAP.md#priorities-after-rc1) when a specific
+client needs MCP. Check the [initial tools](proposal.md#what-changes),
+including `crawl_resume`, separately from the full catalogue. List, Sitemap,
+dry run, the Report tools and the plugin are follow-ups.
+
+Drive each scenario from red to green. [Related tasks for one outcome](../../../CONTRIBUTING.md#commits-and-pull-requests) may share one commit.
 1. Write the failing test at the named seam (docs/testing.md) and watch it fail for the right reason.
 2. Write only enough code to make it pass.
 3. Run the [checks due for this change](../../../CONTRIBUTING.md#checks) and the affected tests.
@@ -123,14 +128,14 @@ MCP-seam tests use an in-process MCP client session. Crawls in tests always targ
 - [ ] 9.7 Drive "Pins agree" (install-and-packaging seam). Add `packaging/mcpb/.python-version` to the pin test of `100-add-installers`.
 - [ ] 9.8 Drive "Bundle built in the release" (install-and-packaging seam). The `build` job of `.github/workflows/release.yml` runs `scripts/build_mcpb.py` before it writes `SHA256SUMS`.
 - [ ] 9.9 Drive "Bundle is a release asset" (install-and-packaging seam). The `github-release` job attaches `openlinx-<version>.mcpb`.
-- [ ] 9.10 Docs: add a "Claude Desktop" section to `docs/mcp.md`, and the `.mcpb` to the release assets in `docs/releasing.md`. Check it by hand on Windows and macOS: install the bundle, keep the default Workspace setting, then run a small `crawl_start`, `crawl_status` and `summary`. Exercise dry run and `report` in v0.2. Record the results in the PR.
+- [ ] 9.10 Docs: add a "Claude Desktop" section to `docs/mcp.md`, and the `.mcpb` to the release assets in `docs/releasing.md`. Check it by hand on Windows and macOS: install the bundle, keep the default Workspace setting, then run a small `crawl_start`, `crawl_status` and `summary`. Exercise dry run and `report` as each becomes available. Record the results in the PR.
 - [ ] 9.11 Review: run the code-review skill on group 9's commits, then refactor with affected checks green.
 
 ## 10. Plugin config and client snippets
 
-- [ ] 10.1 **v0.2** Drive "Plugin MCP config" (install-and-packaging seam) by adding `.mcp.json` at the repository root.
+- [ ] 10.1 With the plugin marketplace, drive "Plugin MCP config" (install-and-packaging seam) by adding `.mcp.json` at the repository root.
 - [ ] 10.2 Drive "Codex snippet" (install-and-packaging seam).
 - [ ] 10.3 Drive "JSON snippets" (install-and-packaging seam) for Cursor, VS Code and Gemini CLI.
 - [ ] 10.4 Drive "Claude Code, Workspace and Windows notes" (install-and-packaging seam).
-- [ ] 10.5 Docs: add the README pointer to `docs/mcp.md`, and check the snippets in Codex and in Cursor or VS Code. In v0.2 add a CONTRIBUTING note about the project-level `.mcp.json` and check the plugin in Claude Code. Record the results in the PR.
+- [ ] 10.5 Docs: add the README pointer to `docs/mcp.md`, and check the snippets in Codex and in Cursor or VS Code. With the plugin marketplace, add a CONTRIBUTING note about the project-level `.mcp.json` and check the plugin in Claude Code. Record the results in the PR.
 - [ ] 10.6 Review: run the code-review skill on group 10's commits and on the whole change, then refactor with affected checks green.

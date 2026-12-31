@@ -38,7 +38,8 @@ copy. The current release candidate stays unchanged.
 
 ## Non-goals
 
-- [v0.1.1](../../../ROADMAP.md#v011-the-mcp-server) owns MCP support.
+- [Revisit MCP support](../../../ROADMAP.md#priorities-after-rc1)
+  when a specific client needs it.
 - [v0.2](../../../ROADMAP.md#v02-crawl-control-reports-ci-gate-link-graph)
   covers List and Sitemap Crawl Modes, Segments and link graph calculations.
 - The [backlog](../../../ROADMAP.md#backlog) covers data import and search

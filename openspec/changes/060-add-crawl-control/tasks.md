@@ -9,7 +9,7 @@ Keep the Standards and Spec review for every group.
 
 A slice that needs a new table or column adds it through `018`'s `public_table()`, with its description, and updates `docs/schema.md` in the same commit, so the contract test never goes red. "The slow fixture site" is the one defined in the spec, built with the fixture site's `delay` option.
 
-**Releases:** groups 0–6 are 060-min and `resume`, in v0.1 (ROADMAP). Group 7 is v0.1.1, and groups 8–11 are v0.2 except 8.4. The background command line check in 8.4 belongs with group 5 because new Crawls already accept secrets.
+**Releases:** groups 0–6 are 060-min and `resume`, in v0.1 (ROADMAP). Plan group 7 with [090](../../../ROADMAP.md#priorities-after-rc1) when a specific client needs MCP. Groups 8–11 are v0.2 except 8.4. The background command line check in 8.4 belongs with group 5 because new Crawls already accept secrets.
 
 **v0.1 qualification**
 
@@ -153,7 +153,7 @@ Seams (docs/testing.md):
 - [x] 6.4 **Guard:** every v0.1 code this change declares (design D14) is listed by `linx commands` with its level and exit code, at the CLI seam. The v0.2 codes join the guard in the slices that raise them.
 - [x] 6.5 Review: run the code-review skill on groups 1–6 against `specs/crawl-control/spec.md`, then refactor with affected checks green.
 
-## 7. (v0.1.1) Crawls started without a command line
+## 7. (with 090) Crawls started without a command line
 
 - [ ] 7.1 [Services] Drive "A Crawl started through the Crawl Service records an equivalent command": the `argv` for Follow links mode of the command renderer (design D10), synthesised for a caller without a command line.
 

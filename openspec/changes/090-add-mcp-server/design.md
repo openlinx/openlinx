@@ -11,7 +11,7 @@ See proposal.md for the motivation. The facts that shape this design:
   - Cursor: `.cursor/mcp.json` `mcpServers`
   - VS Code: `.vscode/mcp.json` `servers`
   - Gemini CLI: `~/.gemini/settings.json` `mcpServers`
-- **v0.1.1 will build on v0.1.** The server reuses the CLI services for Crawls and queries, the Skill from 080 and the release workflow from 085. Reports and the plugin follow in v0.2. Keep the server as thin as the CLI (docs/architecture.md).
+- [Revisit the server](../../../ROADMAP.md#priorities-after-rc1) when a specific client needs MCP. The server reuses the v0.1 CLI services for Crawls and queries, the Skill from 080 and the release workflow from 085. Reports and the plugin follow the initial tools. Keep the server as thin as the CLI (docs/architecture.md).
 - **No environment variables are settings** (`010-add-workspace-and-cli-contract`). The server's only way to choose a Workspace is its `--workspace` argument.
 
 ## Goals / Non-Goals
@@ -96,13 +96,13 @@ icon.png
   2. runs `uv lock`
   3. zips the files into `dist/openlinx-<version>.mcpb`
 - CI validates the result with `npx @anthropic-ai/mcpb validate`.
-- This change adds the bundle to the release pipeline of `085-add-release`: the `build` job runs `scripts/build_mcpb.py` before it writes `SHA256SUMS`, and the `github-release` job attaches `openlinx-<version>.mcpb`. The first release that carries it is v0.1.1.
+- Starting with the first release that includes the server, `085-add-release` builds and publishes the bundle. The `build` job runs `scripts/build_mcpb.py` before it writes `SHA256SUMS`, and the `github-release` job attaches `openlinx-<version>.mcpb`.
 - The bundle's `.python-version` joins the pin test of `100-add-installers`, so the bundle, both install scripts and `requires-python` move together.
 - The exact `mcp_config` for the `uv` type follows the uv example in the MCPB repository. Implementation checks it with the validator and a manual install.
 - *Alternative:* server type `python` with vendored dependencies. It means a large archive and platform-specific wheels (aiohttp, selectolax, msgspec, zstandard) per OS, and it gets no uv-managed Python.
 
 ### D10. The plugin `.mcp.json` runs `linx mcp` from PATH
-The v0.1.1 client example lives in `docs/mcp.md`. This plugin design applies to v0.2.
+The initial client example lives in `docs/mcp.md`. The plugin configuration follows with 080's plugin marketplace.
 
 The plugin's Skill drives the installed CLI, so the MCP server should be the same version. Without `--workspace`, the server finds the project's Workspace from the working folder, as the CLI does.
 - *Alternative:* `uvx --python 3.14 linx mcp`. It works without an installed CLI, but it can run a different version than the CLI and starts more slowly.
@@ -159,4 +159,4 @@ This is new functionality with nothing to migrate. When the product name changes
 - When `--workspace` is the home folder (the bundle's default), should settings be read from `~/openlinx.toml` or `~/.openlinx/openlinx.toml`? That depends on how `010-add-workspace-and-cli-contract` treats a `--workspace` equal to the home folder. The data folder is `~/.openlinx/` either way.
 - Should there be a read-only server mode (`linx mcp --read-only`) that hides `crawl_start`, `crawl_stop`, `crawl_resume` and `report`, for cautious users? It would be an additive flag.
 - Should `crawl_start` refuse, by itself, a Crawl above 5,000 estimated URLs unless the call confirms it? This would be a hard guard. For now the instructions hand such Crawls off.
-- Should polling move to MCP Tasks once Claude Desktop and Codex support them? That is a v1.0 decision.
+- Should polling move to MCP Tasks once Claude Desktop and Codex support them?

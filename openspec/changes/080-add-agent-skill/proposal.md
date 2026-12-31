@@ -37,7 +37,7 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
   - By default it replaces generated copies of the same or an older version. Replacing a newer or hand-made Skill requires `--force`.
   - `--require-missing` creates a Skill only at an unoccupied destination. The installers use it to preserve edits even when another process creates the Skill during installation.
   - It prints a JSON result that lists every path it wrote. A target that fails carries an error in the full diagnostic shape.
-- **Outdated-Skill notice.** When an installed Skill is older than the CLI, a Command writes one `skill_outdated` warning diagnostic to stderr. `skill install`, `doctor` and the background process of a detached Crawl never print it. `090-add-mcp-server` adds `mcp` to that list in v0.1.1. There is no environment variable to turn it off.
+- **Outdated-Skill notice.** When an installed Skill is older than the CLI, a Command writes one `skill_outdated` warning diagnostic to stderr. `skill install`, `doctor` and the background process of a detached Crawl never print it. `090-add-mcp-server` adds `mcp` to that list when the server ships. There is no environment variable to turn it off.
 - **Repository copy and plugin marketplace.** The repository copy ships in v0.1. The marketplace manifests follow in v0.2.
   - a generated `skills/openlinx/` folder in the repository
   - `.claude-plugin/plugin.json`
@@ -72,7 +72,7 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
 - Workflows for Commands that don't exist yet are added in the releases that bring those Commands:
   - `links`, `redirects`, `sitemaps`: **v0.2**
   - `diff`, `duplicates`, `structured-data`: **v0.3**
-- The plugin's MCP server config (`.mcp.json`) belongs to `090-add-mcp-server`, in **v0.1.1**. The install scripts behind the one-liners belong to `100-add-installers` (v0.1), and the release pipeline to `085-add-release` (v0.1).
+- The plugin's MCP server config (`.mcp.json`) belongs to [`090-add-mcp-server`](../../../ROADMAP.md#priorities-after-rc1) and depends on the plugin marketplace. The install scripts behind the one-liners belong to `100-add-installers` (v0.1), and the release pipeline to `085-add-release` (v0.1).
 - No `linx skill generate` Command. Generation for the repository is a developer script, as the maintainer decided on 2026-09-27.
 - Replacing a Skill discards local edits to the folder. No release plans a merge.
 - There is no `linx skill uninstall` in v0.1. The uninstall steps are documented by `100-add-installers`.
@@ -98,7 +98,7 @@ AI agents are OpenLinx's main users, but a CLI alone does not tell an agent when
   - `060-add-crawl-control`: the dry-run `command` and `estimate`, `--detach`, `status`, and the background Crawl's log file
   - `070-add-html-report`: Report Section ids, `report brief` and the Report Notes file contract
 - **Used by:**
-  - `090-add-mcp-server` (v0.1.1): `doctor`, the plugin manifests and the outdated-Skill notice
+  - `090-add-mcp-server` (deferred until a specific client needs MCP): `doctor`, the plugin manifests and the outdated-Skill notice
   - `085-add-release`: the release check of the repository copy, which uses `scripts/generate_skill.py`
   - `100-add-installers`: the scripts behind the one-liners
 - **Dependencies:** Jinja2 for the Markdown templates, which it shares with the Report, and `packaging` for PEP 440 version comparison.
