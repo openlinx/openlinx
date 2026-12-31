@@ -14,9 +14,9 @@ results from the same Store as a Crawl in Follow links mode.
   gzip and up to three nested index levels. It detects loops, warns on failed sitemaps
   (`sitemap_failed`) and caps expansion at 100 MiB (`sitemap_too_large`).
 - Both modes use the [schema v1](../../../docs/schema.md) values already reserved for them.
-  `crawl.crawl_mode` is `list` or `sitemap`. The ordered Seeds have normalised `urls` rows
-  with `discovered_via` set to `list` or `xml_sitemap` respectively and `found_on_url_id`
-  set to NULL. Sitemap files use `sitemap_input` or `sitemap_index`.
+  `crawl.crawl_mode` is `list` or `sitemap`. Listed URLs use `list` or `xml_sitemap`
+  respectively and have no referring URL. A sitemap file also listed as a Seed keeps
+  its position in `seeds` and its file role in `urls`. Read it once as a file.
 - Resolve Scope from all Seeds before dispatching any Seed. The default maximum Crawl Depth
   is 0, with the usual Resource exception. An explicit `--max-depth` or Workspace
   `crawl.max_depth` takes precedence.

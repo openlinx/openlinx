@@ -104,3 +104,8 @@ the Command and the fixture request log. Keep documentation with the behaviour.
 - [x] 4.16 [1+2+3+6] Drive "No file yielded a Seed". Check the completed result and
   stored input. Keep rejecting a missing Seed in other modes and a Sitemap Crawl with
   neither a Seed nor an input. Document the empty result and Resume behaviour.
+- [ ] 4.17 [1+3+6] Drive "A sitemap input is also a listed Seed" in both orders.
+  Verify the first spelling, exact positions, one file request and the Pages.
+- [ ] 4.18 [1+3+6] Drive "An index and a URL set name the same file" in both orders.
+  Verify the stored queue and Seeds at the limit, the file depth and parent, then
+  the same Crawl, request counts and ordered Seeds after Resume. Document both roles.

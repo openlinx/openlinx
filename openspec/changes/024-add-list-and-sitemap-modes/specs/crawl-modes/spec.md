@@ -94,7 +94,7 @@ enter the Crawl at depth 0 with List provenance even when there are no queued UR
 
 ### Requirement: Sitemap mode
 
-**In short:** Listed URLs are Seeds and the sitemap files have their own URL rows.
+**In short:** A listed URL stays a Seed even when the Crawl reads it as a sitemap file.
 
 `linx crawl --sitemap <url>` SHALL accept repeated `--sitemap` options and set
 `crawl.crawl_mode` to `sitemap`.
@@ -102,11 +102,15 @@ enter the Crawl at depth 0 with List provenance even when there are no queued UR
 - The Crawl SHALL read XML sitemaps, sitemap indexes, gzip recognised by its content
   and plain-text sitemaps with one URL per line. It SHALL follow every sitemap in an
   index through up to three nested index levels, reading each sitemap URL at most once.
-- `seeds` SHALL keep the first spelling of each distinct normalised listed URL in
-  encounter order. Its `urls` row SHALL have `crawl_depth` = 0,
-  `discovered_via` = `xml_sitemap` and `found_on_url_id` = NULL.
-- The Crawl SHALL record sitemap files in `urls` with `discovered_via` = `sitemap_input`
-  for a command-line input and `sitemap_index` for a file listed in an index.
+- `seeds` SHALL keep the first spelling of each distinct normalised URL from a URL set
+  or text sitemap in encounter order. Naming a file as an input or in an index alone
+  SHALL NOT add a Seed.
+- A listed URL's `urls` row SHALL have `crawl_depth` = 0, `discovered_via` = `xml_sitemap`
+  and `found_on_url_id` = NULL unless the URL is also a sitemap file.
+- For a sitemap file the single `urls` row SHALL retain the file's depth and provenance.
+  A command-line input uses `sitemap_input` and takes precedence over `sitemap_index`
+  for an index entry. If a listed URL is also a file, in either discovery order,
+  the Crawl SHALL read it as a file without a separate Page request, including on Resume.
 - A fetch or parse failure SHALL produce `sitemap_failed` and allow the remaining sitemaps
   to proceed. No sitemap SHALL be decompressed or parsed beyond 104,857,600 bytes
   (100 MiB). A larger one SHALL produce `sitemap_too_large`.
@@ -128,6 +132,23 @@ enter the Crawl at depth 0 with List provenance even when there are no queued UR
 - **WHEN** `linx crawl --sitemap {site}/sitemap_index.xml` runs and the index lists `/s2.xml`
 - **THEN** `{site}/sitemap_index.xml` has `discovered_via` = `sitemap_input` and
   `{site}/s2.xml` has `discovered_via` = `sitemap_index`
+
+#### Scenario: A sitemap input is also a listed Seed
+- **WHEN** `/set` lists `/both#first` and `/a`, `/both` lists `/b`, and the two files
+  are supplied as `--sitemap` inputs in that order
+- **THEN** the Seeds in order are `/both#first`, `/a`, `/b`
+- **AND** reversing the inputs gives `/b`, `/both#first`, `/a`
+- **AND** in either order `/both` has one request, one `sitemap_input` row and no Page
+
+#### Scenario: An index and a URL set name the same file
+- **WHEN** `/set` lists `/both#first` and `/a`, `/index` names the child `/both`,
+  and `/both` lists `/both#again` and `/b`
+- **AND** the two inputs `/set` and `/index` in either order exhaust `--max-urls 2`
+- **THEN** the stopped Crawl has Seeds `/both#first` and `/a` in order, and `/both`
+  is queued once at depth 1 with `sitemap_index` and `/index` as its referring URL
+- **WHEN** Resume raises the limit to 5
+- **THEN** the same Crawl completes with Seeds `/both#first`, `/a`, `/b` in order,
+  one request per URL across both runs and Pages only for `/a` and `/b`
 
 #### Scenario: A plain-text sitemap is read
 - **WHEN** the sitemap text is `http://site.test/a` LF `http://site.test/b` LF
@@ -210,7 +231,8 @@ setting SHALL remain available. Follow links mode SHALL retain its existing poli
 
 **In short:** The first Seed already shares a Scope with every later Seed.
 
-Before requesting any Seed, the Crawl SHALL record a Scope covering the hosts of all Seeds.
+Before dispatching any listed URL as a Page, the Crawl SHALL record a Scope covering
+the hosts of all Seeds, including those also read as files.
 With `--scope subdomains` it SHALL include the registrable domains of all Seeds, retaining
 a Seed host itself when it has no registrable domain.
 

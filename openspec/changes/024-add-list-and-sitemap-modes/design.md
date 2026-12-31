@@ -49,14 +49,22 @@ enumeration values and keeps `seeds.url` as given. No migration or version bump 
 | Input | `crawl.crawl_mode` | Seed `urls.discovered_via` | `crawl_depth` | `found_on_url_id` |
 |---|---|---|---|---|
 | List | `list` | `list` | 0 | NULL |
-| Sitemap | `sitemap` | `xml_sitemap` | 0 | NULL |
+| Sitemap, listed URL only | `sitemap` | `xml_sitemap` | 0 | NULL |
 
-Keep the sitemap files themselves as URL rows with `sitemap_input` or `sitemap_index`.
-A Seed has no referring URL, even when its spelling came from a sitemap.
+Treat Seed membership and file dispatch as separate decisions. The unique `urls` key
+can already belong to an input or a child file when a URL set first lists it.
+Basing Seed admission on insertion of a frontier row would lose its position.
+Conversely, if an index names a queued listed URL, use the index depth and parent
+so the reader sees the file's contents. Keep an explicit file input at depth 0.
+Only the file request consumes the URL budget for this key.
+
+Commit the ordered Seeds and file discoveries with the response. On Resume, use
+the recorded Seeds with the same normalisation settings to recognise repeated
+listings. Preserve the file's result and keep its URL out of Page probes.
 
 ### D3. Resolve Scope before dispatching Seeds
 
-**In short:** All Seed hosts must be known before the first Seed request or Page preparation.
+**In short:** Resolve all Seed hosts before the first Page request or Page preparation.
 
 Build [ScopeRules](../../../src/openlinx/crawl/scope.py) from all normalised Seeds.
 For `subdomains` retain the registrable domains and any hosts without one through the
@@ -65,7 +73,7 @@ frontier classification and Page preparation. Adding hosts as responses arrive c
 misclassify a Link from the first Page to the last Seed's host.
 
 For List mode, resolve Scope before starting the Crawl. For Sitemap mode, finish reading
-the inputs and nested indexes before dispatching any listed URL. Sitemap file requests
+the inputs and nested indexes before dispatching any listed URL as a Page. File requests
 must be possible before the list of Seed hosts is known.
 
 [Dispatch](../../../src/openlinx/crawl/engine/dispatch.py) creates one
