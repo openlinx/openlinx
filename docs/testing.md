@@ -144,6 +144,13 @@ The [redirect timing tests](../tests/crawl/test_redirect_waits.py) use the
 Crawl Service with a fake clock and the real Store. They compare request
 times with queued URLs and recorded attempts across Stop and Resume.
 
+The [List input tests](../tests/crawl/test_list_input.py) check line decoding and
+deduplication. The [List Command tests](../tests/cli/test_list_mode.py) compare
+input with requests and recorded Seeds. The [Scope tests](../tests/crawl/test_list_scope.py)
+read the Store before the first Page responds. See [effective depth](../tests/cli/test_input_depth.py)
+and request identity on [start](../tests/cli/test_mode_identity.py) and
+[Resume](../tests/cli/test_mode_resume.py) for the other input checks.
+
 The [live Status tests](../tests/crawl/test_status.py) read a heartbeat during a
 Crawl with a fake clock. The [Status timing tests](../tests/crawl/test_status_timings.py)
 check elapsed time and average rate across runs stored in SQLite.

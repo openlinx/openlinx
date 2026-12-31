@@ -102,7 +102,8 @@ file and start a new Crawl.
 - `started_at` is the start of the first run. `completed_at` records when the
   Crawl completed. For a failed Crawl, `error` gives its recorded diagnostic
   when available.
-- `crawl_mode` is `links` for Follow links mode. `seed` gives the starting URL,
+- `crawl_mode` is `links` for Follow links mode or `list` for [List mode](crawling.md#list-mode).
+  `seed` gives the first Seed,
   `seed_count` the number of Seeds, and `section_crawl` whether Scope is limited
   to a site section.
 - `urls` gives the discovered, fetched, error, skipped and queued counts.

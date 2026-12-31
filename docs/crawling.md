@@ -17,12 +17,56 @@ linx crawl https://site.test/shop/ --concurrency 2
 
 The Crawl requests the Seed, reads the Links of each response it parses, follows the hyperlinks in its Scope and checks the others, unless they are skipped (see [External URLs](#external-urls)), Crawl Depth by Crawl Depth (see [Crawl Depth](#crawl-depth)): every followed URL at one depth is done before any followed URL one deeper starts, and the URLs of a depth start in the order they were first recorded (`urls.id`), several at a time (see [Requests in flight](#requests-in-flight)). The `urls` table is the queue: a URL waits there as `queued` until its response is recorded, and a URL found twice is recorded once. A response is parsed for Links when its URL is in the Scope, its status is 2xx and its `Content-Type` is HTML (`text/html` or `application/xhtml+xml`); a PDF, an image, a response without a `Content-Type` or the response of an External URL is recorded but not parsed.
 
+### List mode
+
+Use `linx crawl --list urls.txt` for one foreground Crawl over a set of URLs. Each
+line supplies an absolute HTTP or HTTPS URL. Use `--list -` to read standard input.
+
+```sh
+linx crawl --list urls.txt
+printf '%s\n' https://example.org/a https://example.org/b | linx crawl --list -
+linx crawl --list urls.txt --max-depth 1
+```
+
+Save the list as UTF-8, with or without a byte order mark, or UTF-16 with a byte
+order mark. Both LF and CR LF work. Windows PowerShell 5.1 can change non-ASCII
+text in a pipeline. Use `Out-File` and pass the resulting file to `--list`.
+
+OpenLinx trims whitespace, ignores blank lines and lines starting with `#`, and
+reports invalid URLs and undecodable lines in one `list_invalid_lines` warning.
+If there is no valid URL, `empty_list` ends the Command before it creates a Crawl.
+Each distinct [normalised URL](#normalisation) becomes one Seed, after applying
+[`--strip-params`](#stripping-query-parameters). The first spelling of each Seed
+stays in `seeds` in input order, including any fragment. Each corresponding `urls`
+row starts at Crawl Depth 0 with `discovered_via = 'list'` and no referring URL.
+
+The hosts of all Seeds form the Scope before the first Page request. With
+`--scope subdomains`, include each registrable domain and keep hosts without one,
+such as IP addresses, as exact matches. List mode defaults to a maximum Crawl
+Depth of 0. OpenLinx checks the listed URLs, follows redirects and requests
+Resources of followed Pages. It records Links beyond the limit as skipped.
+Set `crawl.max_depth` in the Workspace or pass `--max-depth` to follow more Links.
+An explicit `--max-depth 0` overrides a positive Workspace value.
+
+Choose one input per Command. A positional URL together with `--list` gives
+`mode_conflict`. List mode rejects a second `--list`, `--scope subfolder` and `--detach` with
+`option_conflict`. A file can name additional hosts, so enabled Basic Auth and
+custom request headers also give `option_conflict` before any request, including
+robots.txt. This covers `--auth`, `--header` and the corresponding Workspace settings.
+Use `--user-agent` to identify the crawler.
+
+After [Stop](#stopping-a-crawl), use `linx resume --crawl <id>`. The Crawl keeps
+its Seeds, Scope and effective depth. Resume needs neither the list file nor
+standard input. It restores any missing Seed rows in the URL queue, retains
+fetched URLs and checks the same restrictions on saved and supplied credentials
+and custom headers before starting a new run.
+
 ### Options and `[crawl]` settings
 
 Use `--workspace PATH` or `--workspace-name NAME` to choose where to store the
 Crawl and [which settings file to read](workspace.md#which-settings-file-applies).
 If the [Workspace search](workspace.md#finding-the-workspace) ends at the
-global Workspace, the Seed host selects a named Workspace.
+global Workspace, the first valid Seed host selects a named Workspace.
 
 ```sh
 linx crawl https://shop.example.com/ --workspace-name shop --crawl-name spring
@@ -52,7 +96,7 @@ Every crawl setting is an option of `linx crawl` and a key of the `[crawl]` tabl
 | `--strip-params <globs>` | `strip_params` | `[]` | Query parameters removed from every URL before it is recorded or requested (see [Stripping query parameters](#stripping-query-parameters)). |
 | `--include <regex>` | `include` | `[]` | When given, an Internal URL that matches no include pattern is checked but not followed; give the option once per pattern. |
 | `--exclude <regex>` | `exclude` | `[]` | A URL that the pattern matches is never requested; give the option once per pattern (see [Include and exclude patterns](#include-and-exclude-patterns)). |
-| `--max-depth <n>` | `max_depth` | none | The deepest Crawl Depth whose URLs are requested, 0 or more; Resources of followed Pages are requested one deeper (see [Crawl Depth](#crawl-depth)). |
+| `--max-depth <n>` | `max_depth` | unlimited in Follow links mode, 0 in List mode | The deepest Crawl Depth whose URLs are requested, 0 or more. Resources of followed Pages are requested one deeper (see [Crawl Depth](#crawl-depth)). |
 | `--max-urls <n>` | `max_urls` | none | The most URL requests the Crawl starts over its whole life, 1 or more (see [The URL limit](#the-url-limit)). |
 | `--network-wait <seconds>` | `network_wait` | `1800` | How long a Crawl that lost the network waits for its Seed to answer before it fails, 0 or more; 0 fails at once (see [The network pause](#the-network-pause)). |
 | `--ignore-robots` | `ignore_robots` | `false` | Request URLs that robots.txt disallows; they are still recorded with `blocked_by_robots_txt` = 1 (see [`--ignore-robots`](#--ignore-robots)). |
@@ -128,6 +172,7 @@ A warning is written to stderr as a diagnostic when it first occurs, and kept fo
 
 | Code | Counts | `details` |
 |---|---|---|
+| `list_invalid_lines` | invalid lines skipped in List mode | `count` |
 | `network_paused` | the network pauses of the Crawl | `count`, `total_seconds` |
 
 ### The result
@@ -141,7 +186,7 @@ file and match a query over `urls`.
 | `crawl_id` | The stable id, independent of the filename label. |
 | `state` | The Crawl State: `completed` when nothing is left `queued`. |
 | `stop_reason` | Why the Crawl ended early, or `null`. |
-| `crawl_mode` | `links`. |
+| `crawl_mode` | `links` for Follow links mode or `list` for List mode. |
 | `seed` | The first Seed, as given. |
 | `seed_count` | The number of Seeds. |
 | `section_crawl` | Whether the Scope is one part of a site. |
@@ -170,6 +215,7 @@ This example shows the result of `linx crawl site.test` from the global Workspac
 |---|---|---|
 | 0 | the Crawl is `completed`, or `stopped` by `--max-urls` or `linx stop` | |
 | 2 | the Seed is not a valid http or https URL, a pattern is not a valid regular expression, or an option value is not allowed; no crawl file is created | `invalid_url` (with `details.reason`: `malformed`, `unsupported_scheme`, `userinfo`, `missing_host` or `invalid_host`), `invalid_pattern` (with `details.pattern`), `invalid_value`, `option_conflict`, `subfolder_is_root`, `seed_out_of_scope` |
+| 2 | conflicting input forms, or no valid URL in the list | `mode_conflict`, `empty_list` |
 | 3 | `openlinx.toml` is invalid | `settings_invalid` |
 | 4 | the folder given with `--workspace` does not exist | `workspace_not_found` |
 | 5 | another connection held the crawl file for longer than the writer waits | `crawl_busy` |
@@ -210,6 +256,12 @@ A second interrupt ends the process at once, with no result and no error. The cr
 
 ### The network pause
 
+When a list contains several origins, a single unreachable origin does not stop
+the other Seeds. The early `seed_unreachable` pause applies when every Seed origin
+has failed to answer. The usual count of consecutive failures still applies.
+When a Seed responds, its URL can serve as the probe during a later pause.
+Resume can use a Seed that responded in an earlier run.
+
 When requests stop getting answers, the Crawl pauses instead of recording the rest of the site as errors:
 
 - **The count:** Internal URLs in a row whose request got no HTTP response, `max(8, 2 × --concurrency)` of them, pause the Crawl. These count: the `fetch_error` codes `dns_error`, `connection_refused`, `connection_error`, `invalid_response` and `watchdog`, and the URLs left unrequested because their origin's robots.txt got no response. `tls_error` and External URLs never count, and any response resets the count.
@@ -241,7 +293,7 @@ Use [`linx resume`](crawl-control.md#resume-a-crawl) to continue a `stopped`,
 `failed` or `interrupted` Crawl with its recorded settings and supported
 overrides. The Crawl Service takes these steps.
 
-1. builds the Crawl from the file: the `[crawl]` settings from `crawl.config`, the Scope from `crawl.scope` and the Seed from `seeds`, none of them decided again
+1. restores the `[crawl]` settings from `crawl.config`, the Scope from `crawl.scope` and all Seeds from `seeds`
 2. in one unit, sets `crawl.state` back to `running` with `stop_reason` NULL, writes the settings it runs with into `crawl.config`, and queues again every `error` URL and every URL skipped as `robots_unreachable`, since those outcomes are usually transient
 3. runs as a new Crawl would: it requests only `queued` URLs, so no URL fetched before is requested again, and it runs the post-crawl passes again when it ends
 
@@ -376,7 +428,9 @@ What normalisation never changes:
 
 ### Seeds
 
-The Seed is the URL given to `linx crawl`. Without a scheme it gets `https://`: `site.test/shop` is the Seed `https://site.test/shop`.
+In Follow links mode the Seed is the positional URL given to `linx crawl`.
+Without a scheme it gets `https://`. For example, `site.test/shop` becomes
+`https://site.test/shop`. [List mode](#list-mode) requires a scheme on each URL.
 
 A Seed has a scheme when it starts with a scheme name and `:`, unless a port number follows the `:`:
 
@@ -411,7 +465,9 @@ The Scope decides which URLs a Crawl follows. Every recorded URL is either an In
 
 ### Internal and External URLs
 
-A URL is internal when its host is a Seed host, whatever its scheme and port: for the Seed `http://site.test/`, `https://site.test:8443/x` is internal too. The Seed hosts are:
+A URL is internal when its host is a Seed host, whatever its scheme and port.
+For the Seed `http://site.test/`, `https://site.test:8443/x` is internal too.
+[List mode](#list-mode) uses the hosts in the input. Follow links mode uses
 - the Seed's host
 - `www.` followed by the Seed's host, when the Seed's host is a registrable domain (an apex, such as `site.test` or `shop.co.uk`)
 

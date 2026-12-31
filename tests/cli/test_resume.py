@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable
 from contextlib import closing
 from itertools import pairwise
 from pathlib import Path
@@ -30,11 +31,20 @@ from tests.support.proxy import StartProxy
 from tests.support.workspace import TempWorkspace
 
 
-def _stop_at_barrier(site: ServerHandle, page_count: int, *options: str) -> tuple[str, Path]:
-    owner = start_cli_process("crawl", site.url("/"), "--concurrency", "1", *options)
+def _stop_at_barrier(
+    site: ServerHandle,
+    page_count: int,
+    *options: str,
+    crawl_input: tuple[str, ...] = (),
+    on_started: Callable[[Path], None] | None = None,
+) -> tuple[str, Path]:
+    args = crawl_input or (site.url("/"),)
+    owner = start_cli_process("crawl", *args, "--concurrency", "1", *options)
     try:
         started = await_event(owner, "crawl_started")
         crawl_id, crawl_file = started["crawl_id"], Path(started["crawl_file"])
+        if on_started is not None:
+            on_started(crawl_file)
         pass_barrier(site, "/ready")
         await_pages(crawl_file, page_count)
         try:
@@ -95,6 +105,64 @@ def test_a_stopped_crawl_is_completed_by_resume(
     assert ended_at is not None
     requests = Counter(request.path for request in site.requests)
     assert (requests["/p1"], requests["/robots.txt"]) == (1, 2)
+
+
+@pytest.mark.slow
+def test_a_stopped_list_crawl_resumes_without_its_list_file(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    site = fixture_site(
+        Site(
+            {
+                "/a": Page(body="A", after="/release-a"),
+                "/b": Page(body="B", after="/release"),
+                "/c": Page(body="C"),
+                "/release-a": Page(body="ready"),
+                "/ready": Page(body="ready", after="/b"),
+                "/release": Page(body="ready"),
+            }
+        )
+    )
+    a, b, c = site.url("/a"), site.url("/b"), site.url("/c")
+    path = temp_workspace.root / "urls.txt"
+    path.write_text(f"{a}\n{b}\n{c}\n", encoding="utf-8")
+    states = "SELECT url, fetch_state FROM urls ORDER BY url"
+    seeds = "SELECT position, url FROM seeds ORDER BY position"
+
+    def seed_requests() -> list[str]:
+        return [r.path for r in site.requests if r.path in {"/a", "/b", "/c"}]
+
+    def check_initial_queue(file: Path) -> None:
+        try:
+            assert query(file, states) == [(a, "queued"), (b, "queued"), (c, "queued")]
+        finally:
+            pass_barrier(site, "/release-a")
+
+    crawl_id, file = _stop_at_barrier(
+        site, 1, crawl_input=("--list", str(path)), on_started=check_initial_queue
+    )
+    assert seed_requests() == ["/a", "/b"]
+    assert query(file, seeds) == [(1, a), (2, b), (3, c)]
+    assert query(file, states) == [(a, "fetched"), (b, "fetched"), (c, "queued")]
+    stopped = crawl_row(file)
+    assert (stopped["state"], stopped["stop_reason"]) == ("stopped", "requested")
+    scope = json.loads(stopped["scope"])
+    assert scope["hosts"] == ["127.0.0.1"]
+    assert json.loads(stopped["config"])["crawl"]["max_depth"] == 0
+
+    path.unlink()
+    resumed = run_cli_process("resume", "--crawl", crawl_id, timeout=CRAWL_PROCESS_TIMEOUT)
+
+    assert resumed.exit_code == 0, resumed.stderr
+    result = resumed.json()
+    assert (result["crawl_id"], result["crawl_file"], result["run"]) == (crawl_id, str(file), 2)
+    assert (result["state"], result["crawl_mode"], result["seed_count"]) == ("completed", "list", 3)
+    completed = crawl_row(file)
+    assert json.loads(completed["scope"]) == scope
+    assert json.loads(completed["config"])["crawl"]["max_depth"] == 0
+    assert query(file, seeds) == [(1, a), (2, b), (3, c)]
+    assert query(file, states) == [(a, "fetched"), (b, "fetched"), (c, "fetched")]
+    assert seed_requests() == ["/a", "/b", "/c"]
 
 
 @pytest.mark.slow

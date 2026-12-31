@@ -1,5 +1,6 @@
 """Adapt the Crawl Service to the crawl Command."""
 
+import sys
 from pathlib import Path
 from typing import Annotated, Any, cast
 
@@ -19,7 +20,8 @@ from openlinx.cli.options import (
 from openlinx.cli.runner import Invocation
 from openlinx.crawl.setting_rules import as_header, as_robots_token, as_timeout, as_user_agent
 from openlinx.naming import COMMAND_NAME, DEFAULT_ROBOTS_TOKEN
-from openlinx.output.diagnostics import Outcome
+from openlinx.output.codes import INVALID_VALUE, MODE_CONFLICT, OPTION_CONFLICT, USAGE_ERROR
+from openlinx.output.diagnostics import OpenLinxError, Outcome
 from openlinx.output.writer import Format
 from openlinx.store.records import ScopeKind
 
@@ -56,6 +58,35 @@ def _timeout(timeout: float) -> float:
         raise typer.BadParameter(f"{timeout}: {refusal}.") from None
 
 
+def _check_list_option(argv: tuple[str, ...], arities: dict[str, int]) -> None:
+    """Click keeps only the last scalar value. Skip other options' values even if
+    they look like --list, and allow the root's end-of-options marker."""
+    arguments = iter(argv[2:] if argv[:1] == ("--",) else argv[1:])
+    seen = False
+    for argument in arguments:
+        if argument == "--":
+            break
+        flag, joined, _ = argument.partition("=")
+        if flag == "--list":
+            if seen:
+                raise OpenLinxError(OPTION_CONFLICT, "Give --list only once.")
+            seen = True
+        for _index in range(arities.get(flag, 0) - bool(joined)):
+            next(arguments, None)
+
+
+def _read_list(path: Path) -> bytes:
+    try:
+        return sys.stdin.buffer.read() if path == Path("-") else path.read_bytes()
+    except OSError as error:
+        raise OpenLinxError(
+            INVALID_VALUE,
+            f"Cannot read the URL list {path}: {error.strerror or error}",
+            hint="Give a readable file to --list or use --list - for standard input.",
+            details={"file": str(path)},
+        ) from error
+
+
 @command_meta(
     name=CRAWL,
     output="document",
@@ -66,13 +97,21 @@ def _timeout(timeout: float) -> float:
 def crawl(
     ctx: typer.Context,
     url: Annotated[
-        str,
+        str | None,
         typer.Argument(
             help="The Seed: an http or https URL, or a host such as site.test, which gets "
             "https://.",
             show_default=False,
         ),
-    ],
+    ] = None,
+    list_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--list",
+            help="Start a List Crawl from a file of URLs, one per line. Use - for standard input.",
+            show_default=False,
+        ),
+    ] = None,
     concurrency: Annotated[
         int,
         typer.Option(
@@ -112,8 +151,8 @@ def crawl(
         typer.Option(
             "--max-depth",
             min=0,
-            help="The deepest Crawl Depth whose URLs are requested, the Seed's being 0; "
-            "Resources of followed Pages are requested one deeper. No limit by default.",
+            help="The deepest Crawl Depth to request. Resources are requested one deeper. "
+            "Defaults to unlimited in Follow links mode and 0 in List mode.",
             show_default=False,
         ),
         OptionMeta(setting="crawl.max_depth"),
@@ -303,7 +342,7 @@ def crawl(
     workspace_name: WorkspaceNameOpt = None,
     output_format: FormatOpt = Format.JSON,
 ) -> dict[str, Any] | Outcome:
-    """Crawl a site from one Seed URL in Follow links mode.
+    """Crawl from a Seed in Follow links mode or from a URL list in List mode.
 
     Follows Links from the Seed within the Scope and records each URL in a new crawl file
     of the Workspace. Foreground progress goes to stderr, and the result goes to stdout.
@@ -311,14 +350,32 @@ def crawl(
     # Imported here: the crawler stays off the CLI's startup path.
     from msgspec import to_builtins
 
+    from openlinx.crawl.list_input import ListedSeeds, read_list
     from openlinx.services.crawling import CrawlRequest, plan_crawl, start_crawl
     from openlinx.services.detach import detach_new_crawl, verify_reservation
     from openlinx.services.hooks import default_hooks, in_process_page_executor
 
     invocation: Invocation = ctx.obj
     command_argv = (invocation.command, *invocation.argv)
+    arities = option_arities(ctx.command)
+    source: str | ListedSeeds
+    if list_file is not None:
+        if url is not None:
+            raise OpenLinxError(MODE_CONFLICT, "Give either a Seed URL or --list.")
+        if detach or invocation.background is not None:
+            raise OpenLinxError(OPTION_CONFLICT, "--list requires a foreground Crawl.")
+        _check_list_option(invocation.argv, arities)
+        source = read_list(_read_list(list_file))
+        if not source.seeds:
+            # There will be no Crawl to report or persist its input warnings.
+            for warning in source.warnings:
+                invocation.reporter.warn(warning)
+    elif url is not None:
+        source = url
+    else:
+        raise OpenLinxError(USAGE_ERROR, "Give a Seed URL or use --list.")
     request = CrawlRequest(
-        seed=url,
+        seed=source,
         crawl_name=crawl_name,
         cwd=Path.cwd(),
         home=Path.home(),
@@ -328,7 +385,7 @@ def crawl(
         flags=setting_flags(ctx),
         subdomains=subdomains,
         secret_flags=secret_flags(ctx.command, invocation.settings_tables),
-        option_arities=option_arities(ctx.command),
+        option_arities=arities,
     )
     plan = plan_crawl(request, invocation.settings_tables)
     clock = invocation.clock

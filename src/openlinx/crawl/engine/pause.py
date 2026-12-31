@@ -125,10 +125,10 @@ class NetworkPause:
         *,
         concurrency: int,
         network_wait: int,
-        seed: NormalizedUrl,
+        seeds: Sequence[NormalizedUrl],
         is_internal: Callable[[NormalizedUrl], bool],
         crawl_id: str,
-        seed_answered: bool,
+        answered_seed: NormalizedUrl | None,
         stop: StopSignal,
         requester: Requester,
         redispatch: Redispatch,
@@ -139,10 +139,10 @@ class NetworkPause:
         report_pause: Callable[[datetime | None], None],
     ) -> None:
         """`track` hands the probing task to the run's TaskFailure, which ends the run on its
-        error; `seed_answered` is whether the Seed's origin answered in an earlier run."""
+        error; `answered_seed` identifies an origin that answered in an earlier run."""
         self._limit = pause_after(concurrency)
         self._network_wait = network_wait
-        self._seed = seed
+        self._seed = answered_seed or seeds[0]
         self._is_internal = is_internal
         self._crawl_id = crawl_id
         self._stop = stop
@@ -159,9 +159,9 @@ class NetworkPause:
         # The pause's own count, which a response while paused never clears, since only the
         # next count starts again.
         self._count: list[CountedUrl] = []
-        # The Seed is requested first, so the first Internal answer is its origin's; a
-        # continue that does not request it again takes the earlier runs' answer.
-        self._seed_answered = seed_answered
+        # One dead origin says nothing about the others. Until an answer, each origin
+        # can fail once before the faster, initial network pause applies.
+        self._untried = None if answered_seed else {url_origin(seed) for seed in seeds}
         # The origins that a dead section showed dead, which count no more.
         self._dead_origins: set[str] = set()
         # The URLs of the count whose request was recorded as an error: an outage re-queues only
@@ -179,11 +179,14 @@ class NetworkPause:
         a pause may give back."""
         return self.paused or bool(self._in_a_row)
 
-    def _responded(self) -> None:
+    def _responded(self, queued: QueuedUrl) -> None:
         self._in_a_row.clear()
         if self._paused is None:
             self._recorded.clear()
-        self._seed_answered = True
+            # A different Seed may work even when the first one's origin is down.
+            if queued.discovered_via in {"list", "xml_sitemap"}:
+                self._seed = queued.url
+        self._untried = None
 
     def attempts_of(
         self, queued: QueuedUrl, *, internal: bool
@@ -199,7 +202,7 @@ class NetworkPause:
             if not internal:
                 return
             if not isinstance(outcome, FetchFailure):
-                self._responded()
+                self._responded(queued)
             elif not counted and not self.paused and outcome.fetch_error in _NO_RESPONSE:
                 counted = True
                 self._failed(outcome.fetch_error, queued, start=start)
@@ -243,7 +246,7 @@ class NetworkPause:
         if not internal:
             return
         if origin_error is None:
-            self._seed_answered = True
+            self._untried = None
         else:
             self._failed(origin_error, queued, start=None)
 
@@ -257,11 +260,12 @@ class NetworkPause:
             self._count.append(counted)
             return
         self._in_a_row.append(counted)
-        # Until the Seed's origin answers, one failure pauses: a network may be coming up or
-        # switching just as the Crawl starts.
-        if not self._seed_answered:
-            self._pause("seed_unreachable", fetch_error)
-        elif len(self._in_a_row) >= self._limit:
+        if self._untried is not None:
+            self._untried.discard(url_origin(queued.url))
+            if not self._untried:
+                self._pause("seed_unreachable", fetch_error)
+                return
+        if len(self._in_a_row) >= self._limit:
             self._pause("site_unreachable", fetch_error)
 
     async def ended(self) -> None:

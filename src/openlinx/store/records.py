@@ -322,8 +322,7 @@ class QueuedUrl:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class NewUrl:
-    """A URL discovered from a response, recorded unless the Crawl has it already, one
-    deeper than the URL it was found on as the store holds it."""
+    """A Seed or a URL discovered from a response, with its initial Scope decision."""
 
     url: NormalizedUrl
     discovered_via: DiscoveredVia

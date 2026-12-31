@@ -7,7 +7,13 @@ from typing import Any
 import pytest
 
 from openlinx.crawl.references import DiscoveredLink, discovered_link
-from openlinx.crawl.scope import ScopeDecision, ScopeRules, apex_seed_named_by_page, scope_rules
+from openlinx.crawl.scope import (
+    ScopeDecision,
+    ScopeRules,
+    apex_seed_named_by_page,
+    input_scope,
+    scope_rules,
+)
 from openlinx.crawl.urls import InvalidUrl, NormalizedUrl, normalize_url, parse_seed
 from openlinx.store.records import LinkType
 
@@ -40,6 +46,26 @@ def test_subdomains_are_internal_with_the_subdomains_scope() -> None:
     rules = scope_rules(NormalizedUrl("http://www.site.test/"), scope="subdomains")
 
     assert rules.decide(NormalizedUrl("http://blog.site.test/")).is_internal is True
+
+
+def test_subdomains_of_each_seed_domain_are_internal() -> None:
+    rules = input_scope(
+        [
+            NormalizedUrl("http://one.site.test/a"),
+            NormalizedUrl("http://two.other.test/b"),
+            NormalizedUrl("http://127.0.0.1/e"),
+        ],
+        scope="subdomains",
+    )
+    recorded = rules.to_json()
+
+    assert set(recorded["hosts"]) == {"site.test", "other.test", "127.0.0.1"}
+    for scope in (rules, ScopeRules.from_json(recorded)):
+        assert scope.decide(NormalizedUrl("http://shop.site.test/c")).is_internal
+        assert scope.decide(NormalizedUrl("http://shop.other.test/d")).is_internal
+        assert scope.decide(NormalizedUrl("http://127.0.0.1/f")).is_internal
+        assert not scope.decide(NormalizedUrl("http://127.0.0.2/f")).is_internal
+        assert not scope.decide(NormalizedUrl("http://third.test/f")).is_internal
 
 
 def test_a_public_suffix_is_not_treated_as_the_site() -> None:

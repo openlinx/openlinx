@@ -11,17 +11,17 @@ from openlinx.store.urls import SeedChainUrls, seed_chain_urls
 
 
 class SeedChain:
-    """Open from the start of a run until the URL that the Seed's Redirect Chain ends on is
-    decided. Until then a URL of the chain is decided with a provisional Scope, which also
+    """Only Follow links mode has one chain that can widen Scope. Its URLs are decided
+    until its last response with a provisional Scope, which also
     admits the hosts of the Seed's registrable domain: a www Seed's apex target would else be
     External and checked, never followed. No other URL is decided with it, since a chain is
     3xx responses and no Link exists before it ends."""
 
-    def __init__(self, scope: ScopeRules, seed: NormalizedUrl) -> None:
+    def __init__(self, scope: ScopeRules, seed: NormalizedUrl, *, follow_links: bool) -> None:
         self.scope = scope
         self.seed = seed
-        self._provisional = scope.admitting_the_domain_of(seed)
-        self.is_open = True
+        self._provisional = scope.admitting_the_domain_of(seed) if follow_links else scope
+        self.is_open = follow_links
 
     def holds(self, queued: QueuedUrl) -> bool:
         """Whether `queued` is a URL of the open chain: a chain is 3xx responses at depth 0."""
@@ -74,9 +74,14 @@ async def end_seed_chain(context: CrawlContext, chain: SeedChain, *, responded: 
             decisions, None if widened is None else widened.to_json(), can_resume=not responded
         )
     )
+    await start_pages(context, chain.scope)
+
+
+async def start_pages(context: CrawlContext, scope: ScopeRules) -> None:
+    """Start Page preparation once, as soon as the Scope can no longer change."""
     await context.pages.start(
         PageSettings(
-            scope=chain.scope,
+            scope=scope,
             extractors=context.hooks.extractors,
             robots_token=context.settings.robots_user_agent,
             follow_nofollow=context.settings.follow_nofollow,

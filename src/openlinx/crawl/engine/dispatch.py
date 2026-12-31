@@ -13,7 +13,7 @@ from openlinx.crawl.engine.http_versions import HttpVersions
 from openlinx.crawl.engine.outcomes import Outcomes
 from openlinx.crawl.engine.pause import CountedUrl, NetworkPause, PauseEnd, Redispatch
 from openlinx.crawl.engine.progress import RunActivity, UrlCounters, report_progress
-from openlinx.crawl.engine.seed_chain import SeedChain, end_seed_chain
+from openlinx.crawl.engine.seed_chain import SeedChain, end_seed_chain, start_pages
 from openlinx.crawl.engine.stop import StopGrace
 from openlinx.crawl.engine.tasks import Run, TaskFailure
 from openlinx.crawl.engine.units import needs_request, unit_of, via_resource
@@ -27,6 +27,7 @@ from openlinx.store.origins import init_http_version_claims
 from openlinx.store.records import QueuedUrl
 from openlinx.store.redirects import init_redirect_waits
 from openlinx.store.urls import (
+    answered_input,
     next_depth,
     queued_batch,
     release_redirects,
@@ -59,13 +60,16 @@ class _Sweep:
 
 async def run_crawl(
     context: CrawlContext,
-    seed: NormalizedUrl,
+    seeds: Sequence[NormalizedUrl],
     counters: UrlCounters,
     request_rate: RequestRate,
     started: float,
     activity: RunActivity,
 ) -> None:
-    seed_chain = SeedChain(context.planned_scope, seed)
+    seed = seeds[0]
+    seed_chain = SeedChain(context.planned_scope, seed, follow_links=context.crawl_mode == "links")
+    if not seed_chain.is_open:
+        await start_pages(context, seed_chain.scope)
     concurrency = context.settings.concurrency
     cap = global_cap(concurrency)
     limits = activity.limits
@@ -115,13 +119,20 @@ async def run_crawl(
         ids = [counted.queued.id for counted in requeued]
         counters.add(await context.writer.run_async(requeue(ids)))
 
+    answered = None
+    if len(seeds) > 1 and counters.tally.fetched:
+        candidate = await context.writer.run_async(answered_input)
+        if candidate in seeds:
+            answered = candidate
+    elif await context.writer.run_async(seed_answered(seed)):
+        answered = seed
     pause = NetworkPause(
         concurrency=concurrency,
         network_wait=context.settings.network_wait,
-        seed=seed,
+        seeds=seeds,
         is_internal=lambda url: seed_chain.scope.decide(url).is_internal,
         crawl_id=context.crawl_file.id,
-        seed_answered=await context.writer.run_async(seed_answered(seed)),
+        answered_seed=answered,
         stop=context.stop,
         requester=requester,
         redispatch=redispatch,

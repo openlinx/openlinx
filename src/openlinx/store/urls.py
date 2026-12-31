@@ -1,6 +1,7 @@
 """Build replay-safe units for the URL frontier and each URL's recorded outcome."""
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from itertools import batched
 from typing import Any
 
 from sqlalchemy import (
@@ -279,21 +280,20 @@ def record_seed(
     url: NormalizedUrl, *, is_internal: bool, in_scope: bool
 ) -> Callable[[Connection], int]:
     """A unit that records the Seed as queued, once, and returns its id."""
-    row = {
-        "url": url,
-        "host": url_host(url),
-        "origin": url_origin(url),
-        "is_internal": is_internal,
-        "in_scope": in_scope,
-        "crawl_depth": 0,
-        "discovered_via": "seed",
-        "fetch_state": "queued",
-        "parsed": False,
-    }
+    seed = NewUrl(url=url, is_internal=is_internal, in_scope=in_scope, discovered_via="seed")
+    return record_seeds((seed,))
+
+
+def record_seeds(seeds: Sequence[NewUrl]) -> Callable[[Connection], int]:
+    """Queue missing Seeds in order in the admission transaction. Return the first ID."""
+    if not seeds:
+        raise RuntimeError("A Crawl needs at least one Seed.")
 
     def unit(connection: Connection) -> int:
-        insert_urls(connection, _INSERT_URL, [row])
-        url_id: int = connection.execute(_URL_ID, {"url": url}).scalar_one()
+        for batch in batched(seeds, 500):
+            rows = [_new_row(seed, None) | {"crawl_depth": 0} for seed in batch]
+            insert_urls(connection, _INSERT_URL, rows)
+        url_id: int = connection.execute(_URL_ID, {"url": seeds[0].url}).scalar_one()
         return url_id
 
     return unit
@@ -406,6 +406,20 @@ def seed_answered(seed: NormalizedUrl) -> Callable[[Connection], bool]:
         return answered
 
     return unit
+
+
+def answered_input(connection: Connection) -> NormalizedUrl | None:
+    """Choose a previously fetched input for probing when Resume skips completed Seeds."""
+    url: str | None = connection.execute(
+        select(urls.c.url)
+        .where(
+            urls.c.discovered_via.in_(("list", "xml_sitemap")),
+            urls.c.status_code.is_not(None),
+        )
+        .order_by(urls.c.id)
+        .limit(1)
+    ).scalar_one_or_none()
+    return NormalizedUrl(url) if url is not None else None
 
 
 def requeue_for_a_continue(connection: Connection) -> None:
@@ -556,7 +570,7 @@ def _discovered(
     return _discovered_tally(before, written)
 
 
-def _new_row(new: NewUrl, found_on: int) -> dict[str, Any]:
+def _new_row(new: NewUrl, found_on: int | None) -> dict[str, Any]:
     return {
         "url": new.url,
         "host": url_host(new.url),

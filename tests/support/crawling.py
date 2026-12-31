@@ -12,6 +12,7 @@ from openlinx.clock import Clock, SystemClock
 from openlinx.crawl.engine.hooks import Hooks
 from openlinx.crawl.engine.stop import StopSignal
 from openlinx.crawl.fetch.fetcher import Fetcher, FetcherFactory, aiohttp_fetcher
+from openlinx.crawl.list_input import ListedSeeds
 from openlinx.crawl.pages.preparation import InProcessExecutor, PageExecutor
 from openlinx.output.reporter import Collected, Reporter
 from openlinx.services.crawling import (
@@ -41,7 +42,7 @@ def crawled(*args: str) -> Path:
 
 
 def crawl_result(
-    seed: str,
+    seed: str | ListedSeeds,
     hooks: Hooks | None = None,
     *,
     resolver: AbstractResolver | None = None,
@@ -72,7 +73,9 @@ def crawl_result(
         cwd=Path.cwd(),
         home=Path.home(),
         workspace=None,
-        command_argv=["linx", "crawl", seed],
+        command_argv=["linx", "crawl", seed]
+        if isinstance(seed, str)
+        else ["linx", "crawl", "--list", "-"],
         flags={"crawl": crawl},
         secret_flags={},
     )

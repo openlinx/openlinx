@@ -6,42 +6,42 @@ the Command and the fixture request log. Keep documentation with the behaviour.
 
 ## 1. One foreground Crawl from multiple Seeds
 
-- [ ] 1.1 [1+3+6] Drive "Two Seeds from standard input complete in one Crawl".
+- [x] 1.1 [1+3+6] Drive "Two Seeds from standard input complete in one Crawl".
   Pass two lines to `linx crawl --list -`. Hold each Page until both requests arrive.
   Check exit 0, the completed result, the ordered `seeds` rows and both normalised
   `urls` rows with depth 0, `list`, NULL and `fetched`. Verify one request per Seed.
   This must catch a shared `SeedChain` closing twice (design D3).
-- [ ] 1.2 [1+3+6] Drive "Listed Seeds keep their order" from a file. Check the first
+- [x] 1.2 [1+3+6] Drive "Listed Seeds keep their order" from a file. Check the first
   spelling and one request per normalised URL.
-- [ ] 1.3 [2+3+6] Drive "Every listed host is internal" with `fixture_named_hosts`.
+- [x] 1.3 [2+3+6] Drive "Every listed host is internal" with `fixture_named_hosts`.
   Read `crawl.scope` while the first response is held and check the cross-host Link
   target's `is_internal` and `in_scope`.
-- [ ] 1.4 [4] Drive "Subdomains of each Seed domain are internal". Verify both
+- [x] 1.4 [4] Drive "Subdomains of each Seed domain are internal". Verify both
   registrable domains and the IP host survive restoring the recorded Scope.
-- [ ] 1.5 [1+3+6] Drive "List mode requests only the listed URLs and their Resources by default".
+- [x] 1.5 [1+3+6] Drive "List mode requests only the listed URLs and their Resources by default".
   Check `crawl.config`, the Resource request and the skipped Link target.
-- [ ] 1.6 [1+3+6] Drive "A List mode depth can be raised" with `--max-depth 1`.
+- [x] 1.6 [1+3+6] Drive "A List mode depth can be raised" with `--max-depth 1`.
   Check the stored maximum and the fetched URL at Crawl Depth 1.
-- [ ] 1.7 [1+3+6] Drive "An explicit zero overrides the Workspace depth". Check the
+- [x] 1.7 [1+3+6] Drive "An explicit zero overrides the Workspace depth". Check the
   recorded 0 and `max_depth` skip. Run the existing Follow links depth cases too.
-- [ ] 1.8 Document `--list`, stdin, Scope, effective depth and the restriction on Basic
+- [x] 1.8 Document `--list`, stdin, Scope, effective depth and the restriction on Basic
   Auth and custom headers in `docs/crawling.md`.
-- [ ] 1.9 Review group 1 for Standards and Spec. Recheck Follow links Seed redirects
+- [x] 1.9 Review group 1 for Standards and Spec. Recheck Follow links Seed redirects
   and Page preparation before refactoring with green checks.
 
 ## 2. Stop and Resume from the Store
 
-- [ ] 2.1 [1+3+6] Drive "A stopped List Crawl resumes without its list file" with the
+- [x] 2.1 [1+3+6] Drive "A stopped List Crawl resumes without its list file" with the
   foreground process and fixture barriers in `tests/cli/test_resume.py`. Issue Stop,
   release the in-flight response and verify `stopped`, `requested` and the queued URL.
   Delete the file before Resume. Check the same Crawl ID, run 2, Seeds, Scope, depth,
   all three fetched URLs and one request per Seed across both runs. Include Windows.
-- [ ] 2.2 [1+2+3+6] Drive "Resume restores both saved Seeds when no URLs are queued".
+- [x] 2.2 [1+2+3+6] Drive "Resume restores both saved Seeds when no URLs are queued".
   Prepare a stopped List Crawl through the Store API with two saved Seeds, recorded
   settings and Scope, and no `urls` rows. Resume without input. Verify both requests
   and both depth-zero List rows. This must fail if only `recorded.seeds[0]` is restored.
-- [ ] 2.3 Document foreground List recovery without the source file in `docs/crawling.md`.
-- [ ] 2.4 Review group 2 for Standards and Spec. Recheck existing Stop and Resume cases
+- [x] 2.3 Document foreground List recovery without the source file in `docs/crawling.md`.
+- [x] 2.4 Review group 2 for Standards and Spec. Recheck existing Stop and Resume cases
   and refactor with green checks.
 
 ## 3. List input and conflicting options
@@ -50,21 +50,21 @@ the Command and the fixture request log. Keep documentation with the behaviour.
   exit 2 and no Crawl.
 - [ ] 3.2 [1] Drive "A subfolder Scope needs Follow links mode". Check `option_conflict`,
   exit 2 and no Crawl.
-- [ ] 3.3 [1] Drive "A list without URLs is rejected". Check `empty_list`, exit 2 and no Crawl.
-- [ ] 3.4 [4] Drive "Comments, blank lines and duplicates are ignored". Check the two
+- [x] 3.3 [1] Drive "A list without URLs is rejected". Check `empty_list`, exit 2 and no Crawl.
+- [x] 3.4 [4] Drive "Comments, blank lines and duplicates are ignored". Check the two
   surviving URLs in order.
-- [ ] 3.5 [4] Drive "Invalid lines are reported in one warning". Check the valid Seed
+- [x] 3.5 [4] Drive "Invalid lines are reported in one warning". Check the valid Seed
   and one `list_invalid_lines` warning.
-- [ ] 3.6 [4] Drive "A UTF-8 byte order mark is ignored" with literal input bytes.
-- [ ] 3.7 [4] Drive "A UTF-16 list written by Windows PowerShell is read (Windows)"
+- [x] 3.6 [4] Drive "A UTF-8 byte order mark is ignored" with literal input bytes.
+- [x] 3.7 [4] Drive "A UTF-16 list written by Windows PowerShell is read (Windows)"
   with the BOM and CR LF.
-- [ ] 3.8 Document encodings, Windows PowerShell input and diagnostics in `docs/crawling.md`.
+- [x] 3.8 Document encodings, Windows PowerShell input and diagnostics in `docs/crawling.md`.
 - [ ] 3.9 Review group 3 for Standards and Spec. Recheck CLI option metadata and
   refactor with green checks.
 - [ ] 3.10 [1+3] Drive "An input cannot make a request with Basic Auth or custom headers"
   before enabling each mode. Cover CLI and Workspace settings, no values in diagnostics,
   no Crawl and no requests, including robots.txt and sitemap files.
-- [ ] 3.11 [1+2+3+6] Drive "Resume checks the policy before admitting another run".
+- [x] 3.11 [1+2+3+6] Drive "Resume checks the policy before admitting another run".
   Check saved and supplied credentials and headers, no requests and unchanged run and URL rows.
 - [ ] 3.12 [1+3] Drive "A dedicated User-Agent is allowed". Check the request log for
   both modes and rerun the Follow links request identity cases.

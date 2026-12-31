@@ -266,6 +266,18 @@ INVALID_URL = _declare(
     ExitCode.USAGE,
     "A Seed that is not a valid http or https URL; details.reason says why.",
 )
+EMPTY_LIST = _declare(
+    "empty_list",
+    "error",
+    ExitCode.USAGE,
+    "The list has no valid HTTP or HTTPS URLs.",
+)
+MODE_CONFLICT = _declare(
+    "mode_conflict",
+    "error",
+    ExitCode.USAGE,
+    "The crawl Command received more than one Crawl Mode.",
+)
 OPTION_CONFLICT = _declare(
     "option_conflict",
     "error",
@@ -321,6 +333,12 @@ MAX_URLS_REACHED = _declare(
     "The Crawl reached --max-urls and stopped with URLs left queued; the hint is the command "
     "that continues it with a higher limit.",
     kept="run",
+)
+LIST_INVALID_LINES = _declare(
+    "list_invalid_lines",
+    "warning",
+    None,
+    "List input included lines that could not be decoded or used as HTTP or HTTPS URLs.",
 )
 SEED_REDIRECTED_OUT_OF_SCOPE = _declare(
     "seed_redirected_out_of_scope",

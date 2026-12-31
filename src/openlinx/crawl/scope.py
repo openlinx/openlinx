@@ -1,8 +1,8 @@
-"""Decide URL membership from ScopeRules built from the Seed."""
+"""Decide URL membership from ScopeRules built from the Seeds."""
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from ipaddress import IPv4Address
 from typing import TYPE_CHECKING
@@ -28,14 +28,19 @@ class ScopeDecision:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ScopeRules:
-    # In order: the Seed's host, then its www host, as the recorded Scope lists them.
+    # Keep encounter order for recording and the first host for Follow links redirects.
     seed_hosts: tuple[str, ...]
+    _hosts: frozenset[str] = field(init=False, repr=False, compare=False)
     mode: ScopeKind = "host"
     # Filled with --scope subdomains only: a host is internal when its registrable domain is one.
     registrable_domains: frozenset[str] = frozenset()
     folder: str | None = None
     include: tuple[re.Pattern[str], ...] = ()
     exclude: tuple[re.Pattern[str], ...] = ()
+
+    def __post_init__(self) -> None:
+        # A large input can have a different host per Seed. Test membership once per Link.
+        object.__setattr__(self, "_hosts", frozenset(self.seed_hosts))
 
     @property
     def section_crawl(self) -> bool:
@@ -62,10 +67,13 @@ class ScopeRules:
 
     def to_json(self) -> RecordedScope:
         """Serialize the Scope rules in the form stored in crawl.scope."""
+        hosts = self.seed_hosts
+        if self.mode == "subdomains":
+            # IP addresses and single labels stay exact, even alongside registrable domains.
+            hosts = tuple(dict.fromkeys(_registrable_domain(host) or host for host in hosts))
         return {
             "mode": self.mode,
-            # An IP address or a single label has no registrable domain to list.
-            "hosts": sorted(self.registrable_domains) or list(self.seed_hosts),
+            "hosts": list(hosts),
             "folder": self.folder,
             "include": [pattern.pattern for pattern in self.include],
             "exclude": [pattern.pattern for pattern in self.exclude],
@@ -105,7 +113,7 @@ class ScopeRules:
 
     def decide(self, url: NormalizedUrl) -> ScopeDecision:
         host = host_key(url)
-        is_internal = host in self.seed_hosts or (
+        is_internal = host in self._hosts or (
             bool(self.registrable_domains) and _registrable_domain(host) in self.registrable_domains
         )
         if len(url) > MAX_URL_LENGTH:
@@ -120,6 +128,25 @@ class ScopeRules:
         return ScopeDecision(
             is_internal=is_internal, in_scope=is_internal and in_folder and included
         )
+
+
+def input_scope(
+    seeds: Iterable[NormalizedUrl],
+    *,
+    scope: ScopeKind = "host",
+    include: tuple[re.Pattern[str], ...] = (),
+    exclude: tuple[re.Pattern[str], ...] = (),
+) -> ScopeRules:
+    """List and Sitemap modes name their own hosts before Page requests begin."""
+    hosts = tuple(dict.fromkeys(host_key(url) for url in seeds))
+    domains = (
+        frozenset(domain for host in hosts if (domain := _registrable_domain(host)))
+        if scope == "subdomains"
+        else frozenset()
+    )
+    return ScopeRules(
+        seed_hosts=hosts, mode=scope, registrable_domains=domains, include=include, exclude=exclude
+    )
 
 
 def scope_rules(

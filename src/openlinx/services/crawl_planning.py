@@ -3,7 +3,7 @@
 import os
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
@@ -15,13 +15,15 @@ from openlinx.crawl.fetch.fetcher import (
     FetchPolicy,
 )
 from openlinx.crawl.fetch.proxy import SECRET_KEYS, ProxyVariables
-from openlinx.crawl.scope import MAX_URL_LENGTH, ScopeDecision, ScopeRules, scope_rules
+from openlinx.crawl.list_input import ListedSeeds, Seed
+from openlinx.crawl.scope import MAX_URL_LENGTH, ScopeDecision, ScopeRules, input_scope, scope_rules
 from openlinx.crawl.setting_rules import as_headers
 from openlinx.crawl.settings import CrawlSettings
 from openlinx.crawl.urls import (
     InvalidUrl,
     InvalidUrlReason,
     NormalizedUrl,
+    normalize_url,
     parse_seed,
     strip_params_pattern,
     url_origin,
@@ -29,6 +31,7 @@ from openlinx.crawl.urls import (
 )
 from openlinx.output.codes import (
     CRAWL_FILE_INVALID,
+    EMPTY_LIST,
     INVALID_PATTERN,
     INVALID_URL,
     INVALID_VALUE,
@@ -37,7 +40,7 @@ from openlinx.output.codes import (
     SEED_OUT_OF_SCOPE,
     SUBFOLDER_IS_ROOT,
 )
-from openlinx.output.diagnostics import OpenLinxError
+from openlinx.output.diagnostics import Diagnostic, OpenLinxError
 from openlinx.rules.settings import RulesSettings
 from openlinx.services.crawl_secrets import (
     check_fresh_proxy,
@@ -74,7 +77,7 @@ _SEED_PROBLEMS: Mapping[InvalidUrlReason, str] = {
 
 @dataclass(frozen=True, kw_only=True)
 class CrawlRequest:
-    seed: str
+    seed: str | ListedSeeds
     cwd: Path
     home: Path
     workspace: Path | None
@@ -93,7 +96,8 @@ class CrawlRequest:
 
 @dataclass(frozen=True, kw_only=True)
 class CrawlPlan:
-    seed: NormalizedUrl
+    seeds: tuple[NormalizedUrl, ...]
+    input_warnings: tuple[Diagnostic, ...]
     settings: CrawlSettings
     scope: ScopeRules
     strip_params: re.Pattern[str] | None
@@ -139,12 +143,11 @@ class CrawlOverrides:
 class RunPlan:
     """What a run crawls with: a start's plan, or what a continue read from the file."""
 
-    seed: NormalizedUrl
+    seeds: tuple[NormalizedUrl, ...]
     settings: CrawlSettings
     scope: ScopeRules
     strip_params: re.Pattern[str] | None
     crawl_mode: CrawlMode
-    seed_count: int
     fetch_policy: FetchPolicy
     secrets: SecretValues
 
@@ -154,7 +157,12 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
     are the built-in ones unless given."""
     # The call's own input first: the Seed, stripped once the settings are read, and the
     # flags that conflict.
-    initial_seed = _seed(request.seed, None)
+    if isinstance(request.seed, ListedSeeds):
+        if not request.seed.seeds:
+            raise OpenLinxError(EMPTY_LIST, "The list contains no valid HTTP or HTTPS URLs.")
+        initial_seed = request.seed.seeds[0].url
+    else:
+        initial_seed = _seed(request.seed, None)
     if request.crawl_name is not None:
         supplied_name(request.crawl_name, "--crawl-name")
     flags = _with_subdomains(request.flags) if request.subdomains else request.flags
@@ -168,6 +176,15 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
         tables = default_tables()
     settings = load_settings(workspace, tables, flags)
     crawl_settings = settings.table(CrawlSettings)
+    if isinstance(request.seed, ListedSeeds):
+        _check_input_policy("list", crawl_settings.auth, crawl_settings.header)
+        if crawl_settings.scope == "subfolder":
+            raise OpenLinxError(OPTION_CONFLICT, "A subfolder Scope needs Follow links mode.")
+        if "max_depth" not in crawl_settings.model_fields_set:
+            crawl_settings = crawl_settings.model_copy(update={"max_depth": 0})
+            settings = replace(
+                settings, root=settings.root.model_copy(update={"crawl": crawl_settings})
+            )
     parsed_headers = as_headers(crawl_settings.header)
     supplied = flags.get("crawl", {})
     custom_user_agent = any(name.lower() == "user-agent" for name, _ in parsed_headers) and (
@@ -175,24 +192,33 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
         or ("header" in supplied and supplied.get("user_agent") is None)
     )
     strip_params = strip_params_pattern(crawl_settings.strip_params)
-    seed = _seed(request.seed, strip_params)
-    scope = scope_rules(
-        seed,
-        scope=crawl_settings.scope,
-        include=_patterns(crawl_settings.include, "include"),
-        exclude=_patterns(crawl_settings.exclude, "exclude"),
-    )
+    mode: CrawlMode
+    if isinstance(request.seed, ListedSeeds):
+        mode = "list"
+        seeds = request.seed.distinct(strip_params)
+        warnings = request.seed.warnings
+    else:
+        mode = "links"
+        seeds = (Seed(request.seed, _seed(request.seed, strip_params)),)
+        warnings = ()
+    include = _patterns(crawl_settings.include, "include")
+    exclude = _patterns(crawl_settings.exclude, "exclude")
+    urls = tuple(seed.url for seed in seeds)
+    if mode == "links":
+        scope = scope_rules(urls[0], scope=crawl_settings.scope, include=include, exclude=exclude)
+    else:
+        scope = input_scope(urls, scope=crawl_settings.scope, include=include, exclude=exclude)
     if scope.folder == "/":
-        raise _subfolder_is_root(seed)
-    decision = scope.decide(seed)
-    if not decision.in_scope:
-        raise _seed_out_of_scope(seed, decision)
+        raise _subfolder_is_root(seeds[0].url)
+    for seed in seeds:
+        decision = scope.decide(seed.url)
+        if not decision.in_scope:
+            raise _seed_out_of_scope(seed.url, decision)
     proxies = ProxyVariables.of(os.environ)
     new_crawl = NewCrawl(
         workspace=workspace,
-        crawl_mode="links",
-        # As given: the urls row holds the normalised Seed.
-        seeds=[request.seed],
+        crawl_mode=mode,
+        seeds=[seed.given for seed in seeds],
         crawl_name=request.crawl_name,
         command_argv=request.command_argv,
         cwd=request.cwd,
@@ -214,7 +240,8 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
         section_crawl=scope.section_crawl,
     )
     return CrawlPlan(
-        seed=seed,
+        seeds=urls,
+        input_warnings=warnings,
         settings=crawl_settings,
         scope=scope,
         strip_params=strip_params,
@@ -227,6 +254,17 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
 
 # A proxy URL may hold a password; redaction keeps its user and host for diagnostics.
 _PROXY_SECRETS: Mapping[str, SecretPolicy] = {f"environment.{key}": True for key in SECRET_KEYS}
+
+
+def _check_input_policy(mode: CrawlMode, auth: str | None, headers: Sequence[str]) -> None:
+    # A document can add Internal hosts, including the hosts of robots.txt requests.
+    if mode != "links" and (auth or headers):
+        raise OpenLinxError(
+            OPTION_CONFLICT,
+            "List and Sitemap modes cannot use Basic Auth or custom request headers.",
+            hint="Remove --auth and --header and their Workspace settings. "
+            "Use --user-agent for the crawler's identity.",
+        )
 
 
 def _fetch_policy(
@@ -255,8 +293,10 @@ def _environment(proxies: ProxyVariables) -> dict[str, dict[str, str]]:
     return {"environment": used} if used else {}
 
 
-def _seed(text: str, strip_params: re.Pattern[str] | None) -> NormalizedUrl:
-    seed = parse_seed(text, strip_params)
+def _seed(
+    text: str, strip_params: re.Pattern[str] | None, *, mode: CrawlMode = "links"
+) -> NormalizedUrl:
+    seed = parse_seed(text, strip_params) if mode == "links" else normalize_url(text, strip_params)
     if isinstance(seed, InvalidUrl):
         raise _invalid_seed(text, seed.reason)
     return seed
@@ -281,12 +321,11 @@ def _patterns(texts: Sequence[str], key: str) -> tuple[re.Pattern[str], ...]:
 def new_run_plan(plan: CrawlPlan) -> RunPlan:
     """Collect the settings and redaction values used throughout a first run."""
     return RunPlan(
-        seed=plan.seed,
+        seeds=plan.seeds,
         settings=plan.settings,
         scope=plan.scope,
         strip_params=plan.strip_params,
         crawl_mode=plan.new_crawl.crawl_mode,
-        seed_count=len(plan.new_crawl.seeds),
         fetch_policy=plan.fetch_policy,
         secrets=secret_values(plan.new_crawl.config, plan.new_crawl.secret_names.settings),
     )
@@ -300,20 +339,21 @@ def continued_run_plan(
     check_transition(recorded.state, "running", None)
     custom_user_agent = _recorded_user_agent(recorded.config, path)
     given = overrides.given()
+    saved = recorded.config["crawl"]
+    for inputs in (saved, given):
+        _check_input_policy(recorded.crawl_mode, inputs.get("auth"), inputs.get("header", ()))
     if "proxy" not in given:
-        check_recorded_proxy(recorded.config["crawl"].get("proxy"), path)
-    if recorded.config["crawl"].get("auth") is not None and "auth" not in given:
+        check_recorded_proxy(saved.get("proxy"), path)
+    if saved.get("auth") is not None and "auth" not in given:
         raise OpenLinxError(
             SECRETS_REQUIRED,
             "Continuing this Crawl requires fresh Basic Auth credentials.",
             hint="Supply fresh credentials through --auth or crawl.auth.",
             details={"key": "crawl.auth"},
         )
-    headers = restored_headers(recorded.config["crawl"].get("header", []), given.pop("header", ()))
+    headers = restored_headers(saved.get("header", []), given.pop("header", ()))
     try:
-        settings = CrawlSettings.model_validate(
-            {**recorded.config["crawl"], **given, "header": headers}
-        )
+        settings = CrawlSettings.model_validate({**saved, **given, "header": headers})
     # Only an override can be refused: the recorded values passed when the Crawl started.
     except ValidationError as error:
         refused = refused_given_value(error, {"crawl": given}, table="crawl")
@@ -330,7 +370,9 @@ def continued_run_plan(
     runtime = {"crawl": settings.model_dump(mode="json"), **environment}
     secret_names = SecretNames(settings={**default_tables().secret_settings(), **_PROXY_SECRETS})
     try:
-        seed = _seed(recorded.seeds[0], strip_params)
+        seeds = tuple(
+            _seed(text, strip_params, mode=recorded.crawl_mode) for text in recorded.seeds
+        )
     except OpenLinxError as error:
         raise OpenLinxError(
             CRAWL_FILE_INVALID,
@@ -338,12 +380,11 @@ def continued_run_plan(
             details={"file": str(path)},
         ) from error
     planned = RunPlan(
-        seed=seed,
+        seeds=seeds,
         settings=settings,
         scope=ScopeRules.from_json(recorded.scope),
         strip_params=strip_params,
         crawl_mode=recorded.crawl_mode,
-        seed_count=len(recorded.seeds),
         fetch_policy=_fetch_policy(settings, proxies, custom_user_agent=custom_user_agent),
         secrets=secret_values(runtime, secret_names.settings),
     )

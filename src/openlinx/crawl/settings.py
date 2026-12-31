@@ -43,7 +43,8 @@ class CrawlSettings(BaseModel):
         None,
         ge=0,
         description="The deepest Crawl Depth whose URLs are requested, the Seed's being 0; "
-        "Resources of followed Pages are requested one deeper. No limit when unset.",
+        "Resources of followed Pages are requested one deeper. Defaults to unlimited in "
+        "Follow links mode and 0 in List mode.",
     )
     rate: float | None = Field(
         None,
