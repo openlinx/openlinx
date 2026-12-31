@@ -3,9 +3,10 @@
 import re
 import shlex
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Any
+
+import msgspec
 
 from openlinx.crawl.settings import CrawlSettings
 from openlinx.naming import COMMAND_NAME
@@ -35,8 +36,7 @@ _ORDER = (
 )
 
 
-@dataclass(frozen=True)
-class RenderedCommand:
+class RenderedCommand(msgspec.Struct, frozen=True):
     argv: tuple[str, ...]
     sh: str
     powershell: str
