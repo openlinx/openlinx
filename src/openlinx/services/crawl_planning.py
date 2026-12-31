@@ -103,6 +103,7 @@ class CrawlRequest:
 @dataclass(frozen=True, kw_only=True)
 class CrawlPlan:
     seeds: tuple[NormalizedUrl, ...]
+    urls_listed: int
     input_warnings: tuple[Diagnostic, ...]
     settings: CrawlSettings
     scope: ScopeRules
@@ -259,6 +260,7 @@ def plan_crawl(request: CrawlRequest, tables: SettingsTables | None = None) -> C
     )
     return CrawlPlan(
         seeds=urls,
+        urls_listed=source.urls_listed if isinstance(source, ListedSeeds) else 0,
         input_warnings=warnings,
         settings=crawl_settings,
         scope=scope,

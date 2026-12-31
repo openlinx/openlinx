@@ -6,11 +6,14 @@ from typing import Any
 
 from msgspec import to_builtins
 
+from openlinx.clock import Clock
 from openlinx.crawl.commandline import render_command
+from openlinx.crawl.fetch.fetcher import FetcherFactory, aiohttp_fetcher
 from openlinx.naming import SETTINGS_FILE_NAME
 from openlinx.output.codes import LIST_FROM_STDIN, SECRETS_REDACTED, SETTINGS_NOT_IN_COMMAND
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.services.crawl_planning import CrawlPlan
+from openlinx.services.estimates import estimate_crawl
 from openlinx.store.redaction import redact
 
 
@@ -24,7 +27,12 @@ def _keys(values: Mapping[str, Any], prefix: str = "") -> Iterator[str]:
 
 
 def preview_crawl(
-    plan: CrawlPlan, source: str | Path | tuple[str, ...], *, detach: bool
+    plan: CrawlPlan,
+    source: str | Path | tuple[str, ...],
+    clock: Clock,
+    *,
+    detach: bool,
+    fetchers: FetcherFactory = aiohttp_fetcher,
 ) -> dict[str, Any]:
     request = plan.new_crawl
     config = redact((), request.config, request.secret_names).config
@@ -63,5 +71,6 @@ def preview_crawl(
         "crawl_mode": request.crawl_mode,
         "config": config,
         "command": to_builtins(command),
+        "estimate": to_builtins(estimate_crawl(plan, clock, fetchers)),
         "warnings": [warning.to_json() for warning in warnings],
     }

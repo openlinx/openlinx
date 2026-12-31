@@ -10,13 +10,11 @@ from openlinx.crawl.engine.hooks import UrlResponse, UrlResult
 from openlinx.crawl.engine.seed_chain import start_pages
 from openlinx.crawl.engine.tasks import Run
 from openlinx.crawl.scope import ScopeRules, input_scope
-from openlinx.crawl.sitemap_input import Sitemap, SitemapProblem, read_sitemap
+from openlinx.crawl.sitemap_input import INDEX_LEVELS, SitemapProblem, sitemap_locations
 from openlinx.crawl.urls import InvalidUrl, NormalizedUrl, Seed, normalize_url
 from openlinx.store.crawls import record_sitemap_scope
 from openlinx.store.records import NewUrl
 from openlinx.store.urls import sitemap_seeds
-
-INDEX_LEVELS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,18 +26,11 @@ class SitemapEntries:
 def _entries(
     body: bytes, depth: int, scope: ScopeRules, strip_params: re.Pattern[str] | None
 ) -> SitemapEntries | SitemapProblem:
-    document = read_sitemap(body)
-    if not isinstance(document, Sitemap):
+    document = sitemap_locations(body, strip_params)
+    if isinstance(document, str):
         return document
-    # Treat a text error page returned with HTTP 200 as a failed input.
-    entries = tuple(
-        Seed(given, key)
-        for given in document.locations
-        if not isinstance(key := normalize_url(given, strip_params), InvalidUrl)
-    )
-    if document.locations and not entries:
-        return "invalid"
-    if document.kind == "urlset":
+    kind, entries = document
+    if kind == "urlset":
         return SitemapEntries(listed=entries)
     if depth >= INDEX_LEVELS:
         return SitemapEntries()

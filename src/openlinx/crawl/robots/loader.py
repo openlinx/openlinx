@@ -26,7 +26,7 @@ class RobotsLoader:
     def __init__(
         self,
         requester: Requester,
-        writer: CrawlWriter,
+        writer: CrawlWriter | None,
         token: str,
         is_internal: Callable[[NormalizedUrl], bool],
     ) -> None:
@@ -103,7 +103,7 @@ class RobotsLoader:
         # Up to five hops, as RFC 9309 asks; a longer chain ends on a 3xx, which is missing.
         hops = 0
         while True:
-            last = await self._requester.request_robots_txt(
+            last = await self._requester.request_uncounted(
                 url, is_internal=self._is_internal(url), redirect_at=redirect_at
             )
             if isinstance(last, NotStarted):
@@ -122,9 +122,10 @@ class RobotsLoader:
             robots, text = _failed_redirect(redirect, url, response), None
         else:
             robots, text = _origin_robots(response, self._token)
-        # The URL's origin row exists: the URL that requests robots.txt was recorded first.
-        record = _robots_txt_record(url_origin(robots_url), robots, text, response.fetched_at)
-        await self._writer.run_async(record_robots_txt(record))
+        # A dry run uses the same policy and cache without opening a Crawl file.
+        if self._writer is not None:
+            record = _robots_txt_record(url_origin(robots_url), robots, text, response.fetched_at)
+            await self._writer.run_async(record_robots_txt(record))
         return robots
 
 

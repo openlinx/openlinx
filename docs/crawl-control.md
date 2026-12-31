@@ -13,6 +13,26 @@ The result includes `dry_run: true`, the `crawl_mode` and the same redacted
 `config` a new Crawl would record. A dry run creates no Workspace or Crawl
 file. Invalid inputs give the same errors as a regular start.
 
+### Read the estimate
+
+Follow links mode checks the Seed origin's robots.txt for sitemap addresses.
+If it lists none, the preview tries `/sitemap.xml` on that origin. It requests
+only robots.txt and sitemap files, one at a time, for up to 50 files or 60
+seconds. It respects robots.txt when reading the files.
+
+Check `estimate.basis` and `estimate.confidence` before using `estimate.urls`.
+Follow links mode counts distinct normalised listed URLs in Scope. Confidence
+is `medium` even with complete sitemaps. A real Crawl usually finds more Pages
+and also requests Resources and External URLs. If a limit interrupts reading or
+a file fails, the explanation flags the gap and confidence drops to `low`.
+When no sitemap could be read, the count is `null` and the basis and confidence
+are `none`. Treat the size of that Crawl as unknown.
+
+List mode counts distinct valid Seeds without sending requests. Its basis is
+`list` and confidence is `high`. In either mode, `urls_listed` includes repeated
+valid entries before filtering. The counters `sitemaps_read` and `sitemaps_failed`
+include indexes.
+
 ### Hand off the command
 
 The `command` object gives three forms of the same start. Pass `argv` directly

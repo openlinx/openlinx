@@ -186,12 +186,12 @@ Seams (docs/testing.md):
 - [x] 10.9 [CLI] Drive "Proxy variables are left to the environment".
 - [x] 10.10 [CLI] Drive "A relative list path becomes absolute".
 - [x] 10.11 [CLI] Drive "Secrets are placeholders".
-- [ ] 10.12 [HTTP] Drive "Sitemaps named in robots.txt are counted": the Follow links estimate over `024`'s sitemap reader and `020`'s `ScopeRules.decide`.
-- [ ] 10.13 [HTTP] Drive "Only robots.txt and sitemaps are requested".
-- [ ] 10.14 [HTTP] Drive "The Scope filters the count".
-- [ ] 10.15 [HTTP] Drive "No sitemap means no estimate": the `/sitemap.xml` fallback.
-- [ ] 10.16 [CLI] Drive "A list is counted exactly".
-- [ ] 10.17 [HTTP] Drive "Too many sitemaps lower the confidence": the 50-file and 60-second budget.
+- [x] 10.12 [HTTP] Drive "Sitemaps named in robots.txt are counted": the Follow links estimate over `024`'s sitemap reader and `020`'s `ScopeRules.decide`.
+- [x] 10.13 [HTTP] Drive "Only robots.txt and sitemaps are requested".
+- [x] 10.14 [HTTP] Drive "The Scope filters the count".
+- [x] 10.15 [HTTP] Drive "No sitemap means no estimate": the `/sitemap.xml` fallback.
+- [x] 10.16 [CLI] Drive "A list is counted exactly".
+- [x] 10.17 [HTTP] Drive "Too many sitemaps lower the confidence": the 50-file and 60-second budget.
 - [ ] 10.18 [HTTP] Drive "An estimate above the URL limit is flagged".
 - [ ] 10.18a [HTTP] Drive "A sitemap URL also listed as a Seed costs one place".
   Check both sides of the limit, file redirects, a repeated entry, robots.txt

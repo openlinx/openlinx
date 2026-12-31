@@ -209,13 +209,14 @@ class Requester:
         self._limits.give_back()
         self._rate.give_back(start)
 
-    async def request_robots_txt(
+    async def request_uncounted(
         self, url: NormalizedUrl, *, is_internal: bool, redirect_at: float | None
     ) -> Attempted | NotStarted:
-        """One hop of an origin's robots.txt, with its retries, which the URL limit never
-        counts. After a stop, none starts. A retry waits at the network
-        pause's gate: robots.txt is no URL of the pause's count, and its origin's URLs wait for
-        its verdict (022-add-fetch-policy D4)."""
+        """One hop for robots.txt or a dry run, with retries and no charge to a Crawl.
+
+        A retry waits at the network pause's gate because robots.txt has no place
+        in the pause's count and the origin's URLs wait for its verdict.
+        """
         if redirect_at is not None and not await self._before(
             self._new_requests, redirect_at - self._clock.monotonic()
         ):

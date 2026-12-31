@@ -1,5 +1,6 @@
 """Read the locations of one sitemap independently of its URL and HTTP media type."""
 
+import re
 import zlib
 from codecs import BOM_UTF8
 from collections.abc import Iterator
@@ -8,7 +9,10 @@ from itertools import chain
 from typing import Literal
 from xml.etree import ElementTree
 
+from openlinx.crawl.urls import InvalidUrl, Seed, normalize_url
+
 SITEMAP_LIMIT = 100 * 1024 * 1024
+INDEX_LEVELS = 3
 _BLOCK = 64 * 1024
 _DOCTYPE = b"<!DOCTYPE"
 _NAMESPACE = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
@@ -24,6 +28,24 @@ class Sitemap:
 
 class _TooLarge(ValueError):
     """The reader exhausted the expansion budget before the end of the file."""
+
+
+def sitemap_locations(
+    body: bytes, strip_params: re.Pattern[str] | None
+) -> tuple[SitemapKind, tuple[Seed, ...]] | SitemapProblem:
+    """Keep the original spellings and order, including repeated normalised URLs."""
+    document = read_sitemap(body)
+    if not isinstance(document, Sitemap):
+        return document
+    entries = tuple(
+        Seed(given, key)
+        for given in document.locations
+        if not isinstance(key := normalize_url(given, strip_params), InvalidUrl)
+    )
+    # Treat a text error page returned with HTTP 200 as a failed input.
+    if document.locations and not entries:
+        return "invalid"
+    return document.kind, entries
 
 
 def read_sitemap(body: bytes) -> Sitemap | SitemapProblem:

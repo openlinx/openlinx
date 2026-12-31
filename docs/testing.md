@@ -146,6 +146,9 @@ times with queued URLs and recorded attempts across Stop and Resume.
 
 The [dry run tests](../tests/cli/test_dry_run.py) check the resolved settings,
 validation errors, command warnings and absence of Workspace writes before a Crawl.
+The [estimate tests](../tests/cli/test_dry_run_estimate.py) verify counts against
+requests for robots.txt and sitemap files. The [time limit](../tests/crawl/test_estimate.py)
+uses a virtual clock so waiting for a host counts towards the same budget.
 The [command renderer tests](../tests/crawl/test_commandline.py) cover flag order,
 default suppression and quoting for POSIX shells and PowerShell.
 

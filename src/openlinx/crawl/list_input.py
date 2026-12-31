@@ -14,6 +14,7 @@ from openlinx.output.diagnostics import Diagnostic
 class ListedSeeds:
     seeds: tuple[Seed, ...]
     warnings: tuple[Diagnostic, ...]
+    urls_listed: int
 
     def distinct(self, strip_params: re.Pattern[str] | None) -> tuple[Seed, ...]:
         """The first valid Seed selects the Workspace, which can supply strip_params."""
@@ -31,7 +32,7 @@ class ListedSeeds:
 
 def read_list(data: bytes) -> ListedSeeds:
     seeds: dict[NormalizedUrl, Seed] = {}
-    invalid = 0
+    invalid = listed = 0
     for text in _lines(data):
         if text is None:
             invalid += 1
@@ -41,7 +42,9 @@ def read_list(data: bytes) -> ListedSeeds:
         url = normalize_url(text)
         if isinstance(url, InvalidUrl):
             invalid += 1
-        elif url not in seeds:
+            continue
+        listed += 1
+        if url not in seeds:
             seeds[url] = Seed(text, url)
     warnings: tuple[Diagnostic, ...] = ()
     if invalid:
@@ -53,7 +56,7 @@ def read_list(data: bytes) -> ListedSeeds:
                 details={"count": invalid},
             ),
         )
-    return ListedSeeds(tuple(seeds.values()), warnings)
+    return ListedSeeds(tuple(seeds.values()), warnings, listed)
 
 
 def _lines(data: bytes) -> Iterator[str | None]:

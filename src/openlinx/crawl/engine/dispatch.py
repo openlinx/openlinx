@@ -14,7 +14,7 @@ from openlinx.crawl.engine.outcomes import Outcomes
 from openlinx.crawl.engine.pause import CountedUrl, NetworkPause, PauseEnd, Redispatch
 from openlinx.crawl.engine.progress import RunActivity, UrlCounters, report_progress
 from openlinx.crawl.engine.seed_chain import SeedChain, end_seed_chain, start_pages
-from openlinx.crawl.engine.sitemaps import INDEX_LEVELS, settle_sitemaps
+from openlinx.crawl.engine.sitemaps import settle_sitemaps
 from openlinx.crawl.engine.stop import StopGrace
 from openlinx.crawl.engine.tasks import Run, TaskFailure
 from openlinx.crawl.engine.units import needs_request, unit_of, via_resource
@@ -23,6 +23,7 @@ from openlinx.crawl.fetch.politeness import RateGate, global_cap
 from openlinx.crawl.fetch.requester import Requester, RequestRate, watchdog_seconds
 from openlinx.crawl.robots.loader import RobotsLoader
 from openlinx.crawl.scope import ScopeDecision
+from openlinx.crawl.sitemap_input import INDEX_LEVELS
 from openlinx.crawl.urls import NormalizedUrl
 from openlinx.store.origins import init_http_version_claims
 from openlinx.store.records import QueuedUrl

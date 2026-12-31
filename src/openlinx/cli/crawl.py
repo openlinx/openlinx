@@ -346,7 +346,8 @@ def crawl(
     dry_run: Annotated[
         bool,
         typer.Option(
-            "--dry-run", help="Check the inputs and show the plan without starting a Crawl."
+            "--dry-run",
+            help="Check the plan without starting a Crawl. May request robots.txt and sitemaps.",
         ),
     ] = False,
     crawl_name: Annotated[
@@ -419,7 +420,7 @@ def crawl(
     if dry_run:
         from openlinx.services.preflight import preview_crawl
 
-        return preview_crawl(plan, command_input, detach=detach)
+        return preview_crawl(plan, command_input, invocation.clock, detach=detach)
     clock = invocation.clock
     background = invocation.background
     if detach and background is None:
