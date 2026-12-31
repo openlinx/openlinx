@@ -16,7 +16,7 @@ results from the same Store as a Crawl in Follow links mode.
 - Both modes use the [schema v1](../../../docs/schema.md) values already reserved for them.
   `crawl.crawl_mode` is `list` or `sitemap`. Listed URLs use `list` or `xml_sitemap`
   respectively and have no referring URL. A sitemap file also listed as a Seed keeps
-  its position in `seeds` and its file role in `urls`. Read it once as a file.
+  its position in `seeds`. Read it once as a file when the file role is known in time.
 - Resolve Scope from all Seeds before requesting Pages. The default maximum Crawl Depth
   is 0, with the usual Resource exception. An explicit `--max-depth` or Workspace
   `crawl.max_depth` takes precedence.
@@ -28,7 +28,9 @@ results from the same Store as a Crawl in Follow links mode.
 - Start a Sitemap Crawl with the input files in the queue. Use the first input URL for
   Workspace selection and the default filename label. Until a listed Seed exists, report
   `seed: null` and `seed_count: 0`, including when the Crawl ends with no listed URLs.
-  Resume keeps admitted Seeds and skips files already fetched.
+  Resume keeps admitted Seeds and skips files already fetched. If a recovered index
+  first names a URL already fetched outside the file queue, preserve that response.
+  Warn with `sitemap_failed` and suggest a new Crawl because the body is unavailable.
 - Combining a positional Seed, `--list` or `--sitemap` with another Crawl Mode gives
   `mode_conflict`. Using `--scope subfolder` outside Follow links mode gives `option_conflict`.
 

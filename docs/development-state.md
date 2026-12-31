@@ -222,8 +222,11 @@ uses the saved queue even if the input file has gone.
 for more files. The [Command tests](../tests/cli/test_sitemap_mode.py) cover
 XML, indexes, gzip, empty inputs and Resume after the URL limit is reached
 before the first Seed. [Resume tests](../tests/cli/test_sitemap_resume.py)
-also cover earlier Seeds and pending files. A [file that is also a Seed](../tests/cli/test_sitemap_roles.py)
-retains its first listed spelling and is requested just once as a file.
+also cover earlier Seeds and pending files. A
+[file that is also a Seed](../tests/cli/test_sitemap_roles.py) keeps its first
+listed spelling. When a [recovered index](../tests/cli/test_sitemap_recovery.py)
+names a child already fetched as an ordinary URL, the Crawl warns and keeps
+the original response without requesting it again.
 Both new modes run in the foreground. See the
 [024 checklist](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
 

@@ -58,9 +58,11 @@ Conversely, if an index names a queued listed URL, use the index depth and paren
 so the reader sees the file's contents. Keep an explicit file input at depth 0.
 Only the file request consumes the URL budget for this key.
 
-Commit the ordered Seeds and file discoveries with the response. On Resume, use
-the recorded Seeds with the same normalisation settings to recognise repeated
-listings. Preserve the file's result and keep its URL out of Page probes.
+Commit the ordered Seeds and file discoveries with the response. Keep only the
+overlaps in private Store state when the frontier cannot also tell us whether a
+file was listed or whether an index named a shorter redirect's target. Keep this
+state through Stop and Resume and discard it on completion. Preserve the file's
+result and keep its URL out of Page probes.
 
 ### D3. Resolve Scope before dispatching Seeds
 
@@ -150,6 +152,13 @@ frontier for the input files, starting with `sitemap_input` rows in command-line
 The first request can already exhaust the URL budget. Persist each file response with
 its child URLs and listed Seeds in one writer unit. Read the remaining queue from the
 Store on Resume, including when there are still no Seeds.
+
+An index that failed earlier can recover after a listed URL was already fetched.
+The Store retains the response fields but not the body. If that index now names
+the URL as a child file, leave its original response and discovery path intact.
+After the index commits, report `sitemap_failed` for the child with a hint to start
+a new Crawl. Continue the other files. A second GET could change the observation
+and consume the budget twice. Recognise files already read through redirects too.
 
 Only a Sitemap Crawl with a saved input may have no Seeds. Report a null first Seed
 and a count of zero in that case, even if the last file yielded no URLs. Preserve

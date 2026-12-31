@@ -30,10 +30,11 @@ from openlinx.store.records import CrawlFile, FetchError
 from openlinx.store.redaction import SecretValues
 
 
-def sitemap_failed(url: NormalizedUrl, reason: str) -> Diagnostic:
+def sitemap_failed(url: NormalizedUrl, reason: str, *, hint: str | None = None) -> Diagnostic:
     return Diagnostic.of(
         SITEMAP_FAILED,
         f"Could not read the sitemap at {url} ({reason}).",
+        hint=hint,
         details={"url": url, "reason": reason},
     )
 

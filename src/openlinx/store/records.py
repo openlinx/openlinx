@@ -415,13 +415,14 @@ class UrlTally:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Recording:
-    """What a URL's unit recorded, including the redirect outcome known only at write time."""
+    """What a URL's unit recorded, including failures known only at write time."""
 
     recorded: bool
     tally: UrlTally
     redirect_failure: RedirectFailure | None = None
+    unavailable_sitemaps: tuple[NormalizedUrl, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

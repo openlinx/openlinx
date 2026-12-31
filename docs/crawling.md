@@ -122,9 +122,15 @@ and position in `seeds`. The single `urls` row keeps the file's index depth
 and parent, or depth 0 and no parent for an explicit `--sitemap` input.
 If a redirect reaches the same child at a shallower level, the row records
 that redirect and the shorter path. The file still supplies its entries.
-OpenLinx reads the file once without requesting a separate Page, including
-across Stop and Resume. Naming a file only in an index or on the command
-line does not add a Seed.
+When both roles are known before dispatch, OpenLinx reads the file once
+without requesting a separate Page, including across Stop and Resume.
+Naming a file only in an index or on the command line does not add a Seed.
+
+An index can first succeed on Resume and name a child that OpenLinx already
+fetched as an ordinary URL. The Store keeps the response fields and original
+discovery path but does not save the body. OpenLinx reports `sitemap_failed`
+for that child and continues without a second GET. To read its entries,
+start a new Crawl with the child URL as a `--sitemap` input.
 
 An address first reached through a redirect or a Link can become a Seed when
 a file lists it. This includes files that first succeed on Resume. The Store
@@ -1005,7 +1011,7 @@ The schema also reserves `xml_sitemap`, `sitemap_hreflang` and
 For URLs discovered from Pages, `discovered_via` records the Link type.
 For Seeds it records `seed`, `list` or `xml_sitemap` according to the Crawl Mode.
 An address also read as a [sitemap file](#file-requests-stop-and-resume)
-keeps `sitemap_input` or `sitemap_index`.
+keeps `sitemap_input`, `sitemap_index` or `redirect` for a file reached by redirect.
 For a Link, `found_on_url_id`
 points to the URL whose response supplied the Link. A Page that links to
 the same URL several times records it once. If a followed Link reaches a URL

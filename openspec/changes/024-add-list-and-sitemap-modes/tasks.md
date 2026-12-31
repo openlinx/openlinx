@@ -109,3 +109,7 @@ the Command and the fixture request log. Keep documentation with the behaviour.
 - [x] 4.18 [1+3+6] Drive "An index and a URL set name the same file" in both orders.
   Verify the stored queue and Seeds at the limit, the file depth and parent, then
   the same Crawl, request counts and ordered Seeds after Resume. Document both roles.
+- [x] 4.19 [1+3+6] Drive "A recovered index names a URL already fetched outside the file queue".
+  Check one GET across both runs, unchanged response and discovery path, the child
+  warning and recovery hint, no warning for a file already read and progress on
+  the remaining files and Pages. Document the reason for starting a new Crawl.

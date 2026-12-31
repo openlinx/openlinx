@@ -673,17 +673,19 @@ def record_fetched(
             tally += _append_seeds(connection, sitemap_seeds, sitemap_max_redirects)
         if not new_rows and redirect_row is None:
             write_rows(connection, fetched.rows)
-            return Recording(True, tally)
+            return Recording(recorded=True, tally=tally)
         # The stored depth, which a Checked URL answering late may have lowered while the URL
         # was in flight, so what it links to stays one deeper than it.
         depth: int = connection.execute(_DEPTH, {"url_id": url_id}).scalar_one()
         # The unique index urls_url is the only dedup: no URL map in memory (020-add-crawl-core D1).
+        unavailable: tuple[NormalizedUrl, ...] = ()
         if new_rows:
-            tally += _discovered(
+            change, unavailable = _discovered(
                 connection,
                 [{**row, "crawl_depth": depth + 1} for row in new_rows],
                 sitemap_max_redirects=sitemap_max_redirects,
             )
+            tally += change
         failure: RedirectFailure | None = None
         if redirect_row is not None:
             # A redirect is no Link: its target keeps the depth.
@@ -697,7 +699,7 @@ def record_fetched(
                 remember_index(connection, row["url"], depth)
             elif via in RESOURCE_LINK_TYPES:
                 statement = _INSERT_RESOURCE_REDIRECT_RETURNING
-            change = _discovered(connection, [row], statement=statement)
+            change, _ = _discovered(connection, [row], statement=statement)
             tally += change
             target_id: int = connection.execute(_URL_ID, {"url": row["url"]}).scalar_one()
             # A Resource can change the provenance of an already queued target.
@@ -706,7 +708,9 @@ def record_fetched(
             if link_redirect(connection, url_id, target_id):
                 failure = "redirect_loop"
         write_rows(connection, fetched.rows)
-        return Recording(True, tally, redirect_failure=failure)
+        return Recording(
+            recorded=True, tally=tally, redirect_failure=failure, unavailable_sitemaps=unavailable
+        )
 
     return unit
 
@@ -717,16 +721,18 @@ def _discovered(
     *,
     statement: Insert = _INSERT_DISCOVERED_RETURNING,
     sitemap_max_redirects: int = 0,
-) -> UrlTally:
-    """Inserts discovered URLs' rows, and how they changed the counts."""
+) -> tuple[UrlTally, tuple[NormalizedUrl, ...]]:
+    """Return count changes and any child files whose bodies are unavailable."""
     # What the rows were before: the upsert returns what it wrote, never what it found.
     before = _states(connection, [row["url"] for row in rows])
+    unavailable: list[NormalizedUrl] = []
     if before and rows[0]["discovered_via"] == "sitemap_index":
         statement = _INSERT_CHILD_RETURNING
         for batch in batched((r for r in rows if r["url"] in before), _READ_CHUNK):
-            admit_children(connection, batch, sitemap_max_redirects)
+            missed = admit_children(connection, batch, sitemap_max_redirects)
+            unavailable.extend(NormalizedUrl(key) for key in missed)
     written = [(row.url, row.fetch_state) for row in insert_urls(connection, statement, rows)]
-    return _discovered_tally(before, written)
+    return _discovered_tally(before, written), tuple(unavailable)
 
 
 def _new_row(new: NewUrl, found_on: int | None) -> dict[str, Any]:
@@ -772,9 +778,9 @@ def record_skipped(skipped: SkippedUrl) -> UrlUnit:
 
     def unit(connection: Connection) -> Recording:
         if not connection.execute(_SKIPPED, values).rowcount:
-            return Recording(False, UrlTally())
+            return Recording(recorded=False, tally=UrlTally())
         write_rows(connection, skipped.rows)
-        return Recording(True, _FROM_QUEUED["skipped"])
+        return Recording(recorded=True, tally=_FROM_QUEUED["skipped"])
 
     return unit
 
@@ -796,7 +802,7 @@ def record_error(errored: ErroredUrl) -> UrlUnit:
             connection, values, first=_FIRST_ERRORED, later=_ERRORED
         )
         write_rows(connection, errored.rows)
-        return Recording(True, tally)
+        return Recording(recorded=True, tally=tally)
 
     return unit
 
@@ -823,7 +829,7 @@ def record_unwritten(
         tally = _FROM_QUEUED["error"] + _record_outcome(
             connection, values, first=_FIRST_UNWRITTEN, later=_UNWRITTEN
         )
-        return Recording(True, tally)
+        return Recording(recorded=True, tally=tally)
 
     return unit
 

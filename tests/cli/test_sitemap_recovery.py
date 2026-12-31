@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from tests.fixture_site.plugin import StartSite
-from tests.fixture_site.routes import Bytes, Page, Site, Sitemap, SitemapIndex
+from tests.fixture_site.routes import Bytes, Page, Redirect, Site, Sitemap, SitemapIndex
 from tests.support.cli import run_cli
 from tests.support.crawls import query
 from tests.support.workspace import TempWorkspace
@@ -176,3 +176,91 @@ def test_a_recovered_index_can_request_a_file_skipped_at_the_page_depth_limit(
         "/b",
         "/left",
     ]
+
+
+def test_a_recovered_index_names_a_url_already_fetched_outside_the_file_queue(
+    temp_workspace: TempWorkspace, fixture_site: StartSite
+) -> None:
+    available = False
+
+    def serve(path: str) -> Bytes | SitemapIndex | None:
+        if path != "/later":
+            return None
+        if not available:
+            return Bytes(b"", reset_before_headers=True)
+        return SitemapIndex(["/both", "/both#again", "/start", "/set", "/new"])
+
+    site = fixture_site(
+        Site(
+            {
+                "/start": Redirect("/set"),
+                "/set": Sitemap(["/both#first", "/a"]),
+                "/both": Sitemap(["/unread"]),
+                "/new": Sitemap(["/b"]),
+                "/a": Page(body="A"),
+                "/b": Page(body="B"),
+            },
+            resolve=serve,
+        )
+    )
+    first = run_cli(
+        "crawl",
+        "--sitemap",
+        site.url("/later"),
+        "--sitemap",
+        site.url("/start"),
+        "--max-urls",
+        "4",
+        "--retries",
+        "0",
+        "--concurrency",
+        "1",
+    )
+    assert first.exit_code == 0, first.stderr
+    stopped = first.json()
+    assert (stopped["state"], stopped["stop_reason"]) == ("stopped", "max_urls")
+    file = Path(stopped["crawl_file"])
+    child = site.url("/both")
+    response = (
+        "SELECT u.discovered_via, u.crawl_depth, u.found_on_url_id, u.fetch_state, "
+        "u.status_code, u.attempt_count, u.fetched_at, h.headers "
+        "FROM urls u JOIN response_headers h ON h.url_id = u.id WHERE u.url = ?"
+    )
+    saved = query(file, response, (child,))
+    assert [row[:6] for row in saved] == [("xml_sitemap", 0, None, "fetched", 200, 1)]
+    assert saved[0][6]
+    assert saved[0][7]
+
+    available = True
+    resumed = run_cli("resume", "--crawl", stopped["crawl_id"], "--max-urls", "8")
+
+    assert resumed.exit_code == 0, resumed.stderr
+    result = resumed.json()
+    assert (result["crawl_id"], result["state"]) == (stopped["crawl_id"], "completed")
+    assert query(file, response, (child,)) == saved
+    assert query(file, "SELECT url FROM seeds ORDER BY position") == [
+        (site.url("/both#first"),),
+        (site.url("/a"),),
+        (site.url("/b"),),
+    ]
+    assert [r.path for r in site.requests if r.path != "/robots.txt"] == [
+        "/later",
+        "/start",
+        "/set",
+        "/both",
+        "/later",
+        "/new",
+        "/a",
+        "/b",
+    ]
+    warnings = result["warnings"]
+    assert [(w["code"], w["details"]["url"]) for w in warnings] == [
+        ("sitemap_failed", site.url("/later")),
+        ("sitemap_failed", child),
+    ]
+    failure = warnings[1]
+    reason = failure["details"]["reason"].lower()
+    assert "body" in reason
+    assert any(word in reason for word in ("not saved", "not stored"))
+    assert child in failure["message"]
+    assert "new crawl" in failure["hint"].lower()

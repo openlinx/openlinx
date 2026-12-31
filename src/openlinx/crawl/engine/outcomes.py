@@ -98,6 +98,14 @@ class Outcomes:
             self._counters.add(recording.tally)
             if result.sitemap_file and recording.redirect_failure is not None:
                 self._warnings.warn(sitemap_failed(result.url, recording.redirect_failure))
+            for child in recording.unavailable_sitemaps:
+                self._warnings.warn(
+                    sitemap_failed(
+                        child,
+                        "the earlier response body was not saved",
+                        hint="Start a new Crawl with this URL as a --sitemap input.",
+                    )
+                )
             self._failed_in_a_row = 0
             return
         if not is_one_urls_failure(error):

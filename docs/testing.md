@@ -173,7 +173,10 @@ These cases read the recorded queue, including Seeds from an earlier run.
 The [file recovery tests](../tests/cli/test_sitemap_recovery.py) check that a
 file first read on Resume can supply Seeds already known through Links without
 repeating a request or losing a Page. A recovered index can also name a child
-file previously skipped at the Page depth limit.
+file previously skipped at the Page depth limit. For a child already fetched
+outside the file queue, the tests compare the saved response across Resume
+and check the warning, the recovery hint and the request log. A file already
+read through a redirect needs no warning.
 The [foreground Stop tests](../tests/cli/test_resume.py) release a sitemap response
 during the grace period and check that its Seeds survive with the response.
 

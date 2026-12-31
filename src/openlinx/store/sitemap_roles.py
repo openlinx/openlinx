@@ -89,13 +89,22 @@ def admit_children(
     connection: Connection,
     children: Sequence[Mapping[str, Any]],
     max_redirects: int,
-) -> None:
-    """Prefer a direct file reference to pending Pages, even at a deeper index level."""
+) -> tuple[str, ...]:
+    """Promote pending Pages to files and report responses we can no longer read."""
     given = {child["url"]: child for child in children}
     remember = []
     promote = []
+    unavailable = set()
     for row in connection.execute(_EXISTING, {"keys": list(given)}):
-        if row.fetch_state != "queued" or row.discovered_via in _FILES:
+        if row.discovered_via in _FILES:
+            continue
+        if row.fetch_state == "fetched":
+            # A recovered index can name a URL whose response body is already gone.
+            via = chain_via(connection, row.discovered_via, row.found_on_url_id, max_redirects)
+            if via not in _FILES:
+                unavailable.add(row.url)
+            continue
+        if row.fetch_state != "queued":
             continue
         child = given[row.url]
         if (
@@ -121,3 +130,4 @@ def admit_children(
         connection.execute(_REMEMBER, remember)
     if promote:
         connection.execute(_PROMOTE, promote)
+    return tuple(key for key in given if key in unavailable)

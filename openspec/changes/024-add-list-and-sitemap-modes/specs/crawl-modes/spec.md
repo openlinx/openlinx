@@ -106,11 +106,16 @@ enter the Crawl at depth 0 with List provenance even when there are no queued UR
   or text sitemap in encounter order. Naming a file as an input or in an index alone
   SHALL NOT add a Seed.
 - A listed URL's `urls` row SHALL have `crawl_depth` = 0, `discovered_via` = `xml_sitemap`
-  and `found_on_url_id` = NULL unless the URL is also a sitemap file.
+  and `found_on_url_id` = NULL unless the URL is requested as a sitemap file.
 - For a sitemap file the single `urls` row SHALL retain the file's depth and provenance.
   A command-line input uses `sitemap_input` and takes precedence over `sitemap_index`
-  for an index entry. If a listed URL is also a file, in either discovery order,
-  the Crawl SHALL read it as a file without a separate Page request, including on Resume.
+  for an index entry. If a listed URL is known to be a file before dispatch, in either
+  discovery order, the Crawl SHALL read it as a file without a separate Page request,
+  including on Resume.
+- If an index on Resume first names a child URL already fetched outside the file queue,
+  the Crawl SHALL keep its response and provenance without another GET. It SHALL report
+  `sitemap_failed` for the child, explain that the response body was not saved and
+  suggest a new Crawl. Files already read as files SHALL NOT trigger this warning.
 - A fetch or parse failure SHALL produce `sitemap_failed` and allow the remaining sitemaps
   to proceed. No sitemap SHALL be decompressed or parsed beyond 104,857,600 bytes
   (100 MiB). A larger one SHALL produce `sitemap_too_large`.
@@ -168,6 +173,16 @@ enter the Crawl at depth 0 with List provenance even when there are no queued UR
 - **WHEN** `/bomb.xml.gz` holds 115,343,360 bytes (110 MiB) of spaces compressed with gzip
   and `linx crawl --sitemap {site}/bomb.xml.gz` runs
 - **THEN** the only warning is `sitemap_too_large`
+
+#### Scenario: A recovered index names a URL already fetched outside the file queue
+- **WHEN** an index is unavailable and another sitemap lists `/both` and `/a`
+- **AND** the URL limit stops the Crawl after fetching `/both` as a listed URL
+- **WHEN** on Resume the index names `/both`, the previously read sitemap and a new file
+- **THEN** the original response and `xml_sitemap` provenance of `/both` remain intact
+  and there is only one request for `/both` across both runs
+- **AND** one new `sitemap_failed` warning identifies `/both`, explains why its body
+  is unavailable and suggests starting a new Crawl
+- **AND** the new file, its listed URLs and `/a` are fetched
 
 ### Requirement: Sitemap recovery before the first Seed
 
