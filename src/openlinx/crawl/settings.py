@@ -5,6 +5,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from openlinx.crawl.setting_rules import (
+    MAX_DEPTH_DESCRIPTION,
     as_auth,
     as_headers,
     as_rate,
@@ -42,9 +43,7 @@ class CrawlSettings(BaseModel):
     max_depth: Annotated[int | None, NonNegativeUnboundedInteger()] = Field(
         None,
         ge=0,
-        description="The deepest Crawl Depth whose URLs are requested, the Seed's being 0; "
-        "Resources of followed Pages are requested one deeper. Defaults to unlimited in "
-        "Follow links mode and 0 in List mode.",
+        description=MAX_DEPTH_DESCRIPTION,
     )
     rate: float | None = Field(
         None,

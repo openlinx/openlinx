@@ -18,7 +18,13 @@ from openlinx.cli.options import (
     validate_rate,
 )
 from openlinx.cli.runner import Invocation
-from openlinx.crawl.setting_rules import as_header, as_robots_token, as_timeout, as_user_agent
+from openlinx.crawl.setting_rules import (
+    MAX_DEPTH_DESCRIPTION,
+    as_header,
+    as_robots_token,
+    as_timeout,
+    as_user_agent,
+)
 from openlinx.naming import COMMAND_NAME, DEFAULT_ROBOTS_TOKEN
 from openlinx.output.codes import INVALID_VALUE, MODE_CONFLICT, OPTION_CONFLICT, USAGE_ERROR
 from openlinx.output.diagnostics import OpenLinxError, Outcome
@@ -159,8 +165,7 @@ def crawl(
         typer.Option(
             "--max-depth",
             min=0,
-            help="The deepest Crawl Depth to request. Resources are requested one deeper. "
-            "Defaults to unlimited in Follow links mode and 0 in List mode.",
+            help=MAX_DEPTH_DESCRIPTION,
             show_default=False,
         ),
         OptionMeta(setting="crawl.max_depth"),

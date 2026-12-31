@@ -320,7 +320,7 @@ def test_a_foreground_crawl_records_and_reports_links(
     ) == ("links", "links", "links", "links", "links", [["links"]])
 
 
-def test_crawl_help_names_all_three_modes() -> None:
+def test_crawl_help_names_all_three_modes(shop: Path) -> None:
     help_reply = run_cli("crawl", "--help")
     commands_reply = run_cli("commands")
     assert help_reply.exit_code == 0, help_reply.stderr
@@ -339,6 +339,15 @@ def test_crawl_help_names_all_three_modes() -> None:
     assert (options["--list"]["type"], options["--list"]["required"]) == ("path", False)
     sitemap = options["--sitemap"]
     assert (sitemap["type"], sitemap["required"], sitemap["multiple"]) == ("string", False, True)
+
+    created = run_cli("init")
+    assert created.exit_code == 0, created.stderr
+    settings = (shop / "openlinx.toml").read_text(encoding="utf-8").splitlines()
+    depth = settings[settings.index("# max_depth =") - 1]
+    for guidance in (options["--max-depth"]["description"], depth):
+        assert all(
+            term in guidance for term in ("Follow links", "unlimited", "List", "Sitemap", "0")
+        ), guidance
 
 
 def test_crawl_requires_an_input(temp_workspace: TempWorkspace) -> None:
