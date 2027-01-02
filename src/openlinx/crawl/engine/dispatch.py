@@ -8,7 +8,7 @@ from typing import Literal
 from openlinx.aio import first_of
 from openlinx.crawl.engine.blocking import BlockingRuns
 from openlinx.crawl.engine.context import CrawlContext
-from openlinx.crawl.engine.crawl_warnings import url_limit_reached
+from openlinx.crawl.engine.crawl_warnings import blocked_seed, url_limit_reached
 from openlinx.crawl.engine.http_versions import HttpVersions
 from openlinx.crawl.engine.outcomes import Outcomes
 from openlinx.crawl.engine.pause import CountedUrl, NetworkPause, PauseEnd, Redispatch
@@ -30,6 +30,7 @@ from openlinx.store.records import QueuedUrl
 from openlinx.store.redirects import init_redirect_waits
 from openlinx.store.urls import (
     answered_input,
+    blocked_sitemap_seeds,
     next_depth,
     pending_file,
     queued_batch,
@@ -184,6 +185,9 @@ async def run_crawl(
     try:
         if context.crawl_mode == "sitemap":
             await _read_sitemaps(run)
+            # A listed file or a promoted Link that was already blocked won't be dispatched again.
+            for url in await context.writer.run_async(blocked_sitemap_seeds):
+                context.warnings.warn(blocked_seed(url, context.settings.robots_user_agent))
             if not _stopping(run):
                 seed = await settle_sitemaps(run, answered)
         while depth is not None and not _stopping(run):

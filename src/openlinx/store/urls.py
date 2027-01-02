@@ -17,6 +17,7 @@ from sqlalchemy import (
     exists,
     false,
     func,
+    inspect,
     literal_column,
     null,
     or_,
@@ -54,7 +55,7 @@ from openlinx.store.redirects import (
     set_redirect_wait,
 )
 from openlinx.store.rows import write_rows
-from openlinx.store.schema import literal_values, one_of, origins, seeds, urls
+from openlinx.store.schema import literal_values, one_of, origins, seeds, sitemap_overlaps, urls
 from openlinx.store.sitemap_roles import admit_children, list_files, remember_index
 
 # True once it recorded the URL's outcome; a skip that a lowering or a raise overtook
@@ -364,6 +365,10 @@ def queued_batch(
 
 
 _LISTED_KEYS = select(urls.c.url).where(_LISTED)
+_LISTED_FILES = select(sitemap_overlaps.c.url_id).where(sitemap_overlaps.c.listed)
+_BLOCKED = (
+    select(urls.c.url).where(urls.c.skip_reason == "blocked_by_robots_txt").order_by(urls.c.id)
+)
 _SCOPE_ROWS = (
     select(urls.c.id, urls.c.url, urls.c.is_internal, urls.c.in_scope)
     .where(urls.c.id > bindparam("after"))
@@ -375,6 +380,15 @@ _LISTED_ROWS = _SCOPE_ROWS.where(_LISTED)
 
 def seed_spellings(connection: Connection) -> tuple[str, ...]:
     return tuple(connection.scalars(select(seeds.c.url).order_by(seeds.c.position)))
+
+
+def blocked_sitemap_seeds(connection: Connection) -> tuple[NormalizedUrl, ...]:
+    """A file or Link can be skipped before a sitemap names it as a Seed."""
+    listed = _LISTED
+    if inspect(connection).has_table(sitemap_overlaps.name):
+        listed = listed | urls.c.id.in_(_LISTED_FILES)
+    keys: Iterable[str] = connection.scalars(_BLOCKED.where(listed))
+    return tuple(NormalizedUrl(key) for key in keys)
 
 
 def sitemap_seeds(connection: Connection) -> tuple[tuple[str, ...], dict[str, NormalizedUrl]]:

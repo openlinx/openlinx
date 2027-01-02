@@ -205,8 +205,9 @@ def _robots_verdict(
     blocked = not origin_robots.allows(queued.url)
     # --ignore-robots requests it, still labelled as blocked.
     if blocked and not ignore:
-        # Any URL of the Seed's chain: the Seed answered with a redirect, its target is blocked.
-        if in_chain:
+        # Only Follow links has a chain that can widen Scope. A listed Seed's
+        # redirect target still carries the Seed's provenance.
+        if in_chain or queued.chain_via in ("list", "xml_sitemap"):
             warnings += (blocked_seed(queued.url, settings.robots_user_agent),)
         return "blocked_by_robots_txt", True, warnings
     return None, blocked, warnings
