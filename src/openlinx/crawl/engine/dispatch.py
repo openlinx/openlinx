@@ -272,6 +272,8 @@ async def _read_sitemaps(run: Run) -> None:
     context = run.context
     depth = 0
     after = 0
+    earliest: float | None = None
+    progressed = False
     running: set[asyncio.Task[None]] = set()
     try:
         while depth <= INDEX_LEVELS and not _stopping(run):
@@ -281,18 +283,25 @@ async def _read_sitemaps(run: Run) -> None:
             if queued is None:
                 # A redirect can bring an earlier id back at this depth. Settle
                 # shorter paths before the nesting limit can discard a child.
-                if not after:
-                    depth += 1
+                if not progressed:
+                    if earliest is None:
+                        depth += 1
+                    elif (left := earliest - context.clock.monotonic()) > 0:
+                        await first_of(context.clock.sleep(left), context.stop.wait())
+                earliest = None
+                progressed = False
                 after = 0
                 continue
+            after = queued.id
             wait = _redirect_wait(run, queued)
             if wait is not None:
                 if run.limits.refuse_if_full():
                     await _stop_at_url_limit(run, running)
                     return
-                await first_of(
-                    context.clock.sleep(wait[0] - context.clock.monotonic()), context.stop.wait()
-                )
+                # Retry-After belongs to this target. Other files at the same
+                # level may be ready, including ones on the destination host.
+                earliest = wait[0] if earliest is None else min(earliest, wait[0])
+                continue
             if _stopping(run):
                 return
             await _start_batch(run, (queued,), running, set())
@@ -300,7 +309,7 @@ async def _read_sitemaps(run: Run) -> None:
                 await _stop_at_url_limit(run, running)
             await _wait_out(run, running)
             await run.outcomes.settled()
-            after = queued.id
+            progressed = True
     finally:
         await _cancel_all(running)
 

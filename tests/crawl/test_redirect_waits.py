@@ -3,11 +3,47 @@
 import pytest
 
 from openlinx.crawl.engine.stop import StopSignal
+from openlinx.services.crawl_planning import SitemapFiles
 from tests.support.clock import FakeClock
 from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import query
 from tests.support.fetcher import FakeFetcher, FakePage
 from tests.support.workspace import TempWorkspace
+
+
+def test_a_waiting_file_does_not_delay_a_ready_sibling(temp_workspace: TempWorkspace) -> None:
+    clock = FakeClock()
+    files = ("http://site.test/old", "http://maps.test/other")
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/old": FakePage(
+                "",
+                status=302,
+                headers=(("Location", "http://maps.test/late"), ("Retry-After", "7")),
+            ),
+            "/other": FakePage("", status=301, headers=(("Location", "/ready"),)),
+            "/late": FakePage("http://maps.test/a"),
+            "/ready": FakePage("http://maps.test/b"),
+            "/a": FakePage("<p>A</p>"),
+            "/b": FakePage("<p>B</p>"),
+        },
+    )
+
+    result = crawl_result(SitemapFiles(files), clock=clock, fetcher=fetcher, concurrency=1)
+
+    assert [row for row in fetcher.path_starts if row[0] != "/robots.txt"] == [
+        ("/old", 0),
+        ("/other", 0),
+        ("/ready", 0),
+        ("/late", 7),
+        ("/b", 7),
+        ("/a", 7),
+    ]
+    assert query(result.crawl_file, "SELECT url FROM seeds ORDER BY position") == [
+        ("http://maps.test/b",),
+        ("http://maps.test/a",),
+    ]
 
 
 def _redirect(status: int, retry_after: str, expected: float) -> None:
