@@ -32,6 +32,9 @@ seconds. It checks robots.txt for each origin, including hosts reached
 through sitemap redirects. External hosts receive no Basic Auth or custom
 request headers.
 
+The preview respects disallow rules even when the command it prepares
+includes `--ignore-robots`. A blocked file can leave the estimate incomplete.
+
 Check `estimate.basis` and `estimate.confidence` before using `estimate.urls`.
 Follow links mode counts distinct normalised listed URLs in Scope. Confidence
 is `medium` even with complete sitemaps. A real Crawl usually finds more Pages
@@ -48,6 +51,10 @@ URLs listed there, even when a filter would keep one from becoming a Page.
 The basis is `sitemaps`, as in Follow links mode. Confidence is `high` for a
 complete inventory and `low` when a file fails or reading ends at a limit.
 A valid empty file counts as read. A missing file counts as failed.
+If a redirect reaches an independently queued file, the preview keeps that
+file's own request time and redirect allowance. It uses the shallower path
+through an index and reads each file once. A redirect loop that crosses
+several queued files counts as one failure.
 
 If the network is unavailable and no request gets an HTTP response, the
 preview still returns the checked settings and command. Look for

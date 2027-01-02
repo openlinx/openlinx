@@ -3,6 +3,16 @@
 import re
 
 
+def assert_above_limit(message: str, known: int, limit: int) -> None:
+    assert re.search(
+        rf"\b{known} (?:distinct |unique )?URLs?,? "
+        rf"(?:(?:are |is )?(?:above|over|greater than)|exceeds?) "
+        rf"(?:--max-urls|the (?:URL )?limit of) {limit}\b",
+        message,
+        re.I,
+    ), message
+
+
 def assert_incomplete(explanation: str) -> None:
     assert re.search(
         r"\b(?:the (?:estimate|inventory) is (?:incomplete|partial)"

@@ -1,8 +1,7 @@
 """Read the sitemap inventory for a dry run through the Crawl's HTTP policy."""
 
 import asyncio
-from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from openlinx.aio import first_of, loop_factory
 from openlinx.clock import Clock
@@ -94,14 +93,25 @@ async def _policy(robots: RobotsLoader, url: NormalizedUrl) -> OriginRobots:
     return origin
 
 
+@dataclass(frozen=True, slots=True)
+class _File:
+    depth: int
+    hops: int = 0
+    redirect_at: float | None = None
+
+    def priority(self, now: float) -> tuple[int, float, bool]:
+        # Finish a redirect first only if it is ready at this index level.
+        return self.depth, max(now, self.redirect_at or now), self.hops == 0
+
+
 class _Inventory:
     """Bound the file queue even when a single index lists thousands of children."""
 
     def __init__(self, plan: RunPlan) -> None:
         self._plan = plan
-        self._pending: deque[tuple[NormalizedUrl, int]] = deque()
-        self._scheduled: set[NormalizedUrl] = set()
-        self._visited: set[NormalizedUrl] = set()
+        self._pending: dict[NormalizedUrl, _File] = {}
+        self._scheduled = 0
+        self._visited: dict[NormalizedUrl, NormalizedUrl | None] = {}
         self._requested: set[NormalizedUrl] = set()
         self._reading_file = False
         self._started_any = self._answered = False
@@ -134,13 +144,13 @@ class _Inventory:
         )
 
     def _enqueue(self, url: NormalizedUrl, depth: int) -> None:
-        if url in self._scheduled or url in self._visited:
+        if url in self._pending or url in self._visited:
             return
-        if depth > INDEX_LEVELS or len(self._scheduled) >= _MAX_FILES:
+        if depth > INDEX_LEVELS or self._scheduled >= _MAX_FILES:
             self._limited = True
             return
-        self._scheduled.add(url)
-        self._pending.append((url, depth))
+        self._scheduled += 1
+        self._pending[url] = _File(depth)
 
     async def _discover(self, robots: RobotsLoader) -> None:
         seed = self._plan.seeds[0]
@@ -160,35 +170,49 @@ class _Inventory:
         else:
             await self._discover(reader.robots)
         while self._pending:
-            url, depth = self._pending.popleft()
-            await self._file(url, depth, reader)
+            now = reader.clock.monotonic()
+            url = min(self._pending, key=lambda u: self._pending[u].priority(now))
+            await self._file(url, self._pending.pop(url), reader)
 
-    async def _file(self, url: NormalizedUrl, depth: int, reader: _Reader) -> None:
-        chain: set[NormalizedUrl] = set()
-        redirect_at: float | None = None
-        while url not in self._visited:
-            self._visited.add(url)
-            attempt = await self._hop(url, reader, redirect_at)
-            if attempt is None or isinstance(attempt.outcome, FetchFailure):
+    async def _file(self, url: NormalizedUrl, file: _File, reader: _Reader) -> None:
+        self._visited[url] = None
+        attempt = await self._hop(url, reader, file.redirect_at)
+        if attempt is None or isinstance(attempt.outcome, FetchFailure):
+            self._failed += 1
+            return
+        response = attempt.outcome
+        if response.status_code == 200:
+            if response.body_truncated or not is_decodable(
+                joined_header(response.headers, "Content-Encoding")
+            ):
                 self._failed += 1
                 return
-            response = attempt.outcome
-            if response.status_code == 200:
-                if response.body_truncated or not is_decodable(
-                    joined_header(response.headers, "Content-Encoding")
-                ):
-                    self._failed += 1
-                    return
-                await self._document(response.body, depth, reader.clock)
-                return
-            target = redirect_target(
-                url, response.status_code, response.header("Location"), self._plan.strip_params
-            )
-            chain.add(url)
-            if target is None or target in chain or len(chain) > self._plan.settings.max_redirects:
-                self._failed += 1
-                return
-            url, redirect_at = target, attempt.redirect_at
+            await self._document(response.body, file.depth, reader.clock)
+            return
+        target = redirect_target(
+            url, response.status_code, response.header("Location"), self._plan.strip_params
+        )
+        hops = file.hops + 1
+        if target is None or hops > self._plan.settings.max_redirects:
+            self._failed += 1
+            return
+        # A loop can span separate queue entries. Leave the closing edge out so
+        # later redirects into that loop terminate without counting it again.
+        end = target
+        while (following := self._visited.get(end)) is not None:
+            end = following
+        if end == url:
+            self._failed += 1
+            return
+        self._visited[url] = target
+        # Use a shorter index path without inheriting the redirect's hop
+        # count or wait for an independently queued file.
+        if target in self._pending:
+            queued = self._pending[target]
+            if file.depth < queued.depth:
+                self._pending[target] = replace(queued, depth=file.depth)
+        elif target not in self._visited:
+            self._pending[target] = _File(file.depth, hops, attempt.redirect_at)
 
     async def _document(self, body: bytes, depth: int, clock: Clock) -> None:
         with clock.off_loop():

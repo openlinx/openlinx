@@ -2,12 +2,18 @@
 
 import re
 
+import pytest
+
 from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Robots, Site, Sitemap, SitemapIndex, Status
 from tests.support.cli import run_cli
 from tests.support.network import closed_port
-from tests.support.preview_diagnostics import assert_incomplete, assert_network_hint
+from tests.support.preview_diagnostics import (
+    assert_above_limit,
+    assert_incomplete,
+    assert_network_hint,
+)
 from tests.support.proxy import StartProxy
 from tests.support.workspace import TempWorkspace
 
@@ -159,8 +165,12 @@ def test_too_many_sitemaps_lower_the_confidence(
     assert [r.path for r in site.requests] == ["/robots.txt", "/index.xml", *paths[:49]]
 
 
+@pytest.mark.parametrize("override", [(), ("--ignore-robots",)])
 def test_external_maps_keep_their_own_policy_and_receive_no_credentials(
-    temp_workspace: TempWorkspace, fixture_hosts: StartHosts, fixture_proxy: StartProxy
+    temp_workspace: TempWorkspace,
+    fixture_hosts: StartHosts,
+    fixture_proxy: StartProxy,
+    override: tuple[str, ...],
 ) -> None:
     hosts = fixture_hosts(
         Site(
@@ -184,6 +194,7 @@ def test_external_maps_keep_their_own_policy_and_receive_no_credentials(
         "crawl",
         "http://site.test/",
         "--dry-run",
+        *override,
         "--auth",
         "alice:example-value",
         "--header",
@@ -218,8 +229,7 @@ def test_an_estimate_above_the_url_limit_is_flagged(
     assert [w["code"] for w in result["warnings"]] == ["estimate_exceeds_max_urls"]
     warning = result["warnings"][0]
     assert warning["details"] == {"urls": 12, "max_urls": 10}
-    assert "12" in warning["message"]
-    assert "10" in warning["message"]
+    assert_above_limit(warning["message"], 12, 10)
 
     equal = run_cli("crawl", site.url("/"), "--max-urls", "12", "--dry-run")
 
