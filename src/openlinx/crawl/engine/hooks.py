@@ -65,6 +65,8 @@ class UrlResult:
     is_internal: bool
     in_scope: bool
     fetch_state: FetchState
+    # A sitemap file, including its redirect targets, never represents a Page.
+    sitemap_file: bool = False
     # NULL when robots.txt was not checked.
     blocked_by_robots_txt: bool | None = None
     # The requests made for the URL, retries included; 0 when it was not requested.

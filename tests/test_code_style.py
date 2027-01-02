@@ -963,7 +963,7 @@ def test_every_request_goes_through_the_requester() -> None:
     }
 
     assert request_violations(sources) == [], (
-        "every request goes through the Requester: call request_url or request_robots_txt of "
+        "every request goes through the Requester: call request_url or request_uncounted of "
         "openlinx.crawl.fetch.requester"
     )
 

@@ -59,7 +59,8 @@ the POSIX implementation from the planned Windows and release checks.
 Resolve the Workspace before loading any settings. A path or a name selects
 one explicitly. Otherwise, use the nearest local or named Workspace and fall back to
 the global Workspace. The home directory itself always means global. For a
-new global Crawl, derive the site directory from the first Seed. Doctor
+new global Crawl, derive the site directory from the first Seed or the first
+`--sitemap` URL. Sitemap mode discovers Seeds after loading settings. Doctor
 makes the same choice for an explicit URL. A named Workspace owns its
 settings as a whole. Only a missing file allows the global file to supply
 settings, so a site file never inherits individual credentials.
@@ -146,7 +147,7 @@ Frontier ──► Engine ──► Requester ──► Fetcher ──► Page e
     the writer claim and runs the same Crawl Service as a foreground Command.
   - The resume adapter resolves the Crawl and supplies per-run inputs. The lifecycle Service checks writer ownership, records a lost owner and decides whether Resume may admit a new run. The writer claim spans admission, the run, its passes and the final commit. A continued run uses the same `CrawlContext` and Engine as a first run. A separate Service starts detached processes and waits for their committed admission. The Engine owns frontier dispatch and requests. [Functional core and dependency boundaries](adr/0006-functional-core-frozen-records-protocols.md)
 - **Engine entry point:** the Crawl Service builds one `CrawlContext` (`openlinx.crawl.engine.context`) for a Crawl: its settings, the Scope, the clock, the warning log, the writer, the Fetcher, the page executor, the hooks and the stop flag. The engine takes it: `openlinx.crawl.engine.dispatch` runs the depths and builds the run's Requester and robots.txt loader; `openlinx.crawl.engine.units` decides each URL and requests it through the Requester; `openlinx.crawl.engine.outcomes` follows each unit to its outcome; `openlinx.crawl.engine.crawl_warnings` gives the warnings.
-  - **The Requester** (`openlinx.crawl.fetch.requester`): `request_url(url)` takes the host's slot, then its turn under `--rate`, then the global cap, then returns `NotStarted` once the Crawl is stopping or at `--max-urls`, or else counts the request toward `--max-urls`, sends it and returns its `Attempted` outcome after the retries; `request_robots_txt(url)` takes the same slots and is never counted. The Engine and robots.txt loader use the Requester for HTTP requests.
+  - **The Requester** (`openlinx.crawl.fetch.requester`): `request_url(url)` takes the host's slot, then its turn under `--rate`, then the global cap, then returns `NotStarted` once the Crawl is stopping or at `--max-urls`, or else counts the request toward `--max-urls`, sends it and returns its `Attempted` outcome after the retries; `request_uncounted(url)` takes the same slots and is never counted. The Engine, robots.txt loader and dry run use the Requester for HTTP requests.
     [Dispatch](../src/openlinx/crawl/engine/dispatch.py) also reads the Fetcher
     from `CrawlContext` to supply the optional TLS ALPN probe.
   - **The Fetcher Protocol** (`openlinx.crawl.fetch.fetcher`): `async def fetch(request: Request) -> FetchResult | FetchFailure`. It makes one hop and never follows a redirect. A `FetchResult` holds the status, the reason phrase as received, the headers in order and letter case with cookie values redacted, the body, decoded and read up to 20 MiB by `read_body` (`openlinx.crawl.fetch.body`), `body_truncated`, `transferred_bytes`, `fetched_at` and `response_time_ms`. A request without an HTTP response is returned as a `FetchFailure` (its `fetch_error` code, a message, `fetched_at`), never raised; only cancellation passes through. `AiohttpFetcher` implements that Protocol.
@@ -223,9 +224,14 @@ Frontier ──► Engine ──► Requester ──► Fetcher ──► Page e
   - **The network pause** (`openlinx.crawl.engine.pause`): a `NetworkPause` counts Internal requests in a row that got no HTTP response, from each URL's outcome. At its count, the Requester holds new requests at the pause's gate and makes the probes. The pause ends as an outage, whose URLs are requested again, or as a dead section, or it fails the Crawl when no probe answers within `--network-wait`.
   - **Progress** (`openlinx.crawl.engine.progress`): `UrlCounters` keeps the `urls` counts from the committed units, and `report_progress` writes a `progress` event every 10 seconds of clock time.
   - **Planning a Crawl.** `openlinx.services.crawl_planning` resolves the Seed, Scope, request policy and redacted configuration for a new or continued run. The public Service in `openlinx.services.crawling` owns the writer claim, admission, Engine resources, passes and final commit. Its `plan_crawl`, `start_crawl` and `continue_crawl` entry points are used by the CLI and service tests.
-  - **Continuing a Crawl** (`continue_crawl` in `openlinx.services.crawling`): it continues a `stopped`, `failed` or `interrupted` Crawl from its crawl file alone, with the settings, Scope and Seed recorded there, and queues again its `error` URLs and those skipped as `robots_unreachable`. Then it runs as a start does, to the same end and the same passes. The `resume` Command calls it.
+  - **Continuing a Crawl** (`continue_crawl` in `openlinx.services.crawling`): it continues a `stopped`, `failed` or `interrupted` Crawl from its crawl file alone, with the recorded settings, Scope, Seeds and file queue, and queues again its `error` URLs and those skipped as `robots_unreachable`. Then it runs as a start does, to the same end and the same passes. The `resume` Command calls it.
   - **Built-in registrations:** [`default_hooks()`](../src/openlinx/services/hooks.py)
-    wires the Page and Link extractors, the handlers and the passes. Feature
+    wires the Page and Link extractors, the handlers and the passes. On Resume,
+    `recorded_hooks` binds the built-in Page extractor to the saved Content Area
+    and the Page handler and Issue pass to the recorded Rule interpretation.
+    The selected Crawl determines these settings on every Resume. Callers
+    can still replace or omit a built-in. A second extractor with a distinct
+    name can reuse the same function with its own Content Area. Feature
     handlers live beside their extractors in `openlinx.extract`. Their
     destination tables and writer functions live in `openlinx.store`.
     The Issue and Health units live in
@@ -246,7 +252,7 @@ Frontier ──► Engine ──► Requester ──► Fetcher ──► Page e
     [Journal mode](crawl-store.md#the-journal-mode)
   - The schema is a public, versioned contract ([ADR-0002](adr/0002-sqlite-crawl-store-public-schema.md)), documented in [schema.md](schema.md).
 - **The public API,** which every change that stores or reads Crawl data builds on:
-  - **Creating a Crawl** (`openlinx.services.crawls`): creation redacts secrets, takes the writer claim, creates the file exclusively and chooses its journal mode. One transaction writes the `crawl` row, the Seeds as given, the Rule configuration and the first run. For a runnable Crawl it also queues the normalized Seed in `urls` and counts the frontier. The same counts populate the first `crawl_runs` snapshot and initialize the Engine's counters after commit. This gives `status` a complete snapshot before the first heartbeat and avoids a second count at startup.
+  - **Creating a Crawl** (`openlinx.services.crawls`): creation redacts secrets, takes the writer claim, creates the file exclusively and chooses its journal mode. One transaction writes the `crawl` row, the Seeds as given, the Rule configuration and the first run. For a runnable Crawl it also queues the normalised Seeds in `urls` and counts the frontier. Sitemap mode queues the input files first. Each file response commits with its child files and the Seeds listed in that response. The same counts populate the first `crawl_runs` snapshot and initialize the Engine's counters after commit. This gives `status` a complete snapshot before the first heartbeat and avoids a second count at startup.
   - **The Writer** (`openlinx.store.writer.CrawlWriter`) checks that the file is writable before requests begin and runs units of work on its own thread inside one open transaction. It commits at the batch limit, on the timer, after replay, on `flush()` and on `close()`. After creation it owns writes for the Crawl's run. [Writer transactions](crawl-store.md#writing-a-crawl)
     - **The optimistic batch:** units run with no savepoint each. When one fails, the writer rolls back, runs the units before it again and commits them, and the failing unit gets its own error. A unit may run twice, so it has no effect outside its connection.
     - **Waiting or submitting:** `run()` and `run_async()` normally return a unit's result once it has run. `submit()` and `submit_async()` return a Future that resolves at commit with the unit's result or the commit error. At most 2,000 submitted units are unresolved at once, and a submit waits for room.
@@ -277,9 +283,10 @@ Frontier ──► Engine ──► Requester ──► Fetcher ──► Page e
   - **The conventions** are [ADR-0005](adr/0005-crawl-file-schema-conventions.md): names, keys and references, units, flags, enumerations, errors, indexes, and derived and later columns.
   - **The one way to declare a public table** is `public_table(name, *columns, comment=..., change=<n>)` in `openlinx.store.schema`. It makes the table `STRICT` and adds a CHECK for every enumeration and flag column, so the file refuses a value of another type or outside its list, whatever writes it. No CHECK is written by hand.
   - Every public table, column and index has a description for that reference.
-  - The Seed Redirect Chain's temporary snapshots use separate metadata. They
-    are created only when the Crawl needs to retain rows for Continue.
-    [Internal tables](schema.md)
+  - [Internal tables](schema.md) use separate metadata. They keep excluded
+    Seed Redirect Chain rows for Continue and distinguish sitemap file roles
+    that would otherwise be lost when a shorter path changes a URL's provenance.
+    Completion drops these tables.
 - **Where SQL is built:** every statement is built in `openlinx.store`, and a service calls store functions. The `--where` language is split the same way: its tokenizer, parser and syntax tree are in `openlinx.query`, pure and tested at seam 4, and its compiler to Core expressions is in `openlinx.store.query_where`. A guard refuses sqlalchemy outside the store and the schema service.
 - **Prebuilt statements:** a unit that runs once per URL or per Page executes statements built once at import, as `execute(stmt, params)`. It never builds `.values(<literals>)` per unit, and never uses `insert().values(list)`.
   - In the store benchmark, a statement built per unit regenerated its cache key and coerced every value, so prebuilt statements were about twice as fast. A multi-values insert compiled per call was 60 times slower than `executemany`.

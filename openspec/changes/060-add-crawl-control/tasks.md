@@ -9,7 +9,7 @@ Keep the Standards and Spec review for every group.
 
 A slice that needs a new table or column adds it through `018`'s `public_table()`, with its description, and updates `docs/schema.md` in the same commit, so the contract test never goes red. "The slow fixture site" is the one defined in the spec, built with the fixture site's `delay` option.
 
-**Releases:** groups 0–6 are 060-min and `resume`, in v0.1 (ROADMAP). Group 7 is v0.1.1, and groups 8–11 are v0.2 except 8.4. The background command line check in 8.4 belongs with group 5 because new Crawls already accept secrets.
+**Releases:** groups 0–6 are 060-min and `resume`, in v0.1 (ROADMAP). Plan group 7 with [090](../../../ROADMAP.md#priorities-after-rc1) when a specific client needs MCP. Groups 8–11 are v0.2 except 8.4. The background command line check in 8.4 belongs with group 5 because new Crawls already accept secrets.
 
 **v0.1 qualification**
 
@@ -153,7 +153,7 @@ Seams (docs/testing.md):
 - [x] 6.4 **Guard:** every v0.1 code this change declares (design D14) is listed by `linx commands` with its level and exit code, at the CLI seam. The v0.2 codes join the guard in the slices that raise them.
 - [x] 6.5 Review: run the code-review skill on groups 1–6 against `specs/crawl-control/spec.md`, then refactor with affected checks green.
 
-## 7. (v0.1.1) Crawls started without a command line
+## 7. (with 090) Crawls started without a command line
 
 - [ ] 7.1 [Services] Drive "A Crawl started through the Crawl Service records an equivalent command": the `argv` for Follow links mode of the command renderer (design D10), synthesised for a caller without a command line.
 
@@ -175,29 +175,36 @@ Seams (docs/testing.md):
 
 ## 10. (v0.2) Dry run, estimate and equivalent command
 
-- [ ] 10.1 [CLI] Drive "The resolved config is printed": `--dry-run` reusing `020`'s `plan_crawl` (validation and config resolution, `openlinx.services.crawling`).
-- [ ] 10.2 [CLI] Drive "A dry run writes nothing".
-- [ ] 10.3 [CLI] Drive "Invalid arguments fail as in a real Crawl".
-- [ ] 10.4 [Pure] Drive "Quoting for POSIX shells": the command renderer, with its flag order and default suppression.
-- [ ] 10.5 [Pure] Drive "Quoting for PowerShell".
-- [ ] 10.6 [Pure] Drive "A Windows list path is quoted for PowerShell (Windows)".
-- [ ] 10.7 [CLI] Drive "A setting from openlinx.toml becomes a flag".
-- [ ] 10.8 [CLI] Drive "Settings that are not flags are reported": `settings_not_in_command`.
-- [ ] 10.9 [CLI] Drive "Proxy variables are left to the environment".
-- [ ] 10.10 [CLI] Drive "A relative list path becomes absolute".
-- [ ] 10.11 [CLI] Drive "Secrets are placeholders".
-- [ ] 10.12 [HTTP] Drive "Sitemaps named in robots.txt are counted": the Follow links estimate over `024`'s sitemap reader and `020`'s `ScopeRules.decide`.
-- [ ] 10.13 [HTTP] Drive "Only robots.txt and sitemaps are requested".
-- [ ] 10.14 [HTTP] Drive "The Scope filters the count".
-- [ ] 10.15 [HTTP] Drive "No sitemap means no estimate": the `/sitemap.xml` fallback.
-- [ ] 10.16 [CLI] Drive "A list is counted exactly".
-- [ ] 10.17 [HTTP] Drive "Too many sitemaps lower the confidence": the 50-file and 60-second budget.
-- [ ] 10.18 [HTTP] Drive "An estimate above the URL limit is flagged".
-- [ ] 10.19 [CLI] Drive "Nothing is requested without an estimate": `--no-estimate`.
-- [ ] 10.20 [HTTP] Drive "A dry run without network still validates", with `020`'s DNS resolver hook failing every lookup.
-- [ ] 10.21 [Subprocess] Drive "The command reproduces the config": the round trip.
-- [ ] 10.22 Docs: document the dry run, the estimate (basis, confidence, what it does not count, a null estimate) and the Hand-off command in `docs/crawl-control.md`.
-- [ ] 10.23 Review: run the code-review skill on group 10's commits, then refactor with affected checks green.
+- [x] 10.1 [CLI] Drive "The resolved config is printed": `--dry-run` reusing `020`'s `plan_crawl` (validation and config resolution, `openlinx.services.crawling`).
+- [x] 10.2 [CLI] Drive "A dry run writes nothing".
+- [x] 10.3 [CLI] Drive "Invalid arguments fail as in a real Crawl".
+- [x] 10.4 [Pure] Drive "Quoting for POSIX shells": the command renderer, with its flag order and default suppression.
+- [x] 10.5 [Pure] Drive "Quoting for PowerShell".
+- [x] 10.6 [Pure] Drive "A Windows list path is quoted for PowerShell (Windows)".
+- [x] 10.7 [CLI] Drive "A setting from openlinx.toml becomes a flag".
+- [x] 10.8 [CLI] Drive "Settings that are not flags are reported": `settings_not_in_command`.
+- [x] 10.9 [CLI] Drive "Proxy variables are left to the environment".
+- [x] 10.10 [CLI] Drive "A relative list path becomes absolute".
+- [x] 10.11 [CLI] Drive "Secrets are placeholders".
+- [x] 10.12 [HTTP] Drive "Sitemaps named in robots.txt are counted": the Follow links estimate over `024`'s sitemap reader and `020`'s `ScopeRules.decide`.
+- [x] 10.13 [HTTP] Drive "Only robots.txt and sitemaps are requested".
+- [x] 10.13a [HTTP] Verify "External maps keep their own policy and receive no credentials" against both origins' request logs.
+- [x] 10.14 [HTTP] Drive "The Scope filters the count".
+- [x] 10.15 [HTTP] Drive "No sitemap means no estimate": the `/sitemap.xml` fallback.
+- [x] 10.16 [CLI] Drive "A list is counted exactly".
+- [x] 10.17 [HTTP] Drive "Too many sitemaps lower the confidence": the 50-file and 60-second budget.
+- [x] 10.18 [HTTP] Drive "An estimate above the URL limit is flagged".
+- [x] 10.18a [HTTP] Drive "A sitemap URL also listed as a Seed costs one place".
+  Check both sides of the limit, file redirects, a repeated entry, robots.txt
+  and the unchanged listed counts. Check the explanation for a partial estimate
+  with a failed file and at the reading limit.
+- [x] 10.19 [CLI] Drive "Nothing is requested without an estimate": `--no-estimate`.
+- [x] 10.20 [HTTP] Drive "A dry run without network still validates", with `020`'s DNS resolver hook failing every lookup.
+- [x] 10.21 [Subprocess] Drive "The command reproduces the config": the round trip.
+- [x] 10.21a [CLI] Drive "Explicit defaults override the Workspace again". Replay the empty Auth and proxy flags along with the explicit concurrency and External request defaults.
+- [x] 10.21b [HTTP] Drive "The command preserves User-Agent precedence". Check the warning, the request policy and both origins on replay.
+- [x] 10.22 Docs: document the dry run, the estimate (basis, confidence, what it does not count, a null estimate) and the Hand-off command in `docs/crawl-control.md`.
+- [x] 10.23 Review: run the code-review skill on group 10's commits, then refactor with affected checks green.
 
 ## 11. (v0.2) Listing, showing and removing Crawls
 

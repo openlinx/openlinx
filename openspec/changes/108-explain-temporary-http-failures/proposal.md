@@ -51,7 +51,8 @@ stay unchanged. No release is assigned.
 - [Fetching](../../specs/fetching/spec.md) owns retry timing, redirect
   waits and host pauses. Adaptive throttling remains post-v0.1. This
   Command never initiates a request or reconstructs an attempt history.
-- [v0.1.1](../../../ROADMAP.md#v011-the-mcp-server) owns MCP support.
+- [Revisit MCP support](../../../ROADMAP.md#priorities-after-rc1)
+  when a specific client needs it.
 - [v0.2](../../../ROADMAP.md#v02-crawl-control-reports-ci-gate-link-graph)
   covers Crawl Diff, List mode and the HTML Report. The retest uses two
   explicit, independent reads.

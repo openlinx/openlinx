@@ -1,6 +1,7 @@
 """Compose built-in Crawl hooks outside the crawl core."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -48,34 +49,53 @@ def recorded_content_area(config: Mapping[str, Any], path: Path) -> ContentArea:
         raise invalid_crawl_file(path) from error
 
 
-def recorded_hooks(recorded: RecordedCrawl, path: Path) -> Hooks:
-    """Build the same extractors using saved settings, independently of Workspace changes."""
-    return _hooks(
-        recorded_content_area(recorded.config, path),
-        rc1_http=uses_rc1_queries(recorded.rule_queries),
-    )
+def recorded_hooks(recorded: RecordedCrawl, path: Path, hooks: Hooks | None = None) -> Hooks:
+    """Bind the built-ins to the saved Crawl even when the caller supplied extra hooks."""
+    area = recorded_content_area(recorded.config, path)
+    return _hooks(area, rc1_http=uses_rc1_queries(recorded.rule_queries), hooks=hooks)
 
 
-def _hooks(area: ContentArea, *, rc1_http: bool = False) -> Hooks:
+async def _materialise_and_score(context: PassContext, *, rc1_http: bool = False) -> None:
+    """Write Health after all the Issue rows are available inside the Writer."""
+    await materialise_issues(context.writer, _RC1_UNITS if rc1_http else _RULE_UNITS)
+    await context.writer.run_async(record_health(context.clock.now()))
+
+
+# Stable registrations let Resume recognise either version even when callers reuse hooks.
+_PAGES = handler("pages", page_rows, write_pages)
+_RC1_PAGES = handler("pages", partial(page_rows, rc1_http=True), write_pages)
+_ISSUES = Pass("issues", _materialise_and_score)
+_RC1_ISSUES = Pass("issues", partial(_materialise_and_score, rc1_http=True))
+
+
+def _hooks(area: ContentArea, *, rc1_http: bool = False, hooks: Hooks | None = None) -> Hooks:
+    data = page_data_extractor(area)
+    pages = _RC1_PAGES if rc1_http else _PAGES
+    issues = _RC1_ISSUES if rc1_http else _ISSUES
+    if hooks is not None:
+        # A separate registration may reuse the built-in function with its own Content Area.
+        return replace(
+            hooks,
+            extractors=tuple(
+                data if e.name == data.name and e.extract is data.extract else e
+                for e in hooks.extractors
+            ),
+            handlers=tuple(pages if h is _PAGES or h is _RC1_PAGES else h for h in hooks.handlers),
+            passes=tuple(issues if p is _ISSUES or p is _RC1_ISSUES else p for p in hooks.passes),
+        )
     return Hooks(
-        extractors=(page_data_extractor(area), PAGE_LINKS),
+        extractors=(data, PAGE_LINKS),
         handlers=(
-            handler("pages", partial(page_rows, rc1_http=rc1_http), write_pages),
+            pages,
             handler("cookies", cookie_rows, write_cookies),
             handler("links", link_rows, write_links),
             handler("response_headers", _response_headers, write_response_headers),
         ),
         passes=(
             Pass("inlinks", count_inlinks),
-            Pass("issues", partial(_materialise_and_score, rc1_http=rc1_http)),
+            issues,
         ),
     )
-
-
-async def _materialise_and_score(context: PassContext, *, rc1_http: bool) -> None:
-    """Write Health after all the Issue rows are available inside the Writer."""
-    await materialise_issues(context.writer, _RC1_UNITS if rc1_http else _RULE_UNITS)
-    await context.writer.run_async(record_health(context.clock.now()))
 
 
 def _response_headers(result: UrlResult) -> tuple[ResponseHeaders, ...]:

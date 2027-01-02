@@ -11,19 +11,123 @@ import pytest
 
 from openlinx.crawl.engine.pause import pause_after, probe_times
 from openlinx.crawl.engine.stop import StopSignal
+from openlinx.crawl.list_input import read_list
 from openlinx.output.reporter import CliReporter, Collected
 from openlinx.output.writer import Output
+from openlinx.services.crawl_planning import SitemapFiles
+from openlinx.services.crawling import CrawlOverrides
 from openlinx.services.status import StatusResult, show_status
 from tests.fixture_site.hosts import StartHosts
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site
 from tests.support.clock import FakeClock
-from tests.support.crawling import crawl_result
+from tests.support.crawling import continued, crawl_result
 from tests.support.crawls import query
 from tests.support.fetcher import FakeFetcher, FakePage
 from tests.support.workspace import TempWorkspace
 
 _TWENTY = range(1, 21)
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_a_list_probes_a_seed_that_answered_when_the_first_origin_is_dead(
+    temp_workspace: TempWorkspace, resume: bool
+) -> None:
+    clock = FakeClock()
+    unreachable = FakePage("", fails="connection_refused")
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "http://site.test:81/robots.txt": unreachable,
+            "/bad": unreachable,
+            "/good": FakePage("OK"),
+            **{f"/down/{i}": unreachable for i in range(8)},
+        },
+    )
+    seeds = read_list(
+        b"http://site.test:81/bad\nhttp://site.test/good\n"
+        + b"".join(f"http://site.test/down/{i}\n".encode() for i in range(8))
+    )
+
+    result = crawl_result(
+        seeds,
+        clock=clock,
+        fetcher=fetcher,
+        concurrency=1,
+        retries=0,
+        network_wait=9,
+        max_urls=2 if resume else None,
+    )
+    if resume:
+        assert result.summary.stop_reason == "max_urls"
+        result = continued(result, CrawlOverrides(max_urls=None), clock=clock, fetcher=fetcher)
+
+    assert (result.summary.state, result.counts.errors) == ("completed", 9)
+    # Resume re-queues /bad. Its failure brings the count to eight before /down/7.
+    expected = [("http://site.test/good", 5)]
+    if resume:
+        expected.append(("http://site.test/down/7", 5))
+    assert [(url, at) for url, at in fetcher.starts if at >= 5] == expected
+
+
+@pytest.mark.parametrize(
+    ("exclude", "robots", "reason"),
+    [
+        (["/logout$"], "", "excluded"),
+        ([], "User-agent: *\nDisallow: /logout\n", "blocked_by_robots_txt"),
+    ],
+)
+def test_a_network_probe_cannot_request_a_skipped_sitemap_seed(
+    temp_workspace: TempWorkspace, exclude: list[str], robots: str, reason: str
+) -> None:
+    clock = FakeClock()
+    unreachable = FakePage("", fails="connection_refused")
+    listed = "http://site.test/logout\n" + "".join(f"http://site.test/down/{i}\n" for i in range(8))
+    fetcher = FakeFetcher(
+        clock,
+        {
+            "/robots.txt": FakePage(robots, content_type="text/plain"),
+            "/map": FakePage(listed, content_type="text/plain"),
+            "/logout": FakePage("Not allowed"),
+            **{f"/down/{i}": (unreachable, FakePage("Up again")) for i in range(8)},
+        },
+    )
+
+    result = crawl_result(
+        SitemapFiles(("http://site.test/map",)),
+        clock=clock,
+        fetcher=fetcher,
+        concurrency=1,
+        retries=0,
+        network_wait=6,
+        exclude=exclude,
+    )
+
+    assert result.summary.state == "completed"
+    assert query(
+        result.crawl_file, "SELECT url, skip_reason FROM urls WHERE fetch_state='skipped'"
+    ) == [("http://site.test/logout", reason)]
+    assert [path for path, _ in fetcher.path_starts] == [
+        "/robots.txt",
+        "/map",
+        *(f"/down/{i}" for i in range(8)),
+        "/down/0",
+    ]
+    assert fetcher.path_starts[-1] == ("/down/0", 5)
+
+
+def test_no_seed_origin_answers_in_a_list(temp_workspace: TempWorkspace) -> None:
+    clock = FakeClock()
+    fetcher = FakeFetcher(clock, {}, outages=[(0, 60)])
+    seeds = read_list(b"http://a.test/\nhttp://b.test/\n")
+
+    result = crawl_result(seeds, clock=clock, fetcher=fetcher, retries=0, network_wait=0)
+
+    assert (result.summary.state, result.summary.stop_reason) == ("failed", "seed_unreachable")
+    assert sorted(url for url, _ in fetcher.starts) == [
+        "http://a.test/robots.txt",
+        "http://b.test/robots.txt",
+    ]
 
 
 def test_a_response_resets_the_count(

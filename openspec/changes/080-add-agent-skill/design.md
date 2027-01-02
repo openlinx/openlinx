@@ -83,7 +83,7 @@ without consent can discard local edits.
   - `skill install`, which fixes it.
   - `doctor`, which reports the same thing as checks.
   - the background process of a detached Crawl, whose stderr is the Crawl's log file. The Crawl specs speak of the "first event line", so a notice from the foreground `crawl` Command cannot shift their events.
-  - `mcp`, whose stderr is a client log. `090-add-mcp-server` adds it to this list in v0.1.1.
+  - `mcp`, whose stderr is a client log. `090-add-mcp-server` adds it to this list when the server ships.
 - **Cost:** at most four `open()` + `read(4096)` calls, with no network.
 - **Only an older Skill triggers it.** A newer Skill means the CLI is out of date. SKILL.md and `doctor` handle that case.
 - **No off switch.** Environment variables are not settings, and a flag on every Command would be noise. Updating or removing the outdated Skill ends the notice.

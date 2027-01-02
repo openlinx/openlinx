@@ -1,11 +1,15 @@
+> [Revisit the bundle](../../../../../ROADMAP.md#priorities-after-rc1) when
+> a specific client needs the local MCP server.
+
 ## ADDED Requirements
 
 ### Requirement: MCP bundle in the release
 
-Starting in v0.1.1, the release workflow of `085-add-release` SHALL build and
-verify the MCP bundle with the other assets, cover it in `SHA256SUMS` and
-attach it to the GitHub release. Only the wheel and sdist go to PyPI. The
-existing checks and publication order of 085 SHALL still apply.
+Starting with the first release that includes the MCP server, the release
+workflow of `085-add-release` SHALL build and verify the MCP bundle with the
+other assets, cover it in `SHA256SUMS` and attach it to the GitHub release.
+Only the wheel and sdist go to PyPI. The existing checks and publication
+order of 085 SHALL still apply.
 
 #### Scenario: Bundle built in the release
 - **WHEN** the workflow is parsed

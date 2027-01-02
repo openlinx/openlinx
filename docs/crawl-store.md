@@ -20,6 +20,8 @@ can give these paths depending on the [Workspace](workspace.md#finding-the-works
 | `--workspace-name shop --crawl-name spring` | `~/.openlinx/workspaces/shop/crawls/spring-20260927-140312-k3f9.sqlite` |
 
 The default label is the first Seed's normalised host in lowercase ASCII.
+[Sitemap mode](crawling.md#sitemap-mode) uses the first input file's host
+because the Crawl needs a file before it can discover the first Seed.
 It keeps subdomains and drops a final DNS dot. The port, path, query, fragment
 and redirects do not affect it. For example, `bücher.example` becomes
 `xn--bcher-kva.example`. IPv6 uses `ipv6~` and the compressed address with
@@ -29,7 +31,7 @@ get `host~`, a short prefix and a stable digest.
 
 Use [`--crawl-name`](crawling.md#options-and-crawl-settings) to change just
 the filename label. To keep the host out of both the folder name and the
-filename, supply both names as in the last example. The file still records the Seed.
+filename, supply both names as in the last example. The file still records the inputs.
 
 Older `<id>.sqlite` files stay in place. The new naming scheme needs no
 migration. To copy a Crawl, close it and let SQLite checkpoint any WAL changes
@@ -205,7 +207,11 @@ The [Resume Command](crawl-control.md#resume-a-crawl) continues a `stopped`, `fa
 
 ## Writing a Crawl
 
-Creating a Crawl writes its file, its `crawl` row and its Seeds in one transaction. Everything written after that goes through the Crawl's writer, in **units of work**.
+Creating a Crawl writes its file, its `crawl` row and its initial inputs in one
+transaction. In Sitemap mode the initial inputs are `sitemap_input` rows in
+`urls`. The `seeds` table stays empty until a file supplies a listed URL.
+Each file response and its child files or Seeds share one writer transaction.
+Everything written after creation goes through the Crawl's writer, in **units of work**.
 
 ### Writer ownership
 

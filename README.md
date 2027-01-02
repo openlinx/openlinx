@@ -107,8 +107,9 @@ OpenLinx also reads older `<id>.sqlite` files in place, including those in
 
 `linx commands` describes Commands, options, outputs and diagnostics as JSON.
 The [Skill guide](docs/skill.md) includes project-local installation steps and
-example prompts for Codex and Claude Code. The [local MCP server](ROADMAP.md#v011-the-mcp-server)
-is planned for v0.1.1.
+example prompts for Codex and Claude Code. Agents with shell access can use the
+CLI directly. [List mode, Sitemap mode and Crawl Diff](ROADMAP.md#priorities-after-rc1)
+come before a local MCP server.
 
 With the local site running, try this request from the Workspace.
 
@@ -194,7 +195,7 @@ request. Agents also start with [AGENTS.md](AGENTS.md).
 ## Learn more
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md): how to make a change and open a pull request, for people and coding agents.
-- [ROADMAP.md](ROADMAP.md): the changes planned for v0.1 and v0.1.1, and their build order.
+- [Roadmap](ROADMAP.md#priorities-after-rc1) covers current priorities and the build order.
 - [CONTEXT.md](CONTEXT.md): the glossary. Every doc, test and piece of code uses its terms.
 - [docs/architecture.md](docs/architecture.md): how the pieces fit together.
 - [docs/crawling.md](docs/crawling.md): `linx crawl`, its options, and how URLs, Scope and Links work.

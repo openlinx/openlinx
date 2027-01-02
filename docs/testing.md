@@ -140,6 +140,61 @@ The [request completion tests](../tests/crawl/test_request_completion.py)
 hold the Writer busy through a Stop or an interleaved set of HTTP responses.
 They check which URLs Resume requests and when the Crawl warns of blocking.
 
+The [redirect timing tests](../tests/crawl/test_redirect_waits.py) use the
+Crawl Service with a fake clock and the real Store. They compare request
+times with queued URLs and recorded attempts across Stop and Resume.
+
+The [dry run tests](../tests/cli/test_dry_run.py) check the resolved settings,
+validation errors, command warnings and absence of Workspace writes before a Crawl.
+They run the returned arguments in a new process and compare the saved Crawl
+settings with the preview. With `--no-estimate`, all three modes stay offline.
+The [Workspace replay tests](../tests/cli/test_dry_run_replay.py) check
+explicit defaults, empty overrides and which User-Agent reaches each origin.
+The [estimate tests](../tests/cli/test_dry_run_estimate.py) verify counts against
+requests for robots.txt and sitemap files. The [Sitemap limit tests](../tests/cli/test_dry_run_sitemap.py)
+cover shared addresses, redirects and partial inventories.
+The [estimate service tests](../tests/crawl/test_estimate.py) use a virtual
+clock to include host waits and retry backoff in the time budget and a failing DNS resolver
+to check that the plan survives a network outage.
+The [command renderer tests](../tests/crawl/test_commandline.py) cover flag order,
+default suppression and quoting for POSIX shells and PowerShell.
+
+The [List input tests](../tests/crawl/test_list_input.py) check line decoding and
+deduplication. The [List Command tests](../tests/cli/test_list_mode.py) compare
+input with requests and recorded Seeds. The [Scope tests](../tests/crawl/test_list_scope.py)
+read the Store before the first Page responds. See [effective depth](../tests/cli/test_input_depth.py)
+and request identity on [start](../tests/cli/test_mode_identity.py) and
+[Resume](../tests/cli/test_mode_resume.py) for the other input checks.
+
+The [sitemap reader tests](../tests/crawl/test_sitemap_input.py) cover XML namespaces,
+plain text and the expansion budget across gzip members. The
+[fixture tests](../tests/fixture_site/test_robots_and_sitemaps.py) verify the bytes
+served for indexes and oversized files. The [Sitemap Command tests](../tests/cli/test_sitemap_mode.py)
+start with files alone, including an index that exhausts the URL limit.
+The [file and Seed tests](../tests/cli/test_sitemap_roles.py) compare both input
+orders, the queued file at the limit and its single request across Resume.
+They also cover a shorter redirect to a child file and the difference
+between a file response and a reachable Page.
+The [Sitemap Scope tests](../tests/crawl/test_sitemap_scope.py) check recorded hosts
+before either listed Page responds and flags on earlier Links after a file
+recovers on Resume. The [executor tests](../tests/crawl/test_page_executor.py)
+check that an empty sitemap leaves Page preparation idle. Start with a
+[stopped Crawl](../tests/support/input_crawls.py) to check
+[Scope and the shared URL limit](../tests/cli/test_sitemap_resume.py),
+[redirects and index depth](../tests/cli/test_sitemap_redirects.py),
+[redirect failures](../tests/cli/test_sitemap_failures.py) and
+[failed or mislabelled files](../tests/cli/test_sitemap_responses.py).
+These cases read the recorded queue, including Seeds from an earlier run.
+The [file recovery tests](../tests/cli/test_sitemap_recovery.py) check that a
+file first read on Resume can supply Seeds already known through Links without
+repeating a request or losing a Page. A recovered index can also name a child
+file previously skipped at the Page depth limit. For a child already fetched
+outside the file queue, the tests compare the saved response across Resume
+and check the warning, the recovery hint and the request log. A file already
+read through a redirect needs no warning.
+The [foreground Stop tests](../tests/cli/test_resume.py) release a sitemap response
+during the grace period and check that its Seeds survive with the response.
+
 The [live Status tests](../tests/crawl/test_status.py) read a heartbeat during a
 Crawl with a fake clock. The [Status timing tests](../tests/crawl/test_status_timings.py)
 check elapsed time and average rate across runs stored in SQLite.

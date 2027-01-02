@@ -54,6 +54,7 @@ No existing capabilities change.
 ## Non-goals
 
 - MCP and the `.mcpb` release asset belong to
-  [090 in v0.1.1](../../../ROADMAP.md#v011-the-mcp-server).
+  [090](../../../ROADMAP.md#priorities-after-rc1), deferred until a
+  specific client needs MCP.
 - The plugin marketplace and its version check belong to the v0.2 Skill scope
   in the [Roadmap](../../../ROADMAP.md#what-each-change-owns).

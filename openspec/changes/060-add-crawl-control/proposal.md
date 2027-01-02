@@ -17,7 +17,7 @@ Both need five things:
 
 The v0.1 writer ownership slice takes the OS claim before creating a crawl file and keeps it through the end of the start or continue Service, including post-crawl passes and failure recording. Continuation uses the same verified file for the claim, admission read and every writer (D12).
 
-> **Scope (2026-10-05, see ROADMAP.md):** **v0.1** ships 060-min and `resume`: `crawl --detach`, `status` (with dead-process detection) and `stop` (`--wait`), for Follow links mode only, with the recorded runs and the control requests. **v0.1.1:** the command recorded for Crawls started through MCP. **Deferred to v0.2:** `resume`'s credential overrides (`022`'s flags), `crawl --dry-run` with its URL estimate and equivalent command, `crawls list|show|rm`, and detached List mode (`024` is v0.2). Each requirement in the spec is marked with its release.
+> **Scope (2026-10-05, see ROADMAP.md):** **v0.1** ships 060-min and `resume`: `crawl --detach`, `status` (with dead-process detection) and `stop` (`--wait`), for Follow links mode only, with the recorded runs and the control requests. Recording the command for Crawls started through MCP is planned with [090](../../../ROADMAP.md#priorities-after-rc1), deferred until a specific client needs the server. **Deferred to v0.2:** `resume`'s credential overrides (`022`'s flags), `crawl --dry-run` with its URL estimate and equivalent command, `crawls list|show|rm`, and detached List mode (`024` is v0.2). The spec marks each requirement by release or dependency on 090.
 >
 > **Moved from 015 (2026-10-05):** the writer claim (`crawl_locked`), control writes by processes without the claim, recording a dead Crawl as `interrupted`, and reserved and chosen crawl ids (`crawl_id_taken`). `015` did not build them, so this change does (design D12).
 >
@@ -39,7 +39,13 @@ The v0.1 writer ownership slice takes the OS claim before creating a crawl file 
 - **`linx crawl … --dry-run`** with **`--no-estimate`**:
   - It validates exactly like a real Crawl and writes nothing.
   - It prints the resolved config, the equivalent command (argv, POSIX shell and PowerShell forms) and a URL estimate.
+  - Replaying the command preserves explicit overrides, even at their defaults.
+    It warns when a setting must stay in the destination Workspace to preserve
+    the User-Agent sent to Internal and External URLs.
   - The estimate comes from sitemaps, or from the list. It has a stated basis and a confidence, and `urls` may be null.
+  - In Sitemap mode, `estimate.urls` counts distinct listed URLs. The warning about
+    `--max-urls` also counts sitemap files and their redirects, once per distinct URL.
+    Requests for robots.txt do not spend this budget. The estimate explains when it is partial.
   - Only robots.txt and sitemap files are requested.
   - Settings that are not `crawl` flags (for example `[store]` or `[rules]`) are listed in a `settings_not_in_command` warning.
 - **`linx status [--crawl]`:**
@@ -84,7 +90,7 @@ The v0.1 writer ownership slice takes the OS claim before creating a crawl file 
 
 - Scheduled Crawls, distributed Crawls, and controlling Crawls on another machine: **backlog**.
 - A REST API or web UI for crawl control: **backlog**.
-- MCP progress notifications or Tasks for long Crawls: revisited in **v1.0** (see `090-add-mcp-server`).
+- MCP progress notifications or Tasks for long Crawls: revisited once clients support them widely (see `090-add-mcp-server`).
 - `--progress-interval`: cut from v0.1. Progress is fixed at every 10 seconds.
 - These are also out of scope, and are listed in design.md under Open Questions: re-running a Crawl from its id (`crawl --like <id>`), retention and pruning of old Crawls, `status --watch`, and `crawls rm --force`.
 
@@ -119,6 +125,6 @@ The v0.1 writer ownership slice takes the OS claim before creating a crawl file 
   - `openlinx.crawl.engine.heartbeat`: the control check and the heartbeat beside the engine.
   - `openlinx.store.claim`, `openlinx.store.control` (control writes and `check_writer`) and the `crawl_runs` and `control_requests` units: data access stays in the store (`020` D14).
   - `openlinx.cli.control`: the Commands.
-  - **(v0.1.1)** `openlinx.crawl.commandline`: the equivalent command's argv; **(v0.2)** its shell forms, and `openlinx.crawl.estimate`.
+  - **(with 090)** `openlinx.crawl.commandline`: the equivalent command's argv; **(v0.2)** its shell forms, and `openlinx.crawl.estimate`.
 - **Dependencies:** none new. The Windows job-object check uses `ctypes`.
 - **Docs:** `docs/crawl-control.md` (background Crawls, Hand-off, Crawl States, status fields, resume rules and the dry run).

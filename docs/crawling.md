@@ -9,6 +9,8 @@ each URL in a new [crawl file](crawl-store.md#crawl-files). Give one
 [Seed](#seeds), either an HTTP or HTTPS URL or a host such as `site.test`.
 OpenLinx adds `https://` to a bare host and records the original input in `seeds`.
 Use `--detach` to start the same Crawl in a [background process](crawl-control.md#run-a-crawl-in-the-background).
+Use `--dry-run` to [preview a Crawl](crawl-control.md#preview-a-crawl) in the development checkout.
+Add `--no-estimate` to the preview to validate without making any network requests.
 
 ```
 linx crawl site.test
@@ -17,12 +19,151 @@ linx crawl https://site.test/shop/ --concurrency 2
 
 The Crawl requests the Seed, reads the Links of each response it parses, follows the hyperlinks in its Scope and checks the others, unless they are skipped (see [External URLs](#external-urls)), Crawl Depth by Crawl Depth (see [Crawl Depth](#crawl-depth)): every followed URL at one depth is done before any followed URL one deeper starts, and the URLs of a depth start in the order they were first recorded (`urls.id`), several at a time (see [Requests in flight](#requests-in-flight)). The `urls` table is the queue: a URL waits there as `queued` until its response is recorded, and a URL found twice is recorded once. A response is parsed for Links when its URL is in the Scope, its status is 2xx and its `Content-Type` is HTML (`text/html` or `application/xhtml+xml`); a PDF, an image, a response without a `Content-Type` or the response of an External URL is recorded but not parsed.
 
+### List mode
+
+Use `linx crawl --list urls.txt` for one foreground Crawl over a set of URLs. Each
+line supplies an absolute HTTP or HTTPS URL. Use `--list -` to read standard input.
+
+```sh
+linx crawl --list urls.txt
+printf '%s\n' https://example.org/a https://example.org/b | linx crawl --list -
+linx crawl --list urls.txt --max-depth 1
+```
+
+Save the list as UTF-8, with or without a byte order mark, or UTF-16 with a byte
+order mark. Both LF and CR LF work. Windows PowerShell 5.1 can change non-ASCII
+text in a pipeline. Use `Out-File` and pass the resulting file to `--list`.
+
+OpenLinx trims whitespace, ignores blank lines and lines starting with `#`, and
+reports invalid URLs and undecodable lines in one `list_invalid_lines` warning.
+If there is no valid URL, `empty_list` ends the Command before it creates a Crawl.
+Each distinct [normalised URL](#normalisation) becomes one Seed, after applying
+[`--strip-params`](#stripping-query-parameters). The first spelling of each Seed
+stays in `seeds` in input order, including any fragment. Each corresponding `urls`
+row starts at Crawl Depth 0 with `discovered_via = 'list'` and no referring URL.
+
+The hosts of all Seeds form the Scope before the first Page request. With
+`--scope subdomains`, include each registrable domain and keep hosts without one,
+such as IP addresses, as exact matches. List mode defaults to a maximum Crawl
+Depth of 0. OpenLinx checks the listed URLs, follows redirects and requests
+Resources of followed Pages. It records Links beyond the limit as skipped.
+Set `crawl.max_depth` in the Workspace or pass `--max-depth` to follow more Links.
+An explicit `--max-depth 0` overrides a positive Workspace value.
+
+Choose one input per Command. A positional URL together with `--list` gives
+`mode_conflict`. List mode rejects a second `--list`, `--scope subfolder` and `--detach` with
+`option_conflict`. A file can name additional hosts, so enabled Basic Auth and
+custom request headers also give `option_conflict` before any request, including
+robots.txt. This covers `--auth`, `--header` and the corresponding Workspace settings.
+Use `--user-agent` to identify the crawler.
+
+After [Stop](#stopping-a-crawl), use `linx resume --crawl <id>`. The Crawl keeps
+its Seeds, Scope and effective depth. Resume needs neither the list file nor
+standard input. It restores any missing Seed rows in the URL queue, retains
+fetched URLs and checks the same restrictions on saved and supplied credentials
+and custom headers before starting a new run.
+
+### Sitemap mode
+
+Start a foreground Crawl with `--sitemap` and an absolute HTTP or HTTPS URL.
+Repeat the option to combine files in one Crawl. Use this mode to check the
+addresses published in your sitemaps even if no Page links to them.
+
+```sh
+linx crawl --sitemap https://example.org/sitemap.xml
+linx crawl --sitemap https://example.org/products.xml.gz --sitemap https://example.org/news.txt
+```
+
+OpenLinx reads XML URL sets, up to three levels of XML indexes and UTF-8 text
+with one URL per line. It recognises gzip by content. The
+[HTTP body limits](#body-size-and-compression) apply first. If the decoded file
+is itself gzip data, the reader caps its expansion at 100 MiB across all members.
+A file that exceeds this limit produces `sitemap_too_large`. A fetch or parse
+failure produces `sitemap_failed`. Other files can still supply Seeds.
+An HTTP redirect loop or a redirect past the hop limit produces
+`sitemap_failed` at the redirect with reason `redirect_loop` or `max_redirects`.
+An index referencing another index already read is a duplicate file reference.
+It produces no extra request or warning.
+
+Each distinct [normalised URL](#normalisation) listed for crawling becomes a
+Seed. The first spelling is kept in encounter order, including any fragment.
+OpenLinx reads the files before it requests Pages. The hosts of all
+Seeds contribute to Scope, including those from the last file. The default
+maximum Crawl Depth is 0. As in [List mode](#list-mode), OpenLinx follows
+redirects and checks Resources. Set `crawl.max_depth` in the Workspace or
+use `--max-depth` to follow more Links.
+
+Choose one Crawl Mode. Combining `--sitemap` with a positional Seed or `--list`
+gives `mode_conflict`. Both List and Sitemap modes reject `--scope subfolder`,
+`--detach`, Basic Auth and custom request headers with `option_conflict`.
+OpenLinx checks request identity before it requests even robots.txt or the
+first sitemap. You can set `--user-agent`.
+
+#### File requests, Stop and Resume
+
+Each requested file counts towards [the URL limit](#the-url-limit). For
+example, an index and ten child files take eleven requests before the first
+listed URL. Allow for those files, redirects and Resources in the budget.
+
+```sh
+linx crawl --sitemap https://example.org/index.xml --max-urls 1
+# If the Crawl stopped at the limit, replace the example ID with its crawl_id.
+linx resume --crawl 20261014-101500-k3f9 --max-urls 1000
+```
+
+The Store records each supplied file as `sitemap_input`, a child as
+`sitemap_index` and a redirect target as `redirect`. A file and its entries
+are recorded together. OpenLinx finishes redirects at the current index
+level before reading the next level. Redirects do not add a nesting level.
+New listed URLs normally enter the queue at Crawl Depth 0 with
+`discovered_via = 'xml_sitemap'` and no referring URL.
+
+A URL can have both roles. For example, a URL set can list a child file from
+an index. Its first listing in a URL set or text sitemap determines its spelling
+and position in `seeds`. The single `urls` row keeps the file's index depth
+and parent, or depth 0 and no parent for an explicit `--sitemap` input.
+If a redirect reaches the same child at a shallower level, the row records
+that redirect and the shorter path. The file still supplies its entries.
+When both roles are known before dispatch, OpenLinx reads the file once
+without requesting a separate Page, including across Stop and Resume.
+Naming a file only in an index or on the command line does not add a Seed.
+
+An index can first succeed on Resume and name a child that OpenLinx already
+fetched as an ordinary URL. The Store keeps the response fields and original
+discovery path but does not save the body. OpenLinx reports `sitemap_failed`
+for that child and continues without a second GET. To read its entries,
+start a new Crawl with the child URL as a `--sitemap` input.
+
+An address first reached through a redirect or a Link can become a Seed when
+a file lists it. This includes files that first succeed on Resume. The Store
+retains the response of an already fetched URL and updates the Crawl Depth
+of its Page. A Seed or child file can be requested even if a previous
+path exceeded the Crawl Depth or redirect limit. Exclusions and robots.txt
+still apply.
+If a recovered file adds a Seed host, OpenLinx updates the Scope flags of
+URLs already found through Links before continuing the queue. An excluded
+URL on the new host becomes Internal and stays outside Scope.
+
+After [Stop](#stopping-a-crawl) or a URL limit, Resume uses the saved queue
+and keeps fetched files. This works even when the Crawl stopped on an index
+before finding a Seed. The `crawl_started` event counts the Seeds known when
+each run begins. Until a file supplies a Seed, the result and Status report
+`"seed": null` and `"seed_count": 0`. An empty URL set can therefore finish
+as `completed` with zero Seeds and zero Pages.
+
+Check the file [warnings](#warnings) even if the Crawl is `completed` and
+`urls.errors` is 0. For example, a 404 is a response. It can leave a
+`sitemap_failed` warning while every URL from a second file was fetched.
+Compare the files read with the files you expected. A high Health Score
+cannot establish that all the inputs were read.
+
 ### Options and `[crawl]` settings
 
 Use `--workspace PATH` or `--workspace-name NAME` to choose where to store the
 Crawl and [which settings file to read](workspace.md#which-settings-file-applies).
 If the [Workspace search](workspace.md#finding-the-workspace) ends at the
-global Workspace, the Seed host selects a named Workspace.
+global Workspace, the first valid Seed host selects a named Workspace. In
+Sitemap mode the host of the first input file selects it before any Seed is known.
 
 ```sh
 linx crawl https://shop.example.com/ --workspace-name shop --crawl-name spring
@@ -52,7 +193,7 @@ Every crawl setting is an option of `linx crawl` and a key of the `[crawl]` tabl
 | `--strip-params <globs>` | `strip_params` | `[]` | Query parameters removed from every URL before it is recorded or requested (see [Stripping query parameters](#stripping-query-parameters)). |
 | `--include <regex>` | `include` | `[]` | When given, an Internal URL that matches no include pattern is checked but not followed; give the option once per pattern. |
 | `--exclude <regex>` | `exclude` | `[]` | A URL that the pattern matches is never requested; give the option once per pattern (see [Include and exclude patterns](#include-and-exclude-patterns)). |
-| `--max-depth <n>` | `max_depth` | none | The deepest Crawl Depth whose URLs are requested, 0 or more; Resources of followed Pages are requested one deeper (see [Crawl Depth](#crawl-depth)). |
+| `--max-depth <n>` | `max_depth` | unlimited in Follow links mode, 0 in List and Sitemap modes | The deepest Crawl Depth whose URLs are requested, 0 or more. Resources of followed Pages are requested one deeper (see [Crawl Depth](#crawl-depth)). |
 | `--max-urls <n>` | `max_urls` | none | The most URL requests the Crawl starts over its whole life, 1 or more (see [The URL limit](#the-url-limit)). |
 | `--network-wait <seconds>` | `network_wait` | `1800` | How long a Crawl that lost the network waits for its Seed to answer before it fails, 0 or more; 0 fails at once (see [The network pause](#the-network-pause)). |
 | `--ignore-robots` | `ignore_robots` | `false` | Request URLs that robots.txt disallows; they are still recorded with `blocked_by_robots_txt` = 1 (see [`--ignore-robots`](#--ignore-robots)). |
@@ -79,13 +220,20 @@ When 10 responses in a row from one Internal host have status 403 or 429, the re
 
 ### Crawl Depth
 
-The Seed has `crawl_depth` = 0, and every other URL the fewest Links followed from the Seed to reach it, whatever order the responses come in. A Resource is one deeper than the Page that references it.
+Page requests start at `crawl_depth` = 0 for each Seed. Other URLs reached
+through Links take the shortest path from any Seed, whatever order the
+responses come in. A Resource is one deeper than the Page that references it.
+[Sitemap files](#file-requests-stop-and-resume) use the index depth.
 
 - **The depth barrier:** a Crawl Depth ends only when every followed URL of it is done, an Internal URL in the Scope reached by a Link that is not a Resource. A followed URL one deeper never starts before that, so a slow Page holds the next depth back, and the depth stays the shortest path.
 - **Checked URLs never wait:** External URLs, URLs outside the Scope and Resources are Checked URLs. They start in their depth's turn but never hold the next depth back, so a slow image or a slow outbound link costs no time.
 - **A Checked URL that is HTML:** a Resource Link to in-Scope HTML is parsed when it answers, even after its depth has ended. When nothing is left to start, the Crawl waits for every Checked URL and reads the queue again from the smallest depth, so what such a URL found is still crawled. A URL it reaches that is still `queued`, or in flight, takes the shorter depth, and the URLs found on a URL are recorded one deeper than its depth as the crawl file holds it; a URL already fetched keeps its depth.
 
-With `--max-depth <n>`, a URL deeper than `n` is not requested: it is recorded with `fetch_state` = `skipped` and `skip_reason` = `max_depth`. Resources of followed Pages are the exception, one deeper than `n` and no deeper, so with `--max-depth 0` the Seed's images are still checked. A URL that a Page reaches through a Resource Link is a Resource, even when that Page or another Page at the same depth or above hyperlinked it first, while it was not yet requested: an image that a gallery hyperlinks is still checked beyond the limit. There is no depth limit by default.
+With `--max-depth <n>`, a URL deeper than `n` is not requested: it is recorded with `fetch_state` = `skipped` and `skip_reason` = `max_depth`. Resources of followed Pages are the exception, one deeper than `n` and no deeper, so with `--max-depth 0` the Seed's images are still checked. A URL that a Page reaches through a Resource Link is a Resource, even when that Page or another Page at the same depth or above hyperlinked it first, while it was not yet requested: an image that a gallery hyperlinks is still checked beyond the limit.
+
+Follow links mode has no default depth limit. List and Sitemap modes default
+to a maximum Crawl Depth of 0. The nesting limit for sitemap indexes applies
+independently.
 
 The rows of `linx crawl site.test --max-depth 1`, for a Seed that links to `/a` and holds `/logo.png`, where `/a` links to `/b` and holds `/a.png`:
 
@@ -128,6 +276,9 @@ A warning is written to stderr as a diagnostic when it first occurs, and kept fo
 
 | Code | Counts | `details` |
 |---|---|---|
+| `list_invalid_lines` | invalid lines skipped in List mode | `count` |
+| `sitemap_failed` | one sitemap could not be fetched or parsed | `url`, `reason` |
+| `sitemap_too_large` | a sitemap exceeds 100 MiB after expansion | `url` |
 | `network_paused` | the network pauses of the Crawl | `count`, `total_seconds` |
 
 ### The result
@@ -141,8 +292,8 @@ file and match a query over `urls`.
 | `crawl_id` | The stable id, independent of the filename label. |
 | `state` | The Crawl State: `completed` when nothing is left `queued`. |
 | `stop_reason` | Why the Crawl ended early, or `null`. |
-| `crawl_mode` | `links`. |
-| `seed` | The first Seed, as given. |
+| `crawl_mode` | `links` for Follow links mode, `list` for List mode or `sitemap` for Sitemap mode. |
+| `seed` | The first Seed, as given, or `null` when no sitemap has supplied a Seed. |
 | `seed_count` | The number of Seeds. |
 | `section_crawl` | Whether the Scope is one part of a site. |
 | `started_at`, `ended_at` | UTC timestamps, `YYYY-MM-DDTHH:MM:SS.sssZ`. |
@@ -170,6 +321,7 @@ This example shows the result of `linx crawl site.test` from the global Workspac
 |---|---|---|
 | 0 | the Crawl is `completed`, or `stopped` by `--max-urls` or `linx stop` | |
 | 2 | the Seed is not a valid http or https URL, a pattern is not a valid regular expression, or an option value is not allowed; no crawl file is created | `invalid_url` (with `details.reason`: `malformed`, `unsupported_scheme`, `userinfo`, `missing_host` or `invalid_host`), `invalid_pattern` (with `details.pattern`), `invalid_value`, `option_conflict`, `subfolder_is_root`, `seed_out_of_scope` |
+| 2 | conflicting input forms, or no valid URL in the list | `mode_conflict`, `empty_list` |
 | 3 | `openlinx.toml` is invalid | `settings_invalid` |
 | 4 | the folder given with `--workspace` does not exist | `workspace_not_found` |
 | 5 | another connection held the crawl file for longer than the writer waits | `crawl_busy` |
@@ -210,6 +362,12 @@ A second interrupt ends the process at once, with no result and no error. The cr
 
 ### The network pause
 
+When a list contains several origins, a single unreachable origin does not stop
+the other Seeds. The early `seed_unreachable` pause applies when every Seed origin
+has failed to answer. The usual count of consecutive failures still applies.
+When a Seed responds, its URL can serve as the probe during a later pause.
+Resume can use a Seed that responded in an earlier run.
+
 When requests stop getting answers, the Crawl pauses instead of recording the rest of the site as errors:
 
 - **The count:** Internal URLs in a row whose request got no HTTP response, `max(8, 2 × --concurrency)` of them, pause the Crawl. These count: the `fetch_error` codes `dns_error`, `connection_refused`, `connection_error`, `invalid_response` and `watchdog`, and the URLs left unrequested because their origin's robots.txt got no response. `tls_error` and External URLs never count, and any response resets the count.
@@ -219,6 +377,13 @@ When requests stop getting answers, the Crawl pauses instead of recording the re
 - **Giving up:** a probe starts only before `--network-wait` seconds have passed since the pause's start (default 1800). When none has answered by then, the probes still in flight are cancelled and the Crawl fails with `site_unreachable`. With `--network-wait 0` nothing pauses: no probe starts, no pause event or `network_paused` is written, and the Crawl fails at once.
 - **An interrupt or `linx stop`** ends a pause at once. It cancels the probes, keeps the recorded errors and leaves URLs that were waiting at the pause `queued`. A Crawl that reaches its URL limit during a network pause waits for the pause to end.
 - **The Seed:** until the Seed's origin has answered, one request of its robots.txt or of the Seed without a response pauses the Crawl at once, since a network may come up or switch just as a Crawl starts. A probe that answers then requests robots.txt and the Seed again; when none does, the Crawl fails with `seed_unreachable`.
+
+In List and Sitemap modes, a failure at one Seed origin leaves the other origins
+eligible for requests. The initial `seed_unreachable` check considers only origins
+the Crawl can try. A probe uses a Seed that answered when one is available.
+Otherwise it uses an address from the failed requests. An excluded Seed or one
+blocked by robots.txt cannot become a probe just by appearing first in a file.
+The first listed Seed stays in the Crawl summary even if it is skipped.
 
 The events `crawl_paused` and `crawl_resumed` mark a pause, `progress` events go on during it with `paused` = true, and the counted `network_paused` warning says how often and how long the Crawl paused. It is written to stderr when the first pause begins, and the result counts every pause.
 
@@ -241,12 +406,12 @@ Use [`linx resume`](crawl-control.md#resume-a-crawl) to continue a `stopped`,
 `failed` or `interrupted` Crawl with its recorded settings and supported
 overrides. The Crawl Service takes these steps.
 
-1. builds the Crawl from the file: the `[crawl]` settings from `crawl.config`, the Scope from `crawl.scope` and the Seed from `seeds`, none of them decided again
+1. restores the `[crawl]` settings from `crawl.config`, the Scope from `crawl.scope` and all Seeds from `seeds`
 2. in one unit, sets `crawl.state` back to `running` with `stop_reason` NULL, writes the settings it runs with into `crawl.config`, and queues again every `error` URL and every URL skipped as `robots_unreachable`, since those outcomes are usually transient
 3. runs as a new Crawl would: it requests only `queued` URLs, so no URL fetched before is requested again, and it runs the post-crawl passes again when it ends
 
 If Resume reports `secrets_required`, follow its Workspace hint and start a
-new Crawl of the same Seed.
+new Crawl with the same input.
 
 For an earlier Follow links file, the Continue result and its `crawl_started` event
 report `links`. The [stored Crawl Mode](schema.md#table-crawl) keeps its original value.
@@ -258,8 +423,12 @@ diagnostics include the selected path in `details.file`.
 | Exit code | Error code | When |
 |---|---|---|
 | 5 | `crawl_locked` | another process holds the claim; the hint names `linx status --crawl <id>` |
-| 6 | `crawl_file_invalid` | the stored Crawl id differs from the one selected |
+| 6 | `crawl_file_invalid` | the stored Crawl id differs from the one selected, or the recorded metadata is invalid |
 | 7 | `crawl_not_writable` | the selected file or symlink target changed or became unavailable, the file has multiple hard links, or a filesystem error prevents the service from taking the claim |
+
+Resume checks the recorded Scope before starting a new run. A `subfolder` Scope
+requires a folder below the root, with a leading and trailing `/`, such as `/blog/`.
+For `host` and `subdomains` the saved folder must be null.
 
 Of the settings on this page, a continue may change the URL limit, to a higher one or none,
 concurrency and rate through `CrawlOverrides`. The URL limit counts over the Crawl's whole
@@ -372,7 +541,10 @@ What normalisation never changes:
 
 ### Seeds
 
-The Seed is the URL given to `linx crawl`. Without a scheme it gets `https://`: `site.test/shop` is the Seed `https://site.test/shop`.
+In Follow links mode the Seed is the positional URL given to `linx crawl`.
+Without a scheme it gets `https://`. For example, `site.test/shop` becomes
+`https://site.test/shop`. [List mode](#list-mode) and [Sitemap mode](#sitemap-mode)
+require a scheme on each URL.
 
 A Seed has a scheme when it starts with a scheme name and `:`, unless a port number follows the `:`:
 
@@ -407,7 +579,10 @@ The Scope decides which URLs a Crawl follows. Every recorded URL is either an In
 
 ### Internal and External URLs
 
-A URL is internal when its host is a Seed host, whatever its scheme and port: for the Seed `http://site.test/`, `https://site.test:8443/x` is internal too. The Seed hosts are:
+A URL is internal when its host is a Seed host, whatever its scheme and port.
+For the Seed `http://site.test/`, `https://site.test:8443/x` is internal too.
+[List mode](#list-mode) and [Sitemap mode](#sitemap-mode) use all the listed
+Seed hosts. Follow links mode uses
 - the Seed's host
 - `www.` followed by the Seed's host, when the Seed's host is a registrable domain (an apex, such as `site.test` or `shop.co.uk`)
 
@@ -487,7 +662,7 @@ http://site.test/news/n        internal, outside the Scope: checked, not followe
 http://site.test/blog/draft-1  skipped: excluded
 ```
 
-An invalid pattern is rejected with `invalid_pattern` (the pattern in `details.pattern`) before any crawl file is created. A Seed outside its own Scope, one that an exclude pattern matches or that no include pattern matches, is rejected with `seed_out_of_scope` before any crawl file is created, since nothing would be crawled.
+An invalid pattern is rejected with `invalid_pattern` (the pattern in `details.pattern`) before any crawl file is created. In Follow links and List modes, a Seed outside its own Scope gives `seed_out_of_scope` before a crawl file is created. This happens when an exclude pattern matches it or no include pattern matches it. Sitemap mode discovers Seeds after the Crawl starts.
 
 **Slow patterns.** Every pattern runs against every URL the Crawl finds, and the URLs come from the site. A pattern with nested quantifiers, such as `(a+)+$`, can take seconds on one long URL. Prefer plain substrings and anchors, such as `/logout$` or `\?sessionid=`.
 
@@ -615,7 +790,20 @@ The `response_headers` table keeps the headers of each URL whose last attempt go
 - **Timeout:** a request attempt that has not completed within `--timeout` seconds (default 20) fails, its body included, so a server that sends its headers and then the body a byte at a time is cut off too. A URL whose attempts all time out is recorded with `fetch_state` = `error` and `fetch_error` = `timeout`. A value of 0, a negative one or one that is not finite is rejected as `invalid_value` (exit code 2), or in `openlinx.toml` as `settings_invalid` (exit code 3).
 - **Retries:** a request that times out (`timeout`), cannot connect (`connection_refused`, `connection_error`) or gets a 429 or 5xx status is tried again up to `--retries` times (default 2, at most 10), robots.txt's included. A name that does not resolve (`dns_error`), a certificate that does not verify (`tls_error`) and a response that is not HTTP (`invalid_response`) are answers and are not retried, so a dead External domain costs one lookup; nor is any other status: a 404 is requested once. A network-wide outage is the network pause's to wait out, not the retries'.
 - **Backoff:** before retry n the Crawl waits 2^(n-1) seconds, 1, then 2, then 4, with no jitter. A waiting retry holds none of the host's `--concurrency` slots, and each attempt waits its `--rate` turn again.
-- **Retry-After and 429:** a valid `Retry-After` header on a 429 or 503 response sets the wait instead, capped at 120 seconds. It gives seconds in ASCII digits (`0`–`9`) or an HTTP date. The older `asctime` date format implies GMT even though it omits the zone. A numeric value may have surrounding spaces or tabs. An unrecognised value is ignored. A 429 without a valid value waits 10 seconds. During such a wait the host is paused: no request to it starts, the retried one's or any other, with or without `--rate`. The pause comes whether or not the URL has a retry left, with `--retries 0` too.
+- **Retry-After.** A valid `Retry-After` pauses requests to the responding host for up to
+  120 seconds from the end of the response, even with `--retries 0` and without `--rate`.
+  It gives seconds in ASCII digits (`0`–`9`) or an HTTP date. The older `asctime` date
+  format implies GMT even though it omits the zone. A numeric value may have surrounding
+  spaces or tabs. An unrecognised value is ignored. A 429 without a valid value pauses
+  the host for 10 seconds. For 429 and 503 only, the pause replaces the retry backoff.
+- **Redirects.** A 301, 302, 303, 307 or 308 that queues a new URL also delays that
+  request by the same `Retry-After` interval, even on another host. For example, if
+  `/old` responds at second 2 with a 302 to a new URL and `Retry-After: 7`, the target
+  can start at second 9 at the earliest. The Crawl does not retry the redirect.
+  An independently queued URL keeps its turn, and other URLs on the destination host
+  can still start. Each redirect while retrieving `robots.txt` also honours the
+  wait, even across hosts. Stop leaves an unrequested target queued. As with
+  host pauses, Resume starts without the previous run's wait.
 - **What is recorded:** the last attempt's response or failure, and `urls.attempt_count`, the number of requests made for the URL, 0 when it was not requested. A retry is the same URL, so only its first attempt counts towards `--max-urls`.
 
 ### Body size and compression
@@ -822,7 +1010,11 @@ The Crawl reads Links from every response it parses: an in-Scope 2xx HTML respon
 The schema also reserves `xml_sitemap`, `sitemap_hreflang` and
 `javascript_redirect`. A Crawl in Follow links mode records none of these types.
 
-A URL's `discovered_via` records the Link type or `seed`. Its `found_on_url_id`
+For URLs discovered from Pages, `discovered_via` records the Link type.
+For Seeds it records `seed`, `list` or `xml_sitemap` according to the Crawl Mode.
+An address also read as a [sitemap file](#file-requests-stop-and-resume)
+keeps `sitemap_input`, `sitemap_index` or `redirect` for a file reached by redirect.
+For a Link, `found_on_url_id`
 points to the URL whose response supplied the Link. A Page that links to
 the same URL several times records it once. If a followed Link reaches a URL
 after Links that were not followed, the first Page that follows it supplies

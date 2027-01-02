@@ -13,8 +13,9 @@ The final scale record uses 026's method and includes 040's live Issues.
   through native installation checks to PyPI and GitHub.
 - Record the seeded 10,000-Page HTTP run on the full v0.1 pipeline.
 - Integrate the [installers](../100-add-installers/design.md) and their native
-  checks into this workflow for v0.1. The MCP bundle stays with 090 in v0.1.1
-  and plugin marketplace checks stay with the v0.2 Skill scope.
+  checks into this workflow for v0.1. The MCP bundle ships with the server
+  (090), deferred until a specific client needs it. Plugin marketplace
+  checks stay with the v0.2 Skill scope.
 
 ## Decisions
 

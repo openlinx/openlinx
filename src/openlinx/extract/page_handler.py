@@ -272,7 +272,7 @@ def _last_modified(headers: tuple[tuple[str, str], ...]) -> datetime | None:
 def _page_response(result: UrlResult) -> tuple[UrlResponse, str] | None:
     # The status code does not matter: a 404 or a 301 with an HTML body is a Page.
     response = result.response
-    if response is None or not (result.is_internal and result.in_scope):
+    if response is None or result.sitemap_file or not (result.is_internal and result.in_scope):
         return None
     content_type = response.content_type
     if content_type is None or not is_html_type(content_type):

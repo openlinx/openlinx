@@ -22,6 +22,7 @@ from openlinx.crawl.fetch.fetcher import FetcherFactory, aiohttp_fetcher
 from openlinx.crawl.fetch.politeness import RequestLimits
 from openlinx.crawl.fetch.requester import RequestRate
 from openlinx.crawl.pages.preparation import PageExecutor
+from openlinx.crawl.urls import NormalizedUrl
 from openlinx.output.diagnostics import Diagnostic, OpenLinxError
 from openlinx.output.events import timestamp_text
 from openlinx.output.reporter import Reporter
@@ -55,12 +56,14 @@ from openlinx.store.identity import verify_file_identity
 from openlinx.store.records import (
     CrawlFile,
     CrawlSummary,
+    DiscoveredVia,
+    NewUrl,
     RunEndState,
     RunLaunch,
     StopReason,
     UrlCounts,
 )
-from openlinx.store.urls import record_seed, url_counts
+from openlinx.store.urls import record_seeds, url_counts
 from openlinx.store.writer import CrawlWriter
 
 __all__ = [
@@ -123,6 +126,28 @@ class CrawlResult:
         }
 
 
+def _input_urls(
+    plan: RunPlan, sitemap_inputs: tuple[NormalizedUrl, ...] = ()
+) -> tuple[NewUrl, ...]:
+    via: DiscoveredVia = "seed"
+    if plan.crawl_mode == "list":
+        via = "list"
+    elif plan.crawl_mode == "sitemap":
+        via = "sitemap_input" if sitemap_inputs else "xml_sitemap"
+    inputs = []
+    for url in sitemap_inputs or plan.seeds:
+        decision = plan.scope.decide(url)
+        inputs.append(
+            NewUrl(
+                url=url,
+                discovered_via=via,
+                is_internal=decision.is_internal,
+                in_scope=decision.in_scope,
+            )
+        )
+    return tuple(inputs)
+
+
 def start_crawl(
     plan: CrawlPlan,
     clock: Clock,
@@ -144,10 +169,7 @@ def start_crawl(
     log = WarningLog(reporter)
     planned = new_run_plan(plan)
     started = clock.monotonic()
-    decision = plan.scope.decide(plan.seed)
-    write_seed = record_seed(
-        plan.seed, is_internal=decision.is_internal, in_scope=decision.in_scope
-    )
+    write_seed = record_seeds(_input_urls(planned, plan.new_crawl.sitemap_inputs))
     with create_crawl_with_admission(
         plan.new_crawl, clock, seed=write_seed, chosen_id=chosen_id, reserved_at=reserved_at
     ) as (
@@ -169,7 +191,7 @@ def start_crawl(
             stop=stop or StopSignal(),
             stop_after=0,
             admission=admission,
-            journal_warning=journal_warning,
+            start_warnings=plan.input_warnings + ((journal_warning,) if journal_warning else ()),
             started=started,
         )
         return _crawled(crawl)
@@ -273,7 +295,7 @@ class _Crawl:
     admission: RunAdmission | None
     started: float
     launch: RunLaunch = field(default_factory=RunLaunch)
-    journal_warning: Diagnostic | None = None
+    start_warnings: tuple[Diagnostic, ...] = ()
 
     @property
     def run_id(self) -> int | None:
@@ -317,8 +339,6 @@ async def _crawl_and_end(crawl: _Crawl) -> _End:
     async with _crawl_context(crawl) as context:
         admission = crawl.admission
         if crawl.continuing is not None:
-            seed = crawl.plan.seed
-            decision = context.planned_scope.decide(seed)
             started = context.clock.monotonic()
             admission = await context.writer.run_async(
                 admit_continue(
@@ -327,9 +347,7 @@ async def _crawl_and_end(crawl: _Crawl) -> _End:
                     run_pid=os.getpid() if crawl.stop_after is not None else None,
                     launch=crawl.launch,
                     stop_after=crawl.stop_after,
-                    seed=record_seed(
-                        seed, is_internal=decision.is_internal, in_scope=decision.in_scope
-                    ),
+                    seed=record_seeds(_input_urls(crawl.plan)) if crawl.plan.seeds else None,
                 ),
                 commit=True,
             )
@@ -361,14 +379,15 @@ async def _crawl_through_end(
     activity: RunActivity,
     finish_checks: Callable[[], Awaitable[None]] | None = None,
 ) -> _End:
-    await run_crawl(context, crawl.plan.seed, counters, rate, crawl.started, activity)
+    seed = await run_crawl(context, crawl.plan.seeds, counters, rate, crawl.started, activity)
     stop = context.stop
     reason = stop.close()
     if reason == "write_failed":
         raise _WriteFailed(stop.cause)
     if reason is not None and reason in NETWORK_FAILURES:
-        plan = crawl.plan
-        failure = NETWORK_FAILURES[reason](plan.seed, plan.settings, crawl.crawl_file)
+        if seed is None:
+            raise RuntimeError("A network failure requires a Seed.")
+        failure = NETWORK_FAILURES[reason](seed, crawl.plan.settings, crawl.crawl_file)
         return await _end(
             crawl, context.writer, "failed", reason, finish_checks=finish_checks, failure=failure
         )
@@ -506,12 +525,12 @@ async def _crawl_context(crawl: _Crawl) -> AsyncIterator[CrawlContext]:
             "crawl_started",
             crawl_id=crawl_file.id,
             crawl_mode=plan.crawl_mode,
-            seed_count=plan.seed_count,
+            seed_count=len(plan.seeds),
             crawl_file=str(crawl_file.path),
             parse_workers=executor.workers,
         )
-        if crawl.journal_warning is not None:
-            crawl.log.warn(crawl.journal_warning)
+        for warning in crawl.start_warnings:
+            crawl.log.warn(warning)
         # Opening and closing the writer block, so they run off the event loop.
         with clock.off_loop():
             # The run can claim an origin per URL; its temporary SQLite store may spill to disk.
@@ -524,6 +543,7 @@ async def _crawl_context(crawl: _Crawl) -> AsyncIterator[CrawlContext]:
             ):
                 yield CrawlContext(
                     crawl_file=crawl_file,
+                    crawl_mode=plan.crawl_mode,
                     settings=plan.settings,
                     planned_scope=plan.scope,
                     strip_params=plan.strip_params,

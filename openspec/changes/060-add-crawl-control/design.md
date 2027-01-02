@@ -27,7 +27,7 @@ See proposal.md (Why) for the motivation. The approach is shaped by these constr
 - **`015`'s code that this change builds on:** `create_crawl(request, clock, reporter, choice=secrets.choice)` in `openlinx.services.crawls` draws the id with `new_crawl_id(started_at, choice)` and claims it by creating `<id>.sqlite` exclusively (`_claim_new_file` in `openlinx.store.crawls`), drawing again when that file exists; `opening(path, *, role, busy_seconds=None)` in `openlinx.store.connections` opens a connection with a `ConnectionRole` (`create`, `write` or `read`, `017` D8); and `--crawl` (`CrawlOpt` in `openlinx.cli.options`, with `latest`) resolves through `resolve_crawl(reference, workspace=..., cwd=...)` in `openlinx.store.selection`.
 - **`024-add-list-and-sitemap-modes`:** the list and sitemap readers.
 - **Consumers:**
-  - `090-add-mcp-server` (v0.1.1) starts long Crawls detached, uses the 10-second confirmation budget (D3), and relies on breakaway from Windows job objects.
+  - The [deferred MCP server](../../../ROADMAP.md#priorities-after-rc1) (`090-add-mcp-server`) starts long Crawls detached, uses the 10-second confirmation budget (D3), and relies on breakaway from Windows job objects.
   - `080-add-agent-skill`'s dry-run guardrail (deferred to v0.2) runs `--dry-run` before every Crawl and treats a null estimate as large.
   - `070-add-html-report`'s end-to-end test polls `status` until the Crawl State is `completed`.
 
@@ -124,16 +124,41 @@ Everything that decides which URLs belong to the Crawl stays fixed: the Crawl Mo
 
 ### D9. The dry run and its estimate
 - **Validation:** it reuses `020`'s `plan_crawl` (validation and config resolution, in `openlinx.services.crawling`), so dry runs and real runs cannot disagree.
-- **Network use:** only robots.txt and sitemaps are requested (with `024`'s sitemap reader), one at a time and obeying robots.txt, within a budget of 50 files and 60 seconds.
+- **Network use:** request only robots.txt and sitemap files, including redirects,
+  one at a time within a budget of 50 files and 60 seconds. Use the existing
+  Requester and robots.txt policy for each origin, including External origins
+  without Internal credentials. Observe each attempt before retry backoff so
+  an HTTP response still counts when the budget expires during the wait.
 - **Degrading:** failures lower the confidence and never fail the Command. With the network blocked, `urls` is null and the Skill (`080`) treats the Crawl as large.
 - **Confidence:** Estimates in Follow links mode are never `high`, because sitemaps undercount Pages and a Crawl also requests Resources and External URLs.
+- **URL limit:** keep normalised listed URLs separate from the URLs requested for
+  sitemap files. In Sitemap mode the real Crawl spends its limit on both, including
+  the redirects between files. Compare the size of their union with a finite
+  `max_urls`. Repeated entries, retries and a file also listed as a Seed each cost
+  one place per URL. Exclude robots.txt policy requests. In Follow links mode the
+  files only inform the estimate, so only listed URLs in Scope count. A failed
+  file or a reading limit leaves a partial inventory. Explain that gap even if the
+  known count already triggers the warning. Keep the same estimate fields.
 
 ### D10. The equivalent command and synthesised commands
-- **The renderer** is a pure function over (Crawl Mode, Seeds or list path or sitemap URLs, the `crawl` config table, detach):
+- **The renderer** is a pure function of the input, the redacted `crawl` settings
+  that can travel as flags, the explicitly supplied setting names and detach.
   - The flag order follows the change that added each flag. `linx commands` gives the order for later changes.
-  - Only non-default values are rendered, and list paths are made absolute with `crawl.cwd`.
+  - Suppress an implicit default for the Crawl Mode. Keep a default supplied
+    on the command line so the same Workspace cannot undo the override. Read
+    the supplied names during planning, before resolving them with the file.
+    Preserve empty values as `--auth=` and `--proxy=` across shells. Make list
+    paths absolute with `crawl.cwd`.
   - POSIX quoting follows `shlex.quote`'s safe set. PowerShell uses single quotes and a smaller safe set, because `,` builds arrays and `@` splats.
-- **Settings that are not flags:** keys of `crawl.config` outside the `crawl` and `environment` tables that differ from their defaults are listed in `settings_not_in_command`, because the command alone cannot carry them. The `environment` table is left out: the command reads the proxy variables wherever it runs.
+- **User-Agent precedence** comes from the resolved request policy. A custom
+  User-Agent that wins internally can coexist with a global Workspace value.
+  Promoting that value to a CLI flag would make it win on Internal requests
+  too. Keep the header flag and tell the caller to carry `crawl.user_agent`
+  in the destination Workspace. In every other case render the usual flags.
+- **Settings that are not flags** come from non-default Workspace settings
+  outside `crawl`. Report their keys and any User-Agent exception together in
+  `settings_not_in_command`. The request policy is derived. Proxy variables
+  come from the destination environment. Neither is a Workspace setting.
 - **Synthesised commands:** the Crawl Service uses the same renderer to synthesise `crawl.command_argv` for callers without a command line, which is the MCP server's case.
 
 ### D11. Listing and removing

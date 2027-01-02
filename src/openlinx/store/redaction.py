@@ -20,6 +20,7 @@ REDACTED = "***"
 class Redacted:
     command_argv: list[str]
     config: dict[str, Any]
+    hidden_settings: frozenset[tuple[str, ...]]
 
 
 @dataclass(frozen=True)
@@ -166,10 +167,9 @@ def _decoded_url_password(value: str) -> str | None:
 
 
 def redact(argv: Sequence[str], config: Mapping[str, Any], secrets: SecretNames) -> Redacted:
-    return Redacted(
-        _redact_argv(argv, secrets),
-        _redact_config(config, dict(_setting_paths(secrets.settings))),
-    )
+    hidden: set[tuple[str, ...]] = set()
+    recorded = _redact_config(config, dict(_setting_paths(secrets.settings)), hidden)
+    return Redacted(_redact_argv(argv, secrets), recorded, frozenset(hidden))
 
 
 def _redact_argv(argv: Sequence[str], secrets: SecretNames) -> list[str]:
@@ -198,26 +198,31 @@ def _redact_argv(argv: Sequence[str], secrets: SecretNames) -> list[str]:
 def _redact_config(
     config: Mapping[str, Any],
     settings: Mapping[tuple[str, ...], SecretPolicy],
+    hidden: set[tuple[str, ...]],
     prefix: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     redacted = {}
     for key, value in config.items():
         path = (*prefix, key)
         if policy := settings.get(path):
-            value = _redact_setting(value, policy)
+            value, masked = _redact_setting(value, policy)
+            if masked:
+                hidden.add(path)
         elif isinstance(value, Mapping):
-            value = _redact_config(value, settings, path)
+            value = _redact_config(value, settings, hidden, path)
         redacted[key] = value
     return redacted
 
 
-def _redact_setting(value: Any, policy: SecretPolicy) -> Any:
+def _redact_setting(value: Any, policy: SecretPolicy) -> tuple[Any, bool]:
     # An unset secret stays None: there is nothing to hide, and *** would claim a value.
     if value is None or policy is False:
-        return value
+        return value, False
     if policy == "header" and isinstance(value, list):
-        return [_redact_setting(item, policy) for item in value]
-    return _redact_value(value, policy) if isinstance(value, str) else REDACTED
+        entries = [_redact_setting(item, policy) for item in value]
+        return [item for item, _ in entries], any(masked for _, masked in entries)
+    replacement = _replacement(value, policy) if isinstance(value, str) else REDACTED
+    return (value, False) if replacement is None else (replacement, True)
 
 
 def is_sensitive_header(name: str) -> bool:
@@ -233,15 +238,21 @@ def redact_proxy_url(value: str) -> str:
 
 
 def _redact_value(value: str, policy: SecretPolicy) -> str:
+    replacement = _replacement(value, policy)
+    return value if replacement is None else replacement
+
+
+def _replacement(value: str, policy: SecretPolicy) -> str | None:
+    """Return None only for public values. A password may already spell the marker."""
     if policy is False:
-        return value
+        return None
     if policy == "whole":
         return REDACTED
     if policy == "header":
         name, colon, _ = value.partition(":")
         if not colon:
             return REDACTED
-        return f"{name}: {REDACTED}" if is_sensitive_header(name) else value
+        return f"{name}: {REDACTED}" if is_sensitive_header(name) else None
     keep_url = policy in ("url", "proxy")
     try:
         parts = split_absolute_url(_secret_url(value, policy)) if keep_url else urlsplit(value)
@@ -250,7 +261,7 @@ def _redact_value(value: str, policy: SecretPolicy) -> str:
     if parts is None:
         return REDACTED
     if parts.password is None:
-        return value if keep_url else REDACTED
+        return None if keep_url else REDACTED
     host = parts.netloc.rpartition("@")[2]
     netloc = f"{parts.username}:{REDACTED}@{host}"
     if policy == "proxy":

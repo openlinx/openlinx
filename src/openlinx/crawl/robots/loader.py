@@ -26,7 +26,7 @@ class RobotsLoader:
     def __init__(
         self,
         requester: Requester,
-        writer: CrawlWriter,
+        writer: CrawlWriter | None,
         token: str,
         is_internal: Callable[[NormalizedUrl], bool],
     ) -> None:
@@ -71,6 +71,14 @@ class RobotsLoader:
         """Whether the robots.txt of the URL's origin needs no new request."""
         return url_origin(url) in self._origins
 
+    def known(self, url: NormalizedUrl) -> OriginRobots | None:
+        """A verdict available without starting or awaiting a robots.txt request."""
+        task = self._origins.get(url_origin(url))
+        if task is None or not task.done():
+            return None
+        result = task.result()
+        return result if isinstance(result, OriginRobots) else None
+
     def forget_unanswered(self, is_internal: Callable[[NormalizedUrl], bool]) -> None:
         """Drops the verdicts of the Internal origins whose robots.txt got no response, so
         their next URL requests it again: after a network pause, the site may answer."""
@@ -90,30 +98,34 @@ class RobotsLoader:
 
     async def _load(self, robots_url: NormalizedUrl) -> OriginRobots | NotStarted:
         url = robots_url
-        response = await self._requester.request_robots_txt(url, is_internal=self._is_internal(url))
         redirect: FetchResult | None = None
+        redirect_at: float | None = None
         # Up to five hops, as RFC 9309 asks; a longer chain ends on a 3xx, which is missing.
-        for _ in range(_REDIRECT_HOPS):
-            if isinstance(response, (FetchFailure, NotStarted)):
+        hops = 0
+        while True:
+            last = await self._requester.request_uncounted(
+                url, is_internal=self._is_internal(url), redirect_at=redirect_at
+            )
+            if isinstance(last, NotStarted):
+                # The origin's URLs stay queued until a verdict is available.
+                return last
+            response = last.outcome
+            if isinstance(response, FetchFailure) or hops == _REDIRECT_HOPS:
                 break
             target = redirect_target(url, response.status_code, response.header("Location"), None)
             if target is None:
                 break
-            redirect, url = response, target
-            response = await self._requester.request_robots_txt(
-                url, is_internal=self._is_internal(url)
-            )
-        if isinstance(response, NotStarted):
-            # A stop: nothing is recorded, and the origin's URLs stay queued.
-            return response
+            redirect, url, redirect_at = response, target, last.redirect_at
+            hops += 1
         if isinstance(response, FetchFailure) and redirect is not None:
             # The origin answered; only where it sent the request failed.
             robots, text = _failed_redirect(redirect, url, response), None
         else:
             robots, text = _origin_robots(response, self._token)
-        # The URL's origin row exists: the URL that requests robots.txt was recorded first.
-        record = _robots_txt_record(url_origin(robots_url), robots, text, response.fetched_at)
-        await self._writer.run_async(record_robots_txt(record))
+        # A dry run uses the same policy and cache without opening a Crawl file.
+        if self._writer is not None:
+            record = _robots_txt_record(url_origin(robots_url), robots, text, response.fetched_at)
+            await self._writer.run_async(record_robots_txt(record))
         return robots
 
 

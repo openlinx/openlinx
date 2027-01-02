@@ -320,18 +320,42 @@ def test_a_foreground_crawl_records_and_reports_links(
     ) == ("links", "links", "links", "links", "links", [["links"]])
 
 
-def test_crawl_help_names_follow_links() -> None:
+def test_crawl_help_names_all_three_modes(shop: Path) -> None:
     help_reply = run_cli("crawl", "--help")
     commands_reply = run_cli("commands")
     assert help_reply.exit_code == 0, help_reply.stderr
     assert commands_reply.exit_code == 0, commands_reply.stderr
     crawl = next(entry for entry in commands_reply.json()["commands"] if entry["name"] == "crawl")
 
-    assert b"Follow links" in help_reply.stdout
-    assert "Follow links" in crawl["description"]
+    for mode in ("Follow links", "List mode", "Sitemap mode"):
+        assert mode in crawl["description"]
+        assert mode.encode() in help_reply.stdout
+    assert b"--list" in help_reply.stdout
+    assert b"--sitemap" in help_reply.stdout
     assert [(argument["name"], argument["required"]) for argument in crawl["arguments"]] == [
-        ("url", True)
+        ("url", False)
     ]
+    options = {option["name"]: option for option in crawl["options"]}
+    assert (options["--list"]["type"], options["--list"]["required"]) == ("path", False)
+    sitemap = options["--sitemap"]
+    assert (sitemap["type"], sitemap["required"], sitemap["multiple"]) == ("string", False, True)
+
+    created = run_cli("init")
+    assert created.exit_code == 0, created.stderr
+    settings = (shop / "openlinx.toml").read_text(encoding="utf-8").splitlines()
+    depth = settings[settings.index("# max_depth =") - 1]
+    for guidance in (options["--max-depth"]["description"], depth):
+        assert all(
+            term in guidance for term in ("Follow links", "unlimited", "List", "Sitemap", "0")
+        ), guidance
+
+
+def test_crawl_requires_an_input(temp_workspace: TempWorkspace) -> None:
+    result = run_cli("crawl")
+
+    assert result.exit_code == 2, result.stderr
+    assert [error["code"] for error in result.errors()] == ["usage_error"]
+    assert list(temp_workspace.home.rglob("*.sqlite")) == []
 
 
 def test_the_result_has_the_fields_of_a_crawl(

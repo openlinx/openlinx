@@ -139,8 +139,9 @@ After a separate backup and refresh, all six files matched the tag.
   checks remain open for 0.1.0 as noted above.
 
 The D6 comparison, both 500,000-URL runs and tuning follow publication.
-MCP is scoped to v0.1.1. List and Sitemap modes, Segments and HTML Reports
-belong to v0.2. See the [Roadmap](../ROADMAP.md#v01-first-public-pre-release).
+See the [current priorities](../ROADMAP.md#priorities-after-rc1) for the
+order of new features and the [remaining release checks](#work-remaining-for-v01)
+for stable 0.1.0.
 
 ### Crawl file trust in v0.1
 
@@ -163,6 +164,11 @@ Confirm your checkout's revision and task status, and make changes in a
 separate checkout. Start with the [repository instructions](../AGENTS.md),
 [first contribution guide](../CONTRIBUTING.md#first-contribution),
 [release notes](releases/v0.1.0rc1.md) and [Roadmap](../ROADMAP.md).
+
+[PR #102](https://github.com/openlinx/openlinx/pull/102) and
+[PR #103](https://github.com/openlinx/openlinx/pull/103) brought the work
+below to `main`. [CI passed on 65f2bb24](https://github.com/openlinx/openlinx/actions/runs/52738420872).
+The published RC1 stays at `f37e832d`.
 
 The [development Skill](skill.md#investigate-a-saved-crawl) adds three
 recipes for internal Links, robots.txt and XML sitemaps. Preview them in a
@@ -198,6 +204,36 @@ The same run failed a separate naming check, fixed in `4d234dc4`.
 | [109 task 2.4](../openspec/changes/109-qualify-http-page-evidence/tasks.md) | Reading the RC1 Crawl from a path containing spaces preserved the file. |
 | [030 task 4.23](../openspec/changes/030-add-page-data/tasks.md) | Page JSON in a non-ASCII Workspace showed no redirect for a 304. |
 | [111 task 4.10](../openspec/changes/111-compare-crawl-evidence/tasks.md) | Both files could be renamed immediately after a successful comparison. The first could also be renamed after a schema error in the second. |
+
+### Current Crawl work after PR #103
+
+The [redirect change](../openspec/changes/112-honour-redirect-retry-after/tasks.md)
+honours `Retry-After` on a new redirect target even when it is on another host.
+This also applies to robots.txt redirects. Resume starts without outstanding waits
+from the previous run.
+
+[List mode](crawling.md#list-mode) is available in this checkout. To recheck a list
+of URLs with the development CLI, run `uv run linx crawl --list urls.txt`.
+The Crawl stores the ordered Seeds. After Stop, `uv run linx resume --crawl <id>`
+uses the saved queue even if the input file has gone.
+
+[Sitemap mode](crawling.md#sitemap-mode) starts with
+`uv run linx crawl --sitemap https://example.org/sitemap.xml`. Repeat `--sitemap`
+for more files. The [Command tests](../tests/cli/test_sitemap_mode.py) cover
+XML, indexes, gzip, empty inputs and Resume after the URL limit is reached
+before the first Seed. [Resume tests](../tests/cli/test_sitemap_resume.py)
+also cover earlier Seeds and pending files. A
+[file that is also a Seed](../tests/cli/test_sitemap_roles.py) keeps its first
+listed spelling. When a [recovered index](../tests/cli/test_sitemap_recovery.py)
+names a child already fetched as an ordinary URL, the Crawl warns and keeps
+the original response without requesting it again.
+Both new modes run in the foreground. See the
+[024 checklist](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
+
+The [Crawl preview](crawl-control.md#preview-a-crawl) in this checkout covers
+all three modes. Use `--dry-run` for a URL estimate or add `--no-estimate` to
+validate offline. [Group 10 of 060](../openspec/changes/060-add-crawl-control/tasks.md)
+also covers the command you can use to start the Crawl. RC1 predates this work.
 
 ## Historical checkpoints
 
@@ -297,7 +333,7 @@ contains 24 requirements and 140 scenarios.
 
 | Change | Status at this checkpoint |
 |---|---|
-| [024 Crawl Modes](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md) | List (`--list`) and Sitemap (`--sitemap`) are v0.2 drafts. In v0.1, `linx crawl <url>` runs a foreground Crawl in Follow links mode from one URL Seed. |
+| [024 Crawl Modes](../openspec/changes/024-add-list-and-sitemap-modes/tasks.md) | The development CLI adds foreground List and Sitemap modes. RC1 starts a Crawl in Follow links mode from one URL Seed. |
 | [026 parse pool](../openspec/changes/026-add-parse-pool/tasks.md) | Page preparation runs in-process. Integrate the pool and qualify bounded shutdown and the 10k HTTP fixture for v0.1. The 500k-URL baseline and pool sweep follow publication. |
 | [030 Page data](../openspec/changes/030-add-page-data/tasks.md) | Page data used by the 42 Rules is in main. Task 6.14 covers meta refresh at this checkpoint. The Links layout and writer-capacity benchmarks and whole-change review remain open. |
 | [040 Rules](../openspec/changes/archive/2026-11-28-040-add-rules/tasks.md) | The 42 Rules, their settings, catalogue Commands, saved and live Issue readers, and Health Score are in main. All 122 tasks are complete and the change is archived. |

@@ -6,6 +6,36 @@ Terms follow [CONTEXT.md](CONTEXT.md). How the pieces fit together is in [docs/a
 
 Each milestone ships as a set of OpenSpec changes in `openspec/changes/`. Change numbers name the changes; the build order below says when each one starts.
 
+## Priorities after RC1
+
+The [release candidate](docs/releases/v0.1.0rc1.md) crawls from one Seed.
+On `main`, [107, 108, 109 and 111](docs/development-state.md#where-to-start)
+add Skill recipes, offline checks for HTTP 429 and 503, more precise handling
+of partial responses and a Python service for comparing saved Crawls.
+
+The following order supersedes the earlier release sequence. Version labels
+in older drafts describe scope. A release date and version for each new
+feature will be set separately.
+
+1. Finish [stable 0.1.0 checks](docs/development-state.md#work-remaining-for-v01)
+   and investigate Crawl correctness and scale.
+2. Let users recheck a list of URLs, then crawl from sitemaps
+   ([024](openspec/changes/024-add-list-and-sitemap-modes/proposal.md)).
+   Preserve the expected URLs so users can tell which ones were requested.
+   [Preview a Crawl](docs/crawl-control.md#preview-a-crawl) and check the URL
+   limit with [060](openspec/changes/060-add-crawl-control/proposal.md).
+3. Expose Crawl Diff through the CLI and add a CI gate (110). Build on the
+   [comparison service](docs/querying.md#compare-two-saved-crawls). A URL
+   missing from a Crawl needs a coverage explanation before it can count
+   as a fix.
+4. Expand Link and Redirect Chain analysis, on-demand HTML, Rule
+   re-evaluation and user SQL. Add verified examples to the existing Skill
+   as each feature becomes available.
+5. Revisit [MCP](openspec/changes/090-add-mcp-server/proposal.md) when a
+   specific client needs it, for example to use OpenLinx without a shell.
+
+### Earlier scope decisions
+
 **Scope cut (2026-10-05).** v0.1 is cut to the core path: crawl a site, store it, and ask it for Issues. Several changes ship only their minimum in v0.1 (marked *min*), and the rest of them moves to v0.2. The specs stay as written. At that cut, the `design.md` and `tasks.md` of 015 and later were drafts. Each draft is re-grounded against the code with `/opsx:update` before its change starts, when its deferred requirements leave the specs.
 
 **060-min joins v0.1 (2026-10-05).** An agent runs Commands through its shell tool, which times out after minutes, so a foreground Crawl caps what an agent can crawl. With `crawl --detach`, `status` and `stop` in v0.1, an agent crawls a large site in the background and queries the crawl file while the Crawl is still writing.
@@ -23,7 +53,7 @@ Each milestone ships as a set of OpenSpec changes in `openspec/changes/`. Change
 A deep, local technical crawler for agents. Other tools already ship a crawler with a CLI, an MCP server and a Skill, and a SQLite store or no telemetry alone sets none apart; the open all-in-one SEO suites offer the audit as one capped module on top of a paid data API. The roadmap targets these capabilities.
 - **Your crawl is a database:** arbitrary read-only SQL over a public, versioned schema, with every Issue reproducible by a query. Each Crawl is a SQLite file with a documented schema ([ADR-0002](docs/adr/0002-sqlite-crawl-store-public-schema.md)). The [`linx sql` Command](docs/querying.md) reads committed results while a background Crawl writes.
 - **A contract-tested CLI for agents:** one JSON result per Command, a registry of diagnostics and error codes, and cursor paging.
-- **Local diff and crawl continue:** The candidate can resume a stopped or interrupted Crawl from its saved state. Crawl Diff (v0.2) will compare two local crawl files.
+- **Resume and Crawl Diff.** RC1 resumes a stopped or interrupted Crawl from its saved state. The development service compares two local crawl files.
 - **Built for large sites, with no page cap:** a full crawl of every URL in Scope, never a sample, at the scale target of about 500k URLs. Checking 50 pages is a commodity; a complete crawl of a large site, run in the background for hours and queried while it runs, is the job. The frontier lives in the crawl file. The post-release 026 soak test will measure memory at the scale target.
 - **No account, no paid API keys, no telemetry, no LLM calls** ([ADR-0004](docs/adr/0004-tool-never-calls-an-llm.md)).
 
@@ -37,8 +67,9 @@ supports foreground
 and detached Crawls from a single URL Seed in Follow links mode.
 The table distinguishes implementation from acceptance. See the
 [release checklist](docs/releasing.md)
-for how to pin the source and verify the build. List and Sitemap modes belong to the
-[024 draft for v0.2](openspec/changes/024-add-list-and-sitemap-modes/tasks.md).
+for how to pin the source and verify the build. The [development checkout](docs/development-state.md#current-crawl-work-after-pr-103)
+adds foreground [List mode](docs/crawling.md#list-mode) and
+[Sitemap mode](docs/crawling.md#sitemap-mode).
 
 | # | Change | Capabilities (specs) | Commands | Status |
 |---|---|---|---|---|
@@ -88,7 +119,7 @@ widen:                                        ├─► 022-min ─┐
 - **Scale qualification.** Run the deterministic 10k HTTP fixture with the in-process executor and the pool. Check all expected URL outcomes, Store integrity, RSS and WAL and record the commit, machine and settings. After v0.1, repeat the baseline and pool runs at ~500k URLs and tune the worker count on the full pipeline.
 - **HTML parser:** selectolax 1.0.1 or later, parsing with scripting on, as a browser that runs scripts does. A head `<noscript>` therefore keeps the later head elements (canonical, meta description, robots, hreflang) in `<head>`, and a body `<noscript>` gives its Links.
 - **Release:** 100 adds the installers to the existing 085 workflow. 105 covers the first run and 106 covers Crawl filenames and named Workspaces. Validate both scripts and the generated Skill before the v0.1 tag. The workflow repeats native installation checks before publishing OpenLinx. `docs/crawler.md`, the page that 022's User-Agent names, must exist by then.
-- **v0.1.1** comes after the v0.1 release: 090. The v0.2 changes come after that.
+- **After RC1** follow the [current priorities](#priorities-after-rc1).
 
 ### The v0.1 Rules
 
@@ -109,7 +140,7 @@ All 42 Rules planned for v0.1 are in main through PR #83. Each Rule has a reprod
 
 ### What each change owns
 
-If a change needs something another change owns, it depends on that change instead of redefining it. Parts marked **(v0.1.1)** or **(v0.2)** are deferred by the 2026-10-05 scope cut. The changes that move to v0.2 as a whole are marked on their own line, and what they own is unchanged.
+If a change needs something another change owns, it depends on that change instead of redefining it. The **(v0.2)** label identifies work deferred by the 2026-10-05 scope cut. MCP work has no assigned release.
 
 - **000-scaffold-project**:
   - `src/` package layout, the uv-managed project, ruff, strict mypy, and pytest with pytest-asyncio, hypothesis and coverage (a 90% line + branch gate).
@@ -197,7 +228,7 @@ If a change needs something another change owns, it depends on that change inste
   - **(v0.2)** Bot-challenge detection, with the hostile-site work: a bot-protection or WAF challenge page, recognised by the headers, cookies and body markers of the common CDNs and WAFs, marks its URL `blocked`, never a Page with a missing title or H1. It detects and classifies; it never evades.
   - **(v0.2)** With that detection, an External URL that answers 403 or a challenge is checked again with a browser-like request before it counts as broken. External URLs are already checked with GET, never HEAD.
   - **(v0.2)** Web Bot Auth, opt-in: requests are signed per RFC 9421 (Ed25519, with the public key served from a key directory), so a site owner behind a bot gatekeeper can verify the crawler and allow it. With no key configured, requests go out unsigned.
-- **024-add-list-and-sitemap-modes** (v0.2, draft):
+- **024-add-list-and-sitemap-modes** (v0.2, development checkout):
   - List mode (`--list <file|->`) and Sitemap mode (`--sitemap <url>`, repeatable, with index files and gzip).
   - `mode_conflict` when two Crawl Modes are given.
 - **026-add-parse-pool** (v0.1: the pool and its benchmark):
@@ -249,14 +280,14 @@ If a change needs something another change owns, it depends on that change inste
   - `crawl --detach` in Follow links mode: on Windows it uses CREATE_NO_WINDOW.
   - `status`, which detects a dead process, and shows `paused_since` while a Crawl waits for the network (020's network pause, 2026-10-14); a stop request during that pause stops the Crawl at once.
   - `stop` (`--wait`).
-  - The recorded runs and control requests behind them. **(v0.1.1)** The command recorded for Crawls started through MCP.
+  - The recorded runs and control requests behind them. With 090, record the command for Crawls started through MCP.
   - The **end-to-end CI test** on Windows, macOS and Linux: `crawl --detach` → `status` → `issues`, with a `sql` query while the Crawl is still running, then `stop`.
   - Moved from 015 on 2026-10-05: the writer claim (`crawl_locked`) and liveness, recording a dead Crawl `interrupted`, control writes by processes without the claim, and reserved crawl ids (`<id>.log`, `crawl_id_taken`).
   - `linx resume` continues a `stopped`, `interrupted` or `failed` Crawl. It accepts a higher `--max-urls` and changes to `--concurrency` and `--rate`.
   - If the recorded settings need fresh secrets, [Resume](docs/crawl-control.md#resume-a-crawl) reports `secrets_required` (exit 2). Set the indicated credential in the Workspace settings file and start a new Crawl from the same Seed.
   - **(v0.2)** The [060 draft](openspec/changes/060-add-crawl-control/tasks.md) would let `linx resume` accept `--auth`, `--header` and `--proxy` and reread credentials from `openlinx.toml`.
   - **(v0.2)** Detached List mode, where the parent stores the Seeds before spawning the Crawl.
-  - **(v0.2)** `crawl --dry-run`: the checked config, the equivalent command, and a URL estimate that may be `null`.
+  - The development CLI's `crawl --dry-run` returns the checked config, the equivalent command and a URL estimate that may be `null`. Add `--no-estimate` to stay offline.
   - **(v0.2)** `crawls list|show|rm`, where `rm` also deletes that Crawl's reports and notes.
 - **070-add-html-report** (v0.2):
   - `report`: a self-contained offline HTML file plus CSV files. It is written to `--dest <dir>` (default `.openlinx/reports/<crawl-id>/`), and a JSON receipt goes to stdout.
@@ -273,7 +304,7 @@ If a change needs something another change owns, it depends on that change inste
   - An **SQL cookbook** in the Skill: `sql` recipes over the public schema. **(v0.2)** Segment recipes.
   - **(v0.2)** the Full audit workflow (it needs 070's `report brief`); the dry run and the Hand-off rule (when the URL estimate is `null`, the Skill hands the command to the user), which need 060; Segments and their recipes; `doctor --proxy`; and the plugin marketplace, which ships with 090's `.mcp.json`.
   - **(v0.2)** The **fix and verify** workflow: the agent reads the Issues, fixes the site's code in the repository, re-crawls only the Affected URLs in List mode, and confirms that the Issue is gone. It depends on 024 and on `rules apply`.
-  - **(v0.2)** Plugins: a Claude Code plugin (`.claude-plugin/plugin.json`) bundles the Skill and 090's MCP server and installs with one command, and a Cursor plugin sits next to it.
+  - Plugins that bundle the Skill with an MCP server depend on 090.
   - [ADR-0007](docs/adr/0007-one-openlinx-skill.md) keeps one `openlinx` Skill per agent target. New tasks use [bundled guidance by topic](#seo-guidance-in-the-skill).
   - At re-grounding, consider whether the Skill should use `uvx openlinx` when `linx` is unavailable.
 - **085-add-release** (v0.1):
@@ -283,7 +314,7 @@ If a change needs something another change owns, it depends on that change inste
   - The release gates: the tag matches the package version, and the committed Skill copy matches the generator's output (moved from 100).
   - The documented install with `uv tool install` or `pipx` (moved from 100).
   - An install smoke check instead of a pin test: on Windows, macOS and Linux, the workflow installs the built wheel with uv on the Python version from `.python-version` (3.14), then runs `linx --version` and `linx doctor`.
-  - **(v0.1.1)** The `.mcpb` bundle that 090 builds, attached to every GitHub release.
+  - With 090, attach its `.mcpb` bundle to GitHub releases.
 - **100-add-installers** (v0.1):
   - The scripts bootstrap uv if needed, select Python 3.14, install the CLI, set up PATH, run `linx doctor` and ask before installing the Skill. They ship with 085's GitHub release.
   - **Installer exit codes** are their own: 0 ok, 1 failed, 2 usage, 10 installed but `doctor` failed.
@@ -297,7 +328,7 @@ If a change needs something another change owns, it depends on that change inste
   - `--fail-on <issue|warning|opportunity>`: a non-zero exit when the new Crawl has new Issues of that Issue Type or a more severe one, compared with a baseline Crawl. The exit code is decided when 110 is drafted.
   - CI output formats besides the exit code: SARIF, JUnit XML and GitHub Actions annotations.
   - A composite GitHub Action: install OpenLinx, crawl a staging site or localhost, diff against a baseline crawl file kept as a CI artifact, and fail the job.
-  - Depends on 024 (List mode, to re-crawl a URL list) and on 040's Issues.
+  - Depends on 024 (List mode, to re-crawl a URL list), 040's Issues and [111](openspec/changes/111-compare-crawl-evidence/proposal.md) for comparing the observed URLs.
 
 ### Columns that stay null until they are measured
 
@@ -308,32 +339,12 @@ If a change needs something another change owns, it depends on that change inste
 | Structured-data validation errors / warnings | v0.3 |
 | Unique JS Inlinks / Outlinks, cookies set by scripts | v1.1 |
 
-## v0.1.1: the MCP server
-
-The first release after v0.1. MCP was moved here on 2026-10-01. It builds on the released v0.1, including 060-min's background Crawls, which MCP needs.
-
-| # | Change | Capabilities (specs) | Commands / MCP tools | Status |
-|---|---|---|---|---|
-| 090 | `090-add-mcp-server` | `mcp-server`; modifies `agent-skill` and 085's release capability | `mcp` (+ MCP tools) | planned |
-
-- **090-add-mcp-server**:
-  - `linx mcp --workspace <path>`.
-  - **Tools** include `crawl_start` (detached, Follow links mode), `crawl_status`, `crawl_stop` and `crawl_resume`. The server also exposes the v0.1 queries, `schema` and `doctor`.
-  - [090](openspec/changes/090-add-mcp-server/proposal.md) uses the same service as `linx resume --detach`.
-  - **(v0.2)** the tools of the v0.2 Commands: the dry run, `crawls list`, List and Sitemap modes, and the `report` and `report_brief` tools with inline Report Notes, which come with 070.
-  - Errors use 010's full diagnostic shape.
-  - The `.mcpb` bundle: `scripts/build_mcpb.py`, added to 085's release workflow, so it is attached to every GitHub release from v0.1.1.
-  - A `.mcp.json` example and the client config snippets, shipped as docs in `docs/mcp.md`.
-  - **(v0.2)** The plugin `.mcp.json`, which comes with 080's plugin marketplace.
-  - **(v0.2)** MCP UI widgets (MCP Apps) that show results inside the agent's chat.
-- **Distribution in v0.1.1:**
-  - List the MCP server on the MCP Registry, as OpenLinx.
-  - Offer the CLI as a deterministic crawler backend for popular SEO skill packs.
+### Open design questions
 
 **Re-grounding checklist** (what each change still has to fix or design when it is re-grounded):
-- 090: once 085 and 100 are archived, move the bundle asset scenarios into the `release` delta. Keep the installer pin in `installation`. Check the v0.1.1 tools separately from the v0.2 catalogue.
+- 090: once 085 and 100 are archived, move the bundle asset scenarios into the `release` delta. Keep the installer pin in `installation`. Check the initial tools separately from the full catalogue.
 - 060: `crawls rm` deletes a crawl file together with its SQLite companions (`-wal` and `-shm` appended to the actual filename), because reading a crawl file in WAL mode may leave them behind ([docs/crawl-store.md](docs/crawl-store.md)).
-- 024 (v0.2): decide whether 020's apex-to-www Scope rule applies to each Seed of List and Sitemap mode.
+- 024 uses the [hosts of the supplied Seeds](docs/crawling.md#list-mode). Widening Scope along the first Seed's Redirect Chain applies only to Follow links mode.
 - 030 to 050: before v0.1 a change adds no Alembic revision; its tables join the declared schema and `docs/schema.md` in the same slice (015 design D5, D6).
 
 **From a code review of a peer open-source crawler (2026-10-05),** to weigh when each change is re-grounded. Points our drafts already cover are left out.
@@ -350,7 +361,7 @@ The first release after v0.1. MCP was moved here on 2026-10-01. It builds on the
 - 022 (v0.1):
   - The request timeout covers the body read. Fixture routes: a stalled body, a body that trickles forever, and a 503 whose body stalls.
   - A `Location` that is not http(s) is refused.
-- 024: sitemap URLs are taken round-robin across child sitemaps, capped relative to `--max-urls`, within a total time budget. A walk cut short is `truncated` ("unknown", not "missing"). `Sitemap:` lines that are not http(s) are ignored.
+- 024 uses [the saved queue](docs/crawling.md#file-requests-stop-and-resume) for explicitly supplied sitemaps. File requests share the Crawl's URL limit. Resume continues from the same queue. Round-robin sampling and automatic discovery from robots.txt remain possible future work.
 - 026 (weighed 2026-10-14, at its re-grounding: adopted in its design D6): a seeded synthetic site (deterministic, an injected Issue mix with recorded counts, a latency option, and a direct writer into the crawl store) for the 500k-URL benchmark and Rule performance. Benchmark method: interleave runs and take the minimum, use a fresh store per stage, prefer counts to wall time, and keep retracted rows.
 - 080: `skill install --project` and `--dry-run`, detecting files the user edited, and atomic writes.
 - 110: a small `--fail-on` grammar (`score<90`, `severity>=error`, `errors>0`). Exit 2 for a tripped gate, with the result printed first.
@@ -358,17 +369,18 @@ The first release after v0.1. MCP was moved here on 2026-10-01. It builds on the
 
 ## v0.2: crawl control, reports, CI gate, link graph
 
-The changes deferred by the 2026-10-05 scope cut come first, then the link-graph work.
+Start with List and Sitemap modes, followed by a dry run and regression checks.
+These changes use the same Crawl Service and saved Crawl files as Follow links mode.
 
 | # | Change | Capabilities (specs) | Commands | Status |
 |---|---|---|---|---|
-| 024 | `024-add-list-and-sitemap-modes` | `crawl-modes` | `crawl --list`, `crawl --sitemap` | [Draft for v0.2](openspec/changes/024-add-list-and-sitemap-modes/tasks.md). Foreground Follow links mode is available in main. |
-| 060 | `060-add-crawl-control` | `crawl-control` | `resume` credential overrides, `crawl --dry-run`, `crawls`, detached List mode | planned, rest after v0.1 |
+| 024 | `024-add-list-and-sitemap-modes` | `crawl-modes` | `crawl --list`, `crawl --sitemap` | [Both foreground modes in development](openspec/changes/024-add-list-and-sitemap-modes/tasks.md). RC1 accepts one Seed in Follow links mode. |
+| 060 | `060-add-crawl-control` | `crawl-control` | `resume` credential overrides, `crawl --dry-run`, `crawls`, detached List mode | [Crawl preview](docs/crawl-control.md#preview-a-crawl) is available in development for all three modes. The other items remain planned. |
 | 070 | `070-add-html-report` | `reporting` | `report`, `report brief` | planned |
 | 110 | `110-add-ci-gate` | decided when it is drafted | `diff A B`, `--fail-on`; a GitHub Action | planned, not drafted yet |
 
-- **The rest of the v0.1 and v0.1.1 changes,** marked **(v0.2)** under "What each change owns": the rest of 060; 090's tools for the v0.2 Commands and its MCP UI widgets; the future fetching items listed under 022 (bot-challenge detection with the External re-check and Web Bot Auth); 030's readability, language, the remaining pixel widths and HTML storage; 040's `ai_search` category and the Rules pack; 050's `export` (with Pages as Markdown), the fix-first ranking, Segments, the full `--where`, the `csv` format, `--no-bom` and `-o`; 080's Full audit, fix and verify, dry run and Hand-off, plugin marketplace and plugins.
-- **Order:** 024 first. The rest of 060 needs 022 and 024 (List mode, and the sitemap reader for the dry-run estimate). 070 needs 050's `export` and CSV writer, and 060 for its end-to-end test. 110 needs 024 and 040's Issues.
+- **The rest of the v0.1 changes,** marked **(v0.2)** under "What each change owns": the rest of 060; the future fetching items listed under 022 (bot-challenge detection with the External re-check and Web Bot Auth); 030's readability, language, the remaining pixel widths and HTML storage; 040's `ai_search` category and the Rules pack; 050's `export` (with Pages as Markdown), the fix-first ranking, Segments, the full `--where`, the `csv` format, `--no-bom` and `-o`; 080's Full audit, fix and verify, dry run and Hand-off.
+- **Order:** 024 first. The rest of 060 needs 022 and 024 (List mode, and the sitemap reader for the dry-run estimate). 070 needs 050's `export` and CSV writer, and 060 for its end-to-end test. 110 uses the saved evidence from 111, 024's List mode and 040's Issues.
 - Link graph views: `links <url> --in|--out`.
 - Redirect Chain analysis: `redirects`, with per-hop headers and timing.
 - Sitemap analysis: `sitemaps` (sitemap vs crawl, non-indexable URLs in the sitemap).
@@ -415,6 +427,30 @@ The changes deferred by the 2026-10-05 scope cut come first, then the link-graph
 - **Code quality checks (to weigh, nothing decided):** the aim is to stop agent-written functions and modules from growing, without a second linter as a gate.
   - Widen ruff with complexity and design rules: `C90` and `PLR09xx` with moderate limits first, then `FBT`, `ARG` and `RET`. Other candidates: `N`, `PERF`, `FURB`, `ERA` and `SLF`.
   - Run wemake-python-styleguide (`flake8 --select=WPS`) once as a read-only audit before a large change closes, to find complexity hotspots for its review group. Not a CI gate: its default limits push towards smaller modules and classes than the functional-core style uses.
+
+### Local MCP server
+
+This is a low-priority option for clients without suitable shell access.
+Revisit the tools and packaging when a specific client needs the server.
+The draft reuses the CLI services and 060's background Crawls.
+
+| # | Change | Capabilities (specs) | Commands / MCP tools | Status |
+|---|---|---|---|---|
+| 090 | `090-add-mcp-server` | `mcp-server`; modifies `agent-skill` and 085's release capability | `mcp` (+ MCP tools) | deferred |
+
+- **090-add-mcp-server**:
+  - `linx mcp --workspace <path>`.
+  - **Tools** include `crawl_start` (detached, Follow links mode), `crawl_status`, `crawl_stop` and `crawl_resume`. The server also exposes the v0.1 queries, `schema` and `doctor`.
+  - [090](openspec/changes/090-add-mcp-server/proposal.md) uses the same service as `linx resume --detach`.
+  - Possible follow-up tools include the dry run, `crawls list`, List and Sitemap modes, and the `report` and `report_brief` tools with inline Report Notes, which come with 070.
+  - Errors use 010's full diagnostic shape.
+  - The `.mcpb` bundle: `scripts/build_mcpb.py`, added to 085's release workflow, so it is attached to GitHub releases once the server ships.
+  - A `.mcp.json` example and the client config snippets, shipped as docs in `docs/mcp.md`.
+  - The plugin `.mcp.json`, which comes with 080's plugin marketplace.
+  - MCP UI widgets (MCP Apps) that show results inside the agent's chat.
+- **Distribution options**
+  - List the MCP server on the MCP Registry, as OpenLinx.
+  - Offer the CLI as a deterministic crawler backend for popular SEO skill packs.
 
 ### SEO guidance in the Skill
 

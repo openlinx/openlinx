@@ -11,7 +11,7 @@ from openlinx.crawl.fetch.fetcher import Fetcher, FetchPolicy
 from openlinx.crawl.pages.preparation import PageExecutor
 from openlinx.crawl.scope import ScopeRules
 from openlinx.crawl.settings import CrawlSettings
-from openlinx.store.records import CrawlFile
+from openlinx.store.records import CrawlFile, CrawlMode
 from openlinx.store.redaction import SecretValues
 from openlinx.store.writer import CrawlWriter
 
@@ -19,6 +19,7 @@ from openlinx.store.writer import CrawlWriter
 @dataclass(frozen=True, kw_only=True)
 class CrawlContext:
     crawl_file: CrawlFile
+    crawl_mode: CrawlMode
     settings: CrawlSettings
     # The Scope the Crawl was planned with; the current one is the Seed chain's.
     planned_scope: ScopeRules

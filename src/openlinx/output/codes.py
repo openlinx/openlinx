@@ -266,6 +266,18 @@ INVALID_URL = _declare(
     ExitCode.USAGE,
     "A Seed that is not a valid http or https URL; details.reason says why.",
 )
+EMPTY_LIST = _declare(
+    "empty_list",
+    "error",
+    ExitCode.USAGE,
+    "The list has no valid HTTP or HTTPS URLs.",
+)
+MODE_CONFLICT = _declare(
+    "mode_conflict",
+    "error",
+    ExitCode.USAGE,
+    "The crawl Command received more than one Crawl Mode.",
+)
 OPTION_CONFLICT = _declare(
     "option_conflict",
     "error",
@@ -321,6 +333,58 @@ MAX_URLS_REACHED = _declare(
     "The Crawl reached --max-urls and stopped with URLs left queued; the hint is the command "
     "that continues it with a higher limit.",
     kept="run",
+)
+ESTIMATE_UNAVAILABLE = _declare(
+    "estimate_unavailable",
+    "warning",
+    None,
+    "No HTTP response was available for the URL estimate.",
+)
+ESTIMATE_EXCEEDS_MAX_URLS = _declare(
+    "estimate_exceeds_max_urls",
+    "warning",
+    None,
+    "The known URL count exceeds the Crawl's --max-urls limit.",
+)
+SECRETS_REDACTED = _declare(
+    "secrets_redacted",
+    "warning",
+    None,
+    "A command contains placeholders for secret settings.",
+)
+LIST_FROM_STDIN = _declare(
+    "list_from_stdin",
+    "warning",
+    None,
+    "The command needs the list on standard input again.",
+)
+SETTINGS_NOT_IN_COMMAND = _declare(
+    "settings_not_in_command",
+    "warning",
+    None,
+    "Some non-default Workspace settings have no corresponding Crawl flags.",
+)
+LIST_INVALID_LINES = _declare(
+    "list_invalid_lines",
+    "warning",
+    None,
+    "List input included lines that could not be decoded or used as HTTP or HTTPS URLs.",
+)
+SITEMAP_FAILED = _declare(
+    "sitemap_failed",
+    "warning",
+    None,
+    "A sitemap file could not be fetched or parsed. Other files can still supply Seeds.",
+    kept="once",
+    once_per="url",
+)
+SITEMAP_TOO_LARGE = _declare(
+    "sitemap_too_large",
+    "warning",
+    None,
+    "A sitemap exceeds the reader's 100 MiB limit. It supplied no Seeds or child files.",
+    kept="once",
+    once_per="url",
 )
 SEED_REDIRECTED_OUT_OF_SCOPE = _declare(
     "seed_redirected_out_of_scope",

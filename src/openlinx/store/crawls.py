@@ -11,10 +11,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from msgspec import DecodeError
+from msgspec import DecodeError, convert
 from msgspec.json import Decoder
 from sqlalchemy import Connection, Integer, bindparam, func, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.schema import DropTable
 
 from openlinx import __version__
 from openlinx.file_open import create_file_no_follow
@@ -60,9 +61,18 @@ from openlinx.store.schema import (
     metadata,
     rules,
     seeds,
+    sitemap_overlaps,
+    urls,
 )
 from openlinx.store.transitions import check_transition
-from openlinx.store.urls import reclassify_urls, requeue_for_a_continue, url_counts
+from openlinx.store.urls import (
+    Reclassify,
+    reclassify_sitemap_urls,
+    reclassify_urls,
+    requeue_for_a_continue,
+    seed_spellings,
+    url_counts,
+)
 from openlinx.workspace.creation import as_workspace_not_writable, create_data_folder
 from openlinx.workspace.discovery import Workspace
 
@@ -151,6 +161,9 @@ _SUMMARY = select(
     crawl.c.started_at,
 )
 _FIRST_SEED = select(seeds.c.url).order_by(seeds.c.position).limit(1)
+_FIRST_SITEMAP = (
+    select(urls.c.url).where(urls.c.discovered_via == "sitemap_input").order_by(urls.c.id).limit(1)
+)
 _SEED_COUNT = select(func.count()).select_from(seeds)
 _ARGV = Decoder(tuple[str, ...])
 _SCOPE = Decoder(RecordedScope)
@@ -212,6 +225,7 @@ def set_state(
     )
     if state == "completed":
         discard_seed_pages(connection)
+        connection.execute(DropTable(sitemap_overlaps, if_exists=True))
 
 
 def record_state(
@@ -221,6 +235,18 @@ def record_state(
 
     def unit(connection: Connection) -> None:
         set_state(connection, state, at, stop_reason)
+
+    return unit
+
+
+def record_sitemap_scope(
+    scope: RecordedScope, decide: Reclassify, *, changed_hosts: bool
+) -> Callable[[Connection], None]:
+    """Publish the complete Scope and matching flags before the first Seed request."""
+
+    def unit(connection: Connection) -> None:
+        reclassify_sitemap_urls(connection, decide, changed_hosts=changed_hosts)
+        connection.execute(update(crawl).values(scope=dict(scope)))
 
     return unit
 
@@ -259,10 +285,10 @@ def read_recorded(path: Path, *, selected: CrawlFile | None = None) -> RecordedC
             check_crawl_id(selected.path, selected.id, row.id)
         check_rule_schema(connection, path)
         _check_health_columns(connection, path)
-        urls: list[str] = list(
-            connection.execute(select(seeds.c.url).order_by(seeds.c.position)).scalars()
-        )
-        if not urls:
+        mode = decode_crawl_mode(row.crawl_mode)
+        spellings = seed_spellings(connection)
+        sitemap = connection.scalar(_FIRST_SITEMAP) if mode == "sitemap" else None
+        if not spellings and sitemap is None:
             raise OpenLinxError(
                 CRAWL_FILE_INVALID,
                 f"The crawl file {path} has no recorded Seeds.",
@@ -279,11 +305,12 @@ def read_recorded(path: Path, *, selected: CrawlFile | None = None) -> RecordedC
         return RecordedCrawl(
             state=row.state,
             command_argv=_read_crawl_value(row.command_argv, _ARGV.decode, path, "command_argv"),
-            crawl_mode=decode_crawl_mode(row.crawl_mode),
+            crawl_mode=mode,
             config=config,
             rule_queries=recorded_queries(connection, config),
-            scope=_read_crawl_value(row.scope, _decode_scope, path, "scope"),
-            seeds=tuple(urls),
+            scope=_read_crawl_value(row.scope, recorded_scope, path, "scope"),
+            seeds=spellings,
+            first_sitemap=sitemap,
             warnings=_read_crawl_value(row.warnings, decode_recorded_warnings, path, "warnings"),
         )
 
@@ -301,10 +328,22 @@ def _read_crawl_value[T](data: str, decode: Callable[[str], T], path: Path, colu
         ) from error
 
 
-def _decode_scope(data: str) -> RecordedScope:
-    scope = _SCOPE.decode(data)
+def recorded_scope(data: str | Mapping[str, object]) -> RecordedScope:
+    """Apply the same Scope checks to raw JSON and a duplicate-aware Crawl Diff read."""
+    scope = _SCOPE.decode(data) if isinstance(data, str) else convert(data, type=RecordedScope)
     if not scope["hosts"]:
         raise ValueError("the hosts list is empty")
+    folder = scope["folder"]
+    if scope["mode"] == "subfolder":
+        if (
+            folder is None
+            or len(folder) < 2
+            or not folder.startswith("/")
+            or not folder.endswith("/")
+        ):
+            raise ValueError("a subfolder Scope requires an absolute directory below the root")
+    elif folder is not None:
+        raise ValueError("only a subfolder Scope can have a folder")
     try:
         for expression in (*scope["include"], *scope["exclude"]):
             re.compile(expression)
@@ -506,13 +545,17 @@ def crawl_summary() -> Callable[[Connection], CrawlSummary]:
 
     def unit(connection: Connection) -> CrawlSummary:
         row = connection.execute(_SUMMARY).one()
+        mode = decode_crawl_mode(row.crawl_mode)
+        first = connection.scalar(_FIRST_SEED)
+        if first is None and (mode != "sitemap" or connection.scalar(_FIRST_SITEMAP) is None):
+            raise ValueError("The Crawl has no Seed or sitemap input.")
         return CrawlSummary(
             state=row.state,
             stop_reason=row.stop_reason,
-            crawl_mode=decode_crawl_mode(row.crawl_mode),
+            crawl_mode=mode,
             section_crawl=bool(row.section_crawl),
             started_at=row.started_at,
-            seed=connection.execute(_FIRST_SEED).scalar_one(),
+            seed=first,
             seed_count=connection.execute(_SEED_COUNT).scalar_one(),
         )
 
@@ -647,13 +690,14 @@ def _write_new_file(
                 platform=platform.platform(),
             )
         )
-        connection.execute(
-            insert(seeds),
-            [
-                {"position": position, "url": url}
-                for position, url in enumerate(request.seeds, start=1)
-            ],
-        )
+        if request.seeds:
+            connection.execute(
+                insert(seeds),
+                [
+                    {"position": position, "url": url}
+                    for position, url in enumerate(request.seeds, start=1)
+                ],
+            )
         if seed is not None:
             seed(connection)
         counts = url_counts()(connection)

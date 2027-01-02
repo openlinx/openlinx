@@ -13,12 +13,14 @@ from openlinx.crawl.engine.crawl_warnings import (
     possible_blocking,
     robots_redirect_failure,
     seed_base_mismatch,
+    sitemap_failed,
     unreachable_robots_txt,
 )
 from openlinx.crawl.engine.discovery import discovered_urls
 from openlinx.crawl.engine.hooks import Handler, UrlFailure, UrlResponse, UrlResult
 from openlinx.crawl.engine.outcomes import Recorded, provenance_of
 from openlinx.crawl.engine.seed_chain import end_seed_chain
+from openlinx.crawl.engine.sitemaps import sitemap_entries
 from openlinx.crawl.engine.tasks import Run
 from openlinx.crawl.fetch.body import BODY_LIMIT, is_decodable
 from openlinx.crawl.fetch.fetcher import FetchFailure, FetchResult, joined_header
@@ -34,7 +36,7 @@ from openlinx.crawl.pages.preparation import (
 from openlinx.crawl.robots.reader import OriginRobots
 from openlinx.crawl.scope import ScopeDecision
 from openlinx.crawl.settings import CrawlSettings
-from openlinx.crawl.urls import NormalizedUrl, host_key, url_origin
+from openlinx.crawl.urls import NormalizedUrl, Seed, host_key, url_origin
 from openlinx.output.diagnostics import Diagnostic
 from openlinx.store.records import (
     RESOURCE_LINK_TYPES,
@@ -75,6 +77,10 @@ async def unit_of(run: Run, queued: QueuedUrl, decision: ScopeDecision) -> Recor
         and not run.pause.paused
     ):
         await end_seed_chain(run.context, run.seed_chain, responded=False)
+    if queued.sitemap_file and recorded is not None and recorded.result.response is None:
+        result = recorded.result
+        reason = result.failure.fetch_error if result.failure else result.skip_reason
+        run.context.warnings.warn(sitemap_failed(queued.url, reason or "not requested"))
     return recorded
 
 
@@ -83,6 +89,8 @@ async def _recorded(
 ) -> Recorded | None:
     context, robots = run.context, run.robots
     dispatched = _dispatched(queued, decision)
+    # A sitemap may live on a different origin, before we even know the Seed hosts.
+    counts_for_pause = decision.is_internal and not queued.sitemap_file
     skip_reason = _skip_reason(context, queued, decision)
     # Only a URL that would be requested is checked against robots.txt, so a skip never
     # requests it.
@@ -106,7 +114,7 @@ async def _recorded(
                 # A stop ended the pause: the URL was never requested, so it stays queued.
                 return None
         origin_error = origin_robots.origin_error
-        run.pause.update_from_robots_txt(queued, origin_error, internal=decision.is_internal)
+        run.pause.update_from_robots_txt(queued, origin_error, internal=counts_for_pause)
         if origin_error is not None:
             # The origin cannot be reached: the URL gets the error without a request of
             # its own.
@@ -136,7 +144,7 @@ async def _recorded(
             skipped, record_skipped(_skipped_record(skipped, skip_reason, rows)), failed_handlers
         )
     host = host_key(queued.url)
-    update_pause = run.pause.attempts_of(queued, internal=decision.is_internal)
+    update_pause = run.pause.attempts_of(queued, internal=counts_for_pause)
 
     def on_attempt(start: RequestStart, outcome: FetchResult | FetchFailure) -> None:
         update_pause(start, outcome)
@@ -154,7 +162,7 @@ async def _recorded(
     if isinstance(requested, NotStarted):
         return None
     attempted, start = requested
-    if not run.pause.update_from_request(queued, attempted, start, internal=decision.is_internal):
+    if not run.pause.update_from_request(queued, attempted, start, internal=counts_for_pause):
         return None
     response = attempted.outcome
     decided = replace(decided, attempt_count=attempted.attempt_count)
@@ -165,7 +173,7 @@ async def _recorded(
             fetched_at=response.fetched_at,
         )
         return _errored(context, decided, failure)
-    return await _fetched(run, decided, response, in_chain)
+    return await _fetched(run, decided, response, in_chain, attempted.redirect_at)
 
 
 def _errored(context: CrawlContext, decided: UrlResult, failure: UrlFailure) -> Recorded:
@@ -197,11 +205,26 @@ def _robots_verdict(
     blocked = not origin_robots.allows(queued.url)
     # --ignore-robots requests it, still labelled as blocked.
     if blocked and not ignore:
-        # Any URL of the Seed's chain: the Seed answered with a redirect, its target is blocked.
-        if in_chain:
+        # Only Follow links has a chain that can widen Scope. A listed Seed's
+        # redirect target still carries the Seed's provenance.
+        if in_chain or queued.chain_via in ("list", "xml_sitemap"):
             warnings += (blocked_seed(queued.url, settings.robots_user_agent),)
         return "blocked_by_robots_txt", True, warnings
     return None, blocked, warnings
+
+
+def needs_request(run: Run, queued: QueuedUrl, decision: ScopeDecision, in_chain: bool) -> bool:
+    """Whether a redirect wait applies. Leave recording and warnings to the URL task."""
+    if _skip_reason(run.context, queued, decision) is not None:
+        return False
+    known = run.robots.known(queued.url)
+    if known is None:
+        return True
+    if known.origin_error is not None:
+        # A network pause may clear an unanswered verdict and make a new request.
+        return run.pause.paused
+    skip, _, _ = _robots_verdict(run.context.settings, known, queued, decision, in_chain)
+    return skip is None
 
 
 def _skip_reason(
@@ -210,6 +233,9 @@ def _skip_reason(
     max_depth = context.settings.max_depth
     if decision.skip_reason is not None:
         return decision.skip_reason
+    if queued.sitemap_file:
+        # Index nesting is unrelated to the depth of a Page or a Resource.
+        return None
     # A followed Page's Resources are requested one deeper than the limit, no deeper: what
     # a Checked URL that was HTML links to is two deeper (020-add-crawl-core D5).
     if max_depth is not None and queued.crawl_depth > max_depth + via_resource(queued):
@@ -219,7 +245,13 @@ def _skip_reason(
     return None
 
 
-async def _fetched(run: Run, decided: UrlResult, response: FetchResult, in_chain: bool) -> Recorded:
+async def _fetched(
+    run: Run,
+    decided: UrlResult,
+    response: FetchResult,
+    in_chain: bool,
+    redirect_at: float | None,
+) -> Recorded:
     context, url = run.context, decided.url
     content_type = response.header("Content-Type")
     location = response.header("Location") if is_redirection(response.status_code) else None
@@ -231,7 +263,7 @@ async def _fetched(run: Run, decided: UrlResult, response: FetchResult, in_chain
         decided = replace(decided, is_internal=final.is_internal, in_scope=final.in_scope)
     scope = run.seed_chain.scope
     # An External URL or one outside the Scope is a Checked URL, never parsed.
-    followed = decided.in_scope and 200 <= response.status_code < 300
+    followed = not decided.sitemap_file and decided.in_scope and 200 <= response.status_code < 300
     prepared = followed and is_html_type(content_type)
     content_encoding = joined_header(response.headers, "Content-Encoding")
     decoded = is_decodable(content_encoding)
@@ -310,12 +342,26 @@ async def _fetched(run: Run, decided: UrlResult, response: FetchResult, in_chain
             if target is None
             else _redirect(target, run.seed_chain.decide(target, in_chain=in_chain)),
             max_redirects=context.settings.max_redirects,
+            # Requests on this host already pass through its RateGate.
+            redirect_at=redirect_at
+            if target is not None and host_key(target) != host_key(url)
+            else None,
         )
         if is_redirection(response.status_code)
         else None
     )
+    listed: tuple[Seed, ...] = ()
+    if decided.sitemap_file and target is None:
+        entries = await sitemap_entries(context, fetched, url_response, response.body)
+        listed, discovered = entries.listed, entries.children
     record = _fetched_record(fetched, url_response, discovered, rows, redirect=redirect)
-    return Recorded(fetched, record_fetched(record), failed_handlers)
+    return Recorded(
+        fetched,
+        record_fetched(
+            record, sitemap_seeds=listed, sitemap_max_redirects=context.settings.max_redirects
+        ),
+        failed_handlers,
+    )
 
 
 # Each record reads its values from the UrlResult, and from the outcome's record in it.
@@ -398,6 +444,7 @@ def _dispatched(queued: QueuedUrl, decision: ScopeDecision) -> UrlResult:
         is_internal=decision.is_internal,
         in_scope=decision.in_scope,
         fetch_state="queued",
+        sitemap_file=queued.sitemap_file,
     )
 
 

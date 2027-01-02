@@ -1,5 +1,117 @@
 # Crawl control
 
+## Preview a Crawl
+
+In the development checkout, add `--dry-run` to validate the input and inspect
+the resolved settings before starting a Crawl.
+
+```sh
+linx crawl https://example.org/ --concurrency 2 --dry-run
+```
+
+The result includes `dry_run: true`, the `crawl_mode` and the same redacted
+`config` a new Crawl would record. A dry run creates no Workspace or Crawl
+file. Invalid inputs give the same errors as a regular start.
+
+To validate offline, pair `--dry-run` with `--no-estimate`.
+
+```sh
+linx crawl --sitemap https://example.org/sitemap.xml --dry-run --no-estimate
+```
+
+This sends no requests in any mode. It still validates a local list or reads
+standard input. The estimate has `urls: null`, with basis and confidence
+`none`. Using `--no-estimate` alone gives `option_conflict` (exit 2).
+
+### Read the estimate
+
+Follow links mode checks the Seed origin's robots.txt for sitemap addresses.
+If it lists none, the preview tries `/sitemap.xml` on that origin. It requests
+only robots.txt and sitemap files, one at a time, for up to 50 files or 60
+seconds. It checks robots.txt for each origin, including hosts reached
+through sitemap redirects. External hosts receive no Basic Auth or custom
+request headers.
+
+The preview respects disallow rules even when the command it prepares
+includes `--ignore-robots`. A blocked file can leave the estimate incomplete.
+
+Check `estimate.basis` and `estimate.confidence` before using `estimate.urls`.
+Follow links mode counts distinct normalised listed URLs in Scope. Confidence
+is `medium` even with complete sitemaps. A real Crawl usually finds more Pages
+and also requests Resources and External URLs. If a limit interrupts reading or
+a file fails, the explanation flags the gap and confidence drops to `low`.
+When no sitemap could be read, the count is `null` and the basis and confidence
+are `none`. Treat the size of that Crawl as unknown.
+
+List mode counts distinct valid Seeds without sending requests. Its basis is
+`list` and confidence is `high`.
+
+Sitemap mode starts from the files you give it. It counts distinct normalised
+URLs listed there, even when a filter would keep one from becoming a Page.
+The basis is `sitemaps`, as in Follow links mode. Confidence is `high` for a
+complete inventory and `low` when a file fails or reading ends at a limit.
+A valid empty file counts as read. A missing file counts as failed.
+If a redirect reaches an independently queued file, the preview keeps that
+file's own request time and redirect allowance. It uses the shallower path
+through an index and reads each file once. A redirect loop that crosses
+several queued files counts as one failure.
+
+If the network is unavailable and no request gets an HTTP response, the
+preview still returns the checked settings and command. Look for
+`estimate_unavailable` in `warnings`. The count is `null`, with basis and
+confidence `none`. Allow for a large Crawl until you can check its size.
+If an HTTP response asks the preview to wait longer than the time left,
+the estimate is incomplete. Receiving that response rules out the
+`estimate_unavailable` warning.
+
+In all modes, `urls_listed` includes repeated valid entries before filtering.
+The counters `sitemaps_read` and `sitemaps_failed` include indexes.
+
+With `--max-urls`, check for `estimate_exceeds_max_urls`. The warning compares
+`details.urls` with `details.max_urls`. For Follow links and List modes the
+first number is `estimate.urls`. Sitemap mode also counts distinct URLs
+requested for files, including redirects and failed requests. A file also
+listed as a Seed counts once. Requests for robots.txt policy spend no places.
+
+For example, if `/start` redirects to `/index`, which names `/child`, and
+`/child` lists itself, `/a` and `/a#again`, the result has `urls_listed: 3`
+and `urls: 2`. Those four distinct addresses need four places in the limit.
+The warning compares the known inventory with the limit. Filters may keep
+the Crawl from requesting some listed URLs. Links, Resources and further
+redirects can add requests. Check the actual Crawl State and stop reason
+after running the command.
+
+### Hand off the command
+
+The `command` object gives three forms of the same start. Pass `argv` directly
+to a process launcher, or use `sh` for a POSIX shell and `powershell` for
+PowerShell. Review the arguments before running them. They start a real Crawl,
+including `--detach` if you requested it. The command carries non-default Crawl
+settings from both flags and the Workspace. It also keeps explicit flags
+that select a default, such as `--check-external` or `--concurrency 5`.
+`--auth=` keeps Workspace authentication disabled. `--proxy=` keeps proxy
+selection with the environment. The command uses an absolute path for a list
+file and preserves the order of repeated inputs.
+
+Check `warnings` before handing the command to another person or agent.
+
+| Code | What to do |
+|---|---|
+| `estimate_unavailable` | Check network access and repeat the dry run for an estimate. |
+| `estimate_exceeds_max_urls` | Raise the limit or narrow the input if the Crawl needs to cover the known URLs. |
+| `secrets_redacted` | Supply the secret values securely in place of `***`. |
+| `list_from_stdin` | Pipe the original list into `--list -` again. The dry run saves no Seeds. |
+| `settings_not_in_command` | Copy the settings named in `details.keys` into the destination Workspace's `openlinx.toml`. |
+
+Proxy variables come from the destination environment. The command carries
+an explicit `--proxy` setting but never converts environment variables to flags.
+
+If the Workspace sets `user_agent = "File/1"` and you pass
+`--header "User-Agent: Header/1"`, the command keeps the header and lists
+`crawl.user_agent` in the settings warning. Keep that value in the destination
+`openlinx.toml` so [Internal requests use Header/1 and External requests use File/1](crawling.md#custom-request-headers).
+Adding `--user-agent File/1` would change the Internal requests too.
+
 ## Crawl State
 
 A new Crawl starts as `running`. It can end as `completed`, `stopped` or `failed`.
@@ -102,14 +214,15 @@ file and start a new Crawl.
 - `started_at` is the start of the first run. `completed_at` records when the
   Crawl completed. For a failed Crawl, `error` gives its recorded diagnostic
   when available.
-- `crawl_mode` is `links` for Follow links mode. `seed` gives the starting URL,
-  `seed_count` the number of Seeds, and `section_crawl` whether Scope is limited
-  to a site section.
+- `crawl_mode` is `links` for Follow links mode, `list` for [List mode](crawling.md#list-mode)
+  or `sitemap` for [Sitemap mode](crawling.md#sitemap-mode). `seed` gives the first Seed and
+  `seed_count` the number of Seeds. These are `null` and 0 until a sitemap supplies a Seed.
+  `section_crawl` indicates whether Scope is limited to a site section.
 - `urls` gives the discovered, fetched, error, skipped and queued counts.
   `status_classes` groups HTTP responses by class. A fetched 404 counts in
   `fetched` and `4xx`. While running, the counts come from the latest committed
-  heartbeat or the starting snapshot, which includes the queued Seed for a new
-  Crawl. A busy Store can delay the five-second heartbeat. After the run ends,
+  heartbeat or the starting snapshot, which includes the queued Seeds or
+  sitemap files. A busy Store can delay the five-second heartbeat. After the run ends,
   Status counts directly from the Store.
 - `pid` and `detached` describe the last run. `log_file` gives the absolute
   path if a background log exists. `heartbeat_age_s` is null until a heartbeat
@@ -201,10 +314,12 @@ Resume keeps the saved Seeds, Scope and request policy. It continues queued
 URLs, retries recorded errors and URLs skipped because robots.txt was
 unreachable, and fetches robots.txt again for each origin it requests. URLs with
 a recorded response keep their results. Proxy environment variables are read
-again from the resuming process.
+again from the resuming process. In [Sitemap mode](crawling.md#sitemap-mode)
+Resume finishes the saved file queue first. It can start with zero Seeds,
+for example after a Stop while reading the first index.
 
 If Resume reports `secrets_required` (exit 2), start a new Crawl with the
-same Seed. Set the indicated credential in the
+same input (Seed, URL list or sitemaps). Set the indicated credential in the
 [site's own settings file](workspace.md#which-settings-file-applies).
 An explicit `--workspace` or `--workspace-name` can select a local or named
 Workspace for the new Crawl even when the file is a copy. Without either

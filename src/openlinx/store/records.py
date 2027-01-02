@@ -56,6 +56,7 @@ type SkipReason = Literal[
 # The reasons a URL is recorded as skipped when it is discovered, never dispatched; a later
 # followed Link re-queues a URL skipped for one of them.
 type DiscoverySkipReason = Literal["nofollow", "link_type_not_followed", "max_redirects"]
+type RedirectFailure = Literal["redirect_loop", "max_redirects"]
 type LinkType = Literal[
     "hyperlink",
     "canonical",
@@ -271,12 +272,17 @@ class NewCrawl:
     section_crawl: bool
     settings_file: Path | None = None
     crawl_name: str | None = None
+    sitemap_inputs: tuple[NormalizedUrl, ...] = ()
+
+    @property
+    def first_input(self) -> str:
+        return self.sitemap_inputs[0] if self.sitemap_inputs else self.seeds[0]
 
     @property
     def file_label(self) -> str:
         if self.crawl_name is not None:
             return supplied_name(self.crawl_name, "--crawl-name")
-        return seed_label(self.seeds[0])
+        return seed_label(self.first_input)
 
 
 @dataclass(frozen=True)
@@ -316,12 +322,18 @@ class QueuedUrl:
     # The way the URL's Redirect Chain was first found: its own discovered_via, or for a
     # redirect target the first that is no redirect, so a redirected image is still a Resource.
     chain_via: DiscoveredVia
+    # Monotonic time within this run. The crawl file carries no timer across Resume.
+    redirect_at: float | None = None
+
+    @property
+    def sitemap_file(self) -> bool:
+        """A redirect inherits the input's role, just as it does for a Resource."""
+        return self.chain_via in ("sitemap_input", "sitemap_index")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class NewUrl:
-    """A URL discovered from a response, recorded unless the Crawl has it already, one
-    deeper than the URL it was found on as the store holds it."""
+    """A Seed or a URL discovered from a response, with its initial Scope decision."""
 
     url: NormalizedUrl
     discovered_via: DiscoveredVia
@@ -403,12 +415,14 @@ class UrlTally:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Recording:
-    """What a URL's unit did: whether it recorded the URL, and how it changed the counts."""
+    """What a URL's unit recorded, including failures known only at write time."""
 
     recorded: bool
     tally: UrlTally
+    redirect_failure: RedirectFailure | None = None
+    unavailable_sitemaps: tuple[NormalizedUrl, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -449,6 +463,7 @@ class RecordedCrawl:
     scope: RecordedScope
     seeds: tuple[str, ...]
     warnings: tuple[Diagnostic, ...]
+    first_sitemap: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -460,7 +475,7 @@ class CrawlSummary:
     crawl_mode: CrawlMode
     section_crawl: bool
     started_at: str
-    seed: str
+    seed: str | None
     seed_count: int
 
 
@@ -483,12 +498,12 @@ class Redirect:
     location: str | None
     target: NewUrl | None
     max_redirects: int
+    redirect_at: float | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Reclassified:
-    """A URL's is_internal and in_scope decided again: a URL of a Seed's Redirect Chain,
-    against the Scope the chain ended in."""
+    """A URL's flags decided again against the settled Scope."""
 
     url_id: int
     is_internal: bool

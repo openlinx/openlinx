@@ -1,60 +1,62 @@
 ## Why
 
-Many SEO checks do not start from a home page. Common starting points are:
-- a list of URLs to re-check after a fix
-- the landing pages from an analytics export
-- every URL a site's XML sitemaps promise
-
-Screaming Frog serves these with its List mode and its sitemap upload. `020-add-crawl-core` crawls in Follow links mode only, so this change adds the other two Crawl Modes from CONTEXT.md, List and Sitemap. It reuses the same engine, Scope and store.
+After a fix, an agent needs to recheck specific URLs, including Pages that no Link reaches.
+List and Sitemap modes let the agent supply those URLs to one foreground Crawl and read the
+results from the same Store as a Crawl in Follow links mode.
 
 ## What Changes
 
-- **List mode:** `linx crawl --list <file|->`.
-  - The input is one URL per line, from a file or from standard input (`-`).
-  - Whitespace is trimmed, blank lines and `#` comments are ignored, and URLs that are equal after normalisation become one Seed.
-  - UTF-8 with or without a BOM is read, and so is UTF-16 with a BOM, as Windows PowerShell 5.1 writes it.
-  - Invalid lines produce one `list_invalid_lines` warning. A list without URLs is rejected with `empty_list`.
-- **Sitemap mode:** `linx crawl --sitemap <url>`, repeatable.
-  - It reads XML sitemaps, sitemap index files, gzip-compressed sitemaps and plain-text sitemaps.
-  - Index files are followed with loop protection, down to 3 nested levels.
-  - A 100 MiB cap guards against decompression bombs (`sitemap_too_large`), and a sitemap that fails produces `sitemap_failed`.
-- **Seeds:**
-  - List mode: the listed URLs, written to `seeds` in the order read. Their `urls` rows have `discovered_via` = `list`.
-  - Sitemap mode: the URLs listed in the sitemaps. Their rows have `discovered_via` = `sitemap`. The sitemap files themselves are URLs with `sitemap_input` or `sitemap_index`.
-  - `crawl.crawl_mode` is `list` or `sitemap`.
-- **Scope:** the Seed hosts are the hosts of all Seeds.
-- **Depth:** `--max-depth` defaults to 0 in these modes, so only the Seeds and their Resources are requested. It can be raised.
-- **Errors:**
-  - Giving more than one Crawl Mode (a Seed, `--list`, `--sitemap`) is rejected with `mode_conflict`.
-  - `--scope subfolder` needs Follow links mode (`option_conflict`).
-- **Fixture site:** a gzip-bomb sitemap route, added test-first.
-- **MCP tools:** none in this change. `090-add-mcp-server` passes List-mode URLs through `060`'s detached start.
+- `linx crawl --list <file|->` reads one URL per line from a file or standard input.
+  It trims whitespace, skips blank lines and `#` comments, and keeps the first spelling of
+  each distinct normalised URL. It accepts UTF-8 with or without a BOM and UTF-16 with a BOM.
+  Invalid lines produce one `list_invalid_lines` warning. No valid URLs means `empty_list`.
+- `linx crawl --sitemap <url>` accepts repeated inputs, XML and plain-text sitemaps,
+  gzip and up to three nested index levels. It detects loops, warns on failed sitemaps
+  (`sitemap_failed`) and caps expansion at 100 MiB (`sitemap_too_large`).
+- Both modes use the [schema v1](../../../docs/schema.md) values already reserved for them.
+  `crawl.crawl_mode` is `list` or `sitemap`. Listed URLs use `list` or `xml_sitemap`
+  respectively and have no referring URL. A sitemap file also listed as a Seed keeps
+  its position in `seeds`. Read it once as a file when the file role is known in time.
+- Resolve Scope from all Seeds before requesting Pages. The default maximum Crawl Depth
+  is 0, with the usual Resource exception. An explicit `--max-depth` or Workspace
+  `crawl.max_depth` takes precedence.
+- Input files and sitemaps can name hosts the operator did not choose. Reject Basic Auth
+  and custom request headers in List and Sitemap modes before any request, including
+  on Resume. The dedicated `--user-agent` option remains available.
+- A foreground List Crawl stopped with `linx stop` can continue with `linx resume` from
+  the crawl file alone, even when the list file is gone or the input came from stdin.
+- Start a Sitemap Crawl with the input files in the queue. Use the first input URL for
+  Workspace selection and the default filename label. Until a listed Seed exists, report
+  `seed: null` and `seed_count: 0`, including when the Crawl ends with no listed URLs.
+  Resume keeps admitted Seeds and skips files already fetched. If a recovered index
+  first names a URL already fetched outside the file queue, preserve that response.
+  Warn with `sitemap_failed` and suggest a new Crawl because the body is unavailable.
+- Combining a positional Seed, `--list` or `--sitemap` with another Crawl Mode gives
+  `mode_conflict`. Using `--scope subfolder` outside Follow links mode gives `option_conflict`.
 
 ## Capabilities
 
 ### New Capabilities
-- `crawl-modes`: covers List mode and Sitemap mode (the list and sitemap readers, limits and failures), Seeds and Seed hosts in both modes, their default depth, and the one-Crawl-Mode rule.
+
+- `crawl-modes` covers List and Sitemap inputs, Seed recording, Scope, depth and recovery.
 
 ### Modified Capabilities
-- None. There are no main specs yet. This change adds the enumeration values `list`, `sitemap`, `sitemap_input` and `sitemap_index` to `020-add-crawl-core`'s `urls.discovered_via`, under `015`'s conventions.
+
+None. The existing `crawling` and `crawl-store` contracts already define the stored values.
 
 ## Non-goals
 
-- Sitemap analysis (`sitemaps`: sitemap versus crawl, and non-indexable URLs in sitemaps): **v0.2**.
-- Discovering sitemaps during a Crawl in Follow links mode: **v0.2**.
-- Reading lists from CSV or XLSX files, and sitemaps from local files: see design.md, Open Questions.
-- The dry-run URL estimate from lists and sitemaps: `060-add-crawl-control` (v0.2), which reuses this change's readers.
+- [060](../060-add-crawl-control/proposal.md) owns detached List input (`--detach`) and
+  the dry-run estimate in v0.2. This change adds no MCP tools.
+- Sitemap analysis and discovery during Follow links Crawls belong to
+  [later v0.2 work](../../../ROADMAP.md).
+- CSV or XLSX lists and local sitemap files remain [open questions](design.md#open-questions).
 
 ## Impact
 
-- **Depends on:**
-  - `020-add-crawl-core`: the engine, `ScopeRules`, `crawl.scope`, the `urls` table, URL normalisation, and the result.
-  - `015-add-crawl-store`: `seeds` and `crawl.crawl_mode`.
-  - `010-add-workspace-and-cli-contract`: diagnostics and exit codes.
-  - `000-scaffold-project`: the sitemap routes of the fixture site.
-- **Used by:**
-  - `060-add-crawl-control`: the estimate and the detached List mode.
-  - `090-add-mcp-server`: `crawl_start` with a list of URLs, from v0.2 together with this change.
-- **Code:** `src/openlinx/crawl/listfile.py`, `src/openlinx/crawl/sitemaps.py`, and the mode handling in the Crawl Service and `src/openlinx/cli/crawl.py`.
-- **New dependencies:** none. XML is read with the standard library's pull parser, with no entity expansion.
-- **Docs:** the List and Sitemap modes part of `docs/crawling.md`.
+- The CLI and Crawl Service select the input, resolve settings and pass all Seeds to the
+  engine and Store. Stop and Resume keep their existing command lines.
+- Reuse the URL normaliser, Scope rules, request pipeline and SQLite frontier. Keep the
+  Follow links authorisation policy. No schema migration or new dependency is required.
+- Extend the local fixture site for the gzip limit and document both modes in
+  [Crawling](../../../docs/crawling.md).

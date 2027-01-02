@@ -125,10 +125,10 @@ class NetworkPause:
         *,
         concurrency: int,
         network_wait: int,
-        seed: NormalizedUrl,
+        seeds: Sequence[NormalizedUrl],
         is_internal: Callable[[NormalizedUrl], bool],
         crawl_id: str,
-        seed_answered: bool,
+        answered_seed: NormalizedUrl | None,
         stop: StopSignal,
         requester: Requester,
         redispatch: Redispatch,
@@ -139,10 +139,10 @@ class NetworkPause:
         report_pause: Callable[[datetime | None], None],
     ) -> None:
         """`track` hands the probing task to the run's TaskFailure, which ends the run on its
-        error; `seed_answered` is whether the Seed's origin answered in an earlier run."""
+        error; `answered_seed` identifies an origin that answered in an earlier run."""
         self._limit = pause_after(concurrency)
         self._network_wait = network_wait
-        self._seed = seed
+        self.set_seeds(seeds, answered_seed)
         self._is_internal = is_internal
         self._crawl_id = crawl_id
         self._stop = stop
@@ -159,15 +159,29 @@ class NetworkPause:
         # The pause's own count, which a response while paused never clears, since only the
         # next count starts again.
         self._count: list[CountedUrl] = []
-        # The Seed is requested first, so the first Internal answer is its origin's; a
-        # continue that does not request it again takes the earlier runs' answer.
-        self._seed_answered = seed_answered
         # The origins that a dead section showed dead, which count no more.
         self._dead_origins: set[str] = set()
         # The URLs of the count whose request was recorded as an error: an outage re-queues only
         # them, never one still in its retries, fetched, or back in the queue unrecorded.
         self._recorded: set[int] = set()
         self._probing: asyncio.Task[None] | None = None
+
+    def set_seeds(
+        self, seeds: Sequence[NormalizedUrl], answered_seed: NormalizedUrl | None
+    ) -> None:
+        """Set the probe and initial origins before dispatch, once the Seeds are known."""
+        # A listed Seed may still be excluded or blocked by robots.txt. Only a
+        # dispatch that reached the network can supply a probe address.
+        self._probe_seed = answered_seed
+        # A dead origin says nothing about the others. Try each before the initial pause.
+        self._untried = None if answered_seed else {url_origin(seed) for seed in seeds}
+
+    @property
+    def _seed(self) -> NormalizedUrl:
+        # A sitemap file failure is a warning. Only Page traffic can open a pause.
+        if self._probe_seed is None:
+            raise RuntimeError("A network pause needs a Seed to probe.")
+        return self._probe_seed
 
     @property
     def paused(self) -> bool:
@@ -179,11 +193,14 @@ class NetworkPause:
         a pause may give back."""
         return self.paused or bool(self._in_a_row)
 
-    def _responded(self) -> None:
+    def _responded(self, queued: QueuedUrl) -> None:
         self._in_a_row.clear()
         if self._paused is None:
             self._recorded.clear()
-        self._seed_answered = True
+            # A different Seed may work even when the first one's origin is down.
+            if self._probe_seed is None or queued.discovered_via in {"list", "xml_sitemap"}:
+                self._probe_seed = queued.url
+        self._untried = None
 
     def attempts_of(
         self, queued: QueuedUrl, *, internal: bool
@@ -199,7 +216,7 @@ class NetworkPause:
             if not internal:
                 return
             if not isinstance(outcome, FetchFailure):
-                self._responded()
+                self._responded(queued)
             elif not counted and not self.paused and outcome.fetch_error in _NO_RESPONSE:
                 counted = True
                 self._failed(outcome.fetch_error, queued, start=start)
@@ -243,7 +260,7 @@ class NetworkPause:
         if not internal:
             return
         if origin_error is None:
-            self._seed_answered = True
+            self._untried = None
         else:
             self._failed(origin_error, queued, start=None)
 
@@ -252,16 +269,19 @@ class NetworkPause:
     ) -> None:
         if fetch_error not in _NO_RESPONSE or url_origin(queued.url) in self._dead_origins:
             return
+        if self._probe_seed is None:
+            self._probe_seed = queued.url
         counted = CountedUrl(queued, start)
         if self._paused is not None:
             self._count.append(counted)
             return
         self._in_a_row.append(counted)
-        # Until the Seed's origin answers, one failure pauses: a network may be coming up or
-        # switching just as the Crawl starts.
-        if not self._seed_answered:
-            self._pause("seed_unreachable", fetch_error)
-        elif len(self._in_a_row) >= self._limit:
+        if self._untried is not None:
+            self._untried.discard(url_origin(queued.url))
+            if not self._untried:
+                self._pause("seed_unreachable", fetch_error)
+                return
+        if len(self._in_a_row) >= self._limit:
             self._pause("site_unreachable", fetch_error)
 
     async def ended(self) -> None:

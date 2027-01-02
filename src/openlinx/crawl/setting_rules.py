@@ -3,6 +3,11 @@
 import math
 import re
 
+MAX_DEPTH_DESCRIPTION = (
+    "The deepest Crawl Depth to request. Resources of followed Pages are requested one deeper. "
+    "Defaults to unlimited in Follow links mode and 0 in List and Sitemap modes."
+)
+
 # RFC 9309 2.2.1: a product token.
 _ROBOTS_USER_AGENT = re.compile(r"[a-zA-Z_-]+")
 # RFC 9110 5.5: VCHAR, SP and HTAB. aiohttp would send any other character as UTF-8 bytes,

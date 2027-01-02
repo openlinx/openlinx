@@ -2,13 +2,18 @@
 
 import json
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import batched
+from pathlib import Path
 from typing import Literal
 
 from sqlalchemy import Connection, RowMapping, func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.selectable import ScalarSelect
 
+from openlinx.store.connections import READER_BUSY_SECONDS, busy_error, is_busy
+from openlinx.store.reading import invalid_crawl_file
 from openlinx.store.records import SkipReason
 from openlinx.store.schema import affected_urls, pages, rules, urls
 
@@ -23,6 +28,19 @@ type Coverage = Literal[
     "incomplete_page",
     "measured",
 ]
+
+
+@contextmanager
+def reading_evidence(path: Path) -> Iterator[None]:
+    """Attribute a failed read to its source while both snapshots are open."""
+    try:
+        yield
+    except DBAPIError as error:
+        if is_busy(error):
+            raise busy_error(path, "reading", READER_BUSY_SECONDS, error) from None
+        # A partial export may have readable metadata but lack an observation table.
+        # The database exception includes the SQL and the requested URLs.
+        raise invalid_crawl_file(path) from None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

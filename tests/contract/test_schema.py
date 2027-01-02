@@ -34,11 +34,11 @@ def test_documentation_and_declaration_agree() -> None:
     assert documented == run_cli("schema", "--limit", "1000").json()["items"]
 
 
-def test_seed_chain_snapshots_are_outside_the_public_schema() -> None:
+def test_internal_tables_are_outside_the_public_schema() -> None:
     result = run_cli("schema", "--limit", "1000", "--fields", "name")
 
     assert result.exit_code == 0, result.stderr
-    snapshots = {"_seed_chain_pages", "_seed_chain_cookies"}
+    snapshots = {"_seed_chain_pages", "_seed_chain_cookies", "_sitemap_overlaps"}
     assert snapshots.isdisjoint(item["name"] for item in result.json()["items"])
     assert snapshots.isdisjoint(metadata.tables)
 

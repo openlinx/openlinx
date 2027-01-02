@@ -49,7 +49,8 @@ remain mandatory. Four additional installer runs use the same verified wheel.
 
 ## Non-goals
 
-- The MCP bundle belongs to v0.1.1 and marketplace checks to v0.2.
+- The MCP bundle belongs to [090](../../../ROADMAP.md#priorities-after-rc1),
+  deferred until a specific client needs MCP. Marketplace checks belong to v0.2.
 - Homebrew, Scoop and a multi-architecture container image belong to v1.0.
   Signed standalone binaries and winget remain in the distribution backlog.
 - Offline installation, a short domain and an uninstall mode are outside v0.1.

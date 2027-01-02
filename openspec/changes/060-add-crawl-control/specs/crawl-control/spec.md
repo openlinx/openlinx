@@ -540,7 +540,7 @@ A Crawl's writer claim SHALL be an operating-system lock on the file `<crawl id>
 ### Requirement: Dry run
 `linx crawl … --dry-run` SHALL validate its arguments exactly like a real Crawl, with the same error codes and exit codes. It SHALL create no file in the Workspace. It SHALL print `{"dry_run": true, "crawl_mode", "config", "command", "estimate", "warnings"}` and exit with code 0. `config` SHALL be the resolved config, as a Crawl would record it in `crawl.config`, with secrets redacted.
 
-To build the estimate, it SHALL request nothing except robots.txt of the Seed's origin and sitemap files. It SHALL request nothing at all with `--no-estimate`. When no request succeeds because the network is unavailable, `estimate.urls` SHALL be null, and `warnings` SHALL hold `estimate_unavailable` with a hint about network access.
+To build the estimate, it SHALL request only sitemap files, their redirects and the robots.txt lookups needed for the Seed and each origin serving those files or redirects. Each origin's robots.txt policy SHALL apply before requesting a sitemap there. External requests SHALL receive neither Basic Auth nor custom headers. It SHALL request nothing at all with `--no-estimate`. When the network is unavailable and no HTTP response arrives, `estimate.urls` SHALL be null, and `warnings` SHALL hold `estimate_unavailable` with a hint about network access. An HTTP response before a retry wait counts even if the reading budget expires during that wait.
 
 > **v0.2.**
 
@@ -559,6 +559,11 @@ To build the estimate, it SHALL request nothing except robots.txt of the Seed's 
 #### Scenario: Only robots.txt and sitemaps are requested
 - **WHEN** `/robots.txt` lists `{site}/sitemap.xml`, and `linx crawl {site}/ --dry-run` runs
 - **THEN** the fixture site has received requests only for `/robots.txt` and `/sitemap.xml`
+
+#### Scenario: External maps keep their own policy and receive no credentials
+- **WHEN** the Seed's robots.txt lists two files on an External origin whose robots.txt disallows the first, and a dry run uses Basic Auth and a custom header
+- **THEN** that origin receives only its robots.txt lookup and the second file request, both without those credentials or that header
+- **AND** one sitemap is read, one fails and confidence is low
 
 #### Scenario: Nothing is requested without an estimate
 - **WHEN** `linx crawl {site}/ --dry-run --no-estimate` runs
@@ -580,7 +585,9 @@ To build the estimate, it SHALL request nothing except robots.txt of the Seed's 
 
 **Sitemap mode.** `urls` is the number of distinct URLs listed in the given sitemaps, and `basis` is `sitemaps`. `confidence` is `high` when every sitemap was read, and `low` otherwise.
 
-`urls_listed` SHALL count every listed URL read before filtering. `explanation` SHALL say that a Crawl in Follow links mode usually finds more Pages than its sitemaps list, and that it also requests Resources and External URLs. When `urls` is above `--max-urls` (and `--max-urls` is not 0), `warnings` SHALL hold `estimate_exceeds_max_urls`.
+`urls_listed` SHALL count every listed URL read before filtering. `explanation` SHALL say that a Crawl in Follow links mode usually finds more Pages than its sitemaps list, and that it also requests Resources and External URLs. When a file fails or a limit ends reading early, the explanation SHALL identify the estimate as incomplete.
+
+With a finite `max_urls`, `warnings` SHALL hold `estimate_exceeds_max_urls` when the known count exceeds the limit. In Follow links and List modes the count is `urls`. In Sitemap mode it SHALL include every distinct normalised listed URL and every distinct normalised URL requested to read a sitemap, including redirect hops. Count a URL shared by both sets only once. Requests made for robots.txt policy SHALL never count. The warning SHALL give the known count and the limit. The comparison SHALL leave `estimate.urls` and `estimate.urls_listed` unchanged.
 
 > **v0.2.**
 
@@ -608,13 +615,24 @@ To build the estimate, it SHALL request nothing except robots.txt of the Seed's 
 - **WHEN** the sitemap of `{site}` lists 12 URLs in the Scope, and `linx crawl {site}/ --max-urls 10 --dry-run` runs
 - **THEN** `warnings` hold an entry with code `estimate_exceeds_max_urls`
 
+#### Scenario: A sitemap URL also listed as a Seed costs one place
+- **GIVEN** `/start` redirects to `/index`, which names the sitemap `/child`
+- **AND** `/child` lists `{site}/child`, `{site}/a` and `{site}/a#again`
+- **WHEN** `linx crawl --sitemap {site}/start --max-urls 3 --dry-run` runs
+- **THEN** `estimate.urls` is 2 and `estimate.urls_listed` is 3
+- **AND** `estimate_exceeds_max_urls` reports 4 distinct URLs for the limit of 3
+- **AND** the same dry run with `--max-urls 4` has no such warning
+- **AND** the only requests in each run are for robots.txt, `/start`, `/index` and `/child`
+
 ### Requirement: Equivalent command
-A dry run's `command`, and the `rerun_command` of `crawls show`, SHALL be `{"argv", "sh", "powershell"}`: a `linx crawl` Command that reproduces the Crawl's crawl settings without `openlinx.toml`.
+A dry run's `command`, and the `rerun_command` of `crawls show`, SHALL be `{"argv", "sh", "powershell"}`. The `linx crawl` Command SHALL reproduce the Crawl's crawl settings with the inputs and Workspace settings identified in the warnings.
 - **`argv`** SHALL be, in order:
   1. `linx` and `crawl`
   2. the Seed (Follow links mode), or `--list <absolute path>`, or each `--sitemap <url>`
-  3. every crawl setting whose value differs from the built-in default for the Crawl Mode, as flags in this fixed order, with repeated flags in their recorded order: `--scope`, `--include`, `--exclude`, `--strip-params`, `--max-depth`, `--max-urls`, `--ignore-robots`, `--robots-user-agent`, `--follow-nofollow`, `--no-check-external`, `--concurrency`, `--rate`, `--user-agent`, `--header`, `--auth`, `--proxy`, `--timeout`, `--retries`, `--max-redirects`, and then the flags of later changes in the order `linx commands` lists them
+  3. each non-default crawl setting and each explicit CLI override, even at the Crawl Mode's default, subject to the User-Agent exception below. Use the fixed order `--scope`, `--include`, `--exclude`, `--strip-params`, `--max-depth`, `--max-urls`, `--ignore-robots`, `--robots-user-agent`, `--follow-nofollow`, `--check-external` or `--no-check-external`, `--concurrency`, `--rate`, `--user-agent`, `--header`, `--auth`, `--proxy`, `--timeout`, `--retries`, `--max-redirects`, and then the flags of later changes in the order `linx commands` lists them. Keep repeated flags in their recorded order.
   4. `--detach`, when it was given
+- **Empty overrides** SHALL keep `--auth=` and `--proxy=` so replay cannot restore credentials or a proxy from the Workspace.
+- **User-Agent precedence** SHALL be preserved. When a CLI custom User-Agent wins on Internal requests over a Workspace `crawl.user_agent`, omit `--user-agent`, retain `--header` and include `crawl.user_agent` in the `settings_not_in_command` warning. Its hint SHALL tell the caller to keep that setting in the destination Workspace's `openlinx.toml`.
 - **`sh`** SHALL quote each argument for POSIX shells. An argument made only of letters, digits and `@%+=:,./_-` stays bare. Any other argument is wrapped in single quotes, with each `'` written as `'"'"'`.
 - **`powershell`** SHALL quote each argument for PowerShell. An argument made only of letters, digits and `+=:./_-` stays bare. Any other argument is wrapped in single quotes, with each `'` doubled.
 - **Secrets:** redacted values SHALL appear as `***`, with a `secrets_redacted` warning.
@@ -622,7 +640,7 @@ A dry run's `command`, and the `rerun_command` of `crawls show`, SHALL be `{"arg
 - **Settings that are not flags:** settings from `openlinx.toml` that are not flags of `linx crawl` and differ from their defaults (for example `[store]`, `[rules]` or `[content_area]`) SHALL be listed by their dotted keys in `details.keys` of a `settings_not_in_command` warning. Its hint SHALL say to copy them into the `openlinx.toml` of the Workspace where the command runs.
 - **Proxy variables:** the `environment` table of `crawl.config` SHALL be neither rendered nor listed, because the command reads the proxy variables from the environment where it runs.
 
-> **v0.2**, except the `argv` rule for Follow links mode, which v0.1.1 needs for Crawls started through MCP.
+> **v0.2**, except the `argv` rule for Follow links mode, which 090 needs for Crawls started through MCP.
 
 #### Scenario: Quoting for POSIX shells
 - **WHEN** the command is rendered for a Crawl in Follow links mode with Seed `http://site.test/`, `include` = `["/blog/(a|b)"]` and `user_agent` = `Bob's Bot`
@@ -660,6 +678,15 @@ A dry run's `command`, and the `rerun_command` of `crawls show`, SHALL be `{"arg
 - **WHEN** `linx crawl {site}/blog/ --scope subfolder --exclude "/tag/" --max-depth 3 --dry-run` runs, and its `command.argv` is then run as a Command in the same folder
 - **THEN** the `crawl` table of the new Crawl's `crawl.config` equals the `crawl` table of the dry run's `config`
 
+#### Scenario: Explicit defaults override the Workspace again
+- **WHEN** a Workspace sets concurrency to 2, disables External requests and supplies Basic Auth and a proxy, and the dry run uses `--concurrency 5 --check-external --auth= --proxy=`
+- **THEN** replay in the same Workspace keeps concurrency 5 and External requests enabled, with neither Workspace credential nor Workspace proxy in use
+
+#### Scenario: The command preserves User-Agent precedence
+- **WHEN** the Workspace sets `crawl.user_agent` to `File/1` and a dry run supplies `--header "User-Agent: Header/1"`
+- **THEN** the command keeps the header, omits `--user-agent` and reports `crawl.user_agent` in `settings_not_in_command`
+- **AND** replay with that setting sends `Header/1` to Internal URLs and `File/1` to External URLs
+
 ### Requirement: Crawls started without a command line
 When the Crawl Service starts or resumes a Crawl for a caller that has no command line, such as the MCP server (`090-add-mcp-server`), the command it records SHALL be synthesised:
 - **`crawl.command_argv`:** the equivalent command's `argv`, with `--detach` when the start is detached
@@ -667,7 +694,7 @@ When the Crawl Service starts or resumes a Crawl for a caller that has no comman
 
 Secrets SHALL be redacted as in any recorded command.
 
-> **v0.1.1**, for `090-add-mcp-server`, which starts and resumes Crawls through the Crawl Service.
+> **With `090-add-mcp-server`**, [when a specific client needs MCP](../../../../../ROADMAP.md#priorities-after-rc1). The server starts and resumes Crawls through the Crawl Service.
 
 #### Scenario: A Crawl started through the Crawl Service records an equivalent command
 - **WHEN** the Crawl Service starts a detached Crawl of `{site}/` with `max_depth` 2 for a caller without a command line
@@ -783,7 +810,7 @@ The crawl store SHALL hold stop requests in `control_requests`, a control table 
 `linx crawls rm <id>…` SHALL delete each given Crawl, including:
 - its crawl file, with the `-wal`, `-shm`, writer-claim and log files
 - any files left for its background process
-- its reports folder `.openlinx/reports/<crawl id>/` (`070-add-html-report`), which also holds the Report Notes saved by `090-add-mcp-server`'s `report` tool (v0.2)
+- its reports folder `.openlinx/reports/<crawl id>/` (`070-add-html-report`), which also holds the Report Notes saved by `090-add-mcp-server`'s `report` tool
 
 It SHALL print `{"removed": [<crawl ids>], "paths": [<removed paths>], "freed_bytes": <n>}` and exit with code 0. It SHALL refuse, deleting nothing for the Crawl concerned:
 - with exit code 2 and error code `explicit_id_required` for `latest`

@@ -174,6 +174,7 @@ Errors, warnings and info lines are JSON objects, one per line on stderr. Each h
 - Errors found while parsing the command line use the same shape: `usage_error` for an unknown Command, an unknown flag or a missing argument, and `invalid_value` for a value that is not allowed.
 - An unexpected failure is `internal_error` with exit code 70, and `details.traceback` holds the Python traceback. It is a bug in the tool; no raw traceback ever reaches stderr.
 - An error or warning inside a result, such as an entry of a `warnings` list, has the same shape.
+- In the development checkout, [`crawl --dry-run`](crawl-control.md#preview-a-crawl) reports estimate and hand-off warnings in the result. Inspect them before running `command.argv`.
 - **Written as they happen:** every stderr line, diagnostic or progress event, is written whole and flushed at once, so an agent reading a running Command sees a warning when it happens, not when the Command ends. Lines appear in the order they were reported.
 
 ```
@@ -264,7 +265,8 @@ Commands that use a Workspace accept `--workspace <dir>` or
 `--workspace-name <name>`. Supply only one. `linx init` and `linx crawl`
 can create a named Workspace. Other Commands require an existing name.
 With neither flag, the nearest local or named Workspace takes precedence.
-If neither is found, new global Crawls are grouped by Seed host. A global read includes
+If neither is found, new global Crawls are grouped by the first Seed host or,
+in [Sitemap mode](crawling.md#sitemap-mode), the first file host. A global read includes
 the legacy folder and all named sites. [Workspace layout](workspace.md)
 
 Only `linx crawl` takes `--crawl-name <label>`. It replaces the host prefix

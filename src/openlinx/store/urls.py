@@ -1,6 +1,7 @@
 """Build replay-safe units for the URL frontier and each URL's recorded outcome."""
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from itertools import batched
 from typing import Any
 
 from sqlalchemy import (
@@ -12,9 +13,11 @@ from sqlalchemy import (
     and_,
     bindparam,
     case,
+    delete,
     exists,
     false,
     func,
+    inspect,
     literal_column,
     null,
     or_,
@@ -25,8 +28,9 @@ from sqlalchemy import (
 from sqlalchemy.dialects.sqlite import Insert as SQLiteInsert
 from sqlalchemy.dialects.sqlite import insert
 
-from openlinx.crawl.urls import NormalizedUrl, url_host, url_origin
+from openlinx.crawl.urls import NormalizedUrl, Seed, url_host, url_origin
 from openlinx.store.origins import ORIGIN_ID, origin_rows, record_origins
+from openlinx.store.pages import promote_seed_pages
 from openlinx.store.records import (
     RESOURCE_LINK_TYPES,
     DiscoverySkipReason,
@@ -38,13 +42,21 @@ from openlinx.store.records import (
     QueuedUrl,
     Reclassified,
     Recording,
+    RedirectFailure,
     SkippedUrl,
     UrlCounts,
     UrlTally,
 )
-from openlinx.store.redirects import chain_via, link_redirect, redirect_chain
+from openlinx.store.redirects import (
+    chain_via,
+    link_redirect,
+    redirect_chain,
+    redirect_waits,
+    set_redirect_wait,
+)
 from openlinx.store.rows import write_rows
-from openlinx.store.schema import literal_values, one_of, origins, urls
+from openlinx.store.schema import literal_values, one_of, origins, seeds, sitemap_overlaps, urls
+from openlinx.store.sitemap_roles import admit_children, list_files, remember_index
 
 # True once it recorded the URL's outcome; a skip that a lowering or a raise overtook
 # records nothing, and the URL is decided again.
@@ -60,6 +72,26 @@ _INSERT = insert(urls).values(origin_id=ORIGIN_ID)
 
 
 _INSERT_URL = _INSERT.on_conflict_do_nothing(index_elements=[urls.c.url])
+# A file that succeeds on Resume may list a URL already seen through a Link.
+# Promote it without discarding a response or undoing a robots.txt decision.
+_LINK_REQUEUES = one_of(urls.c.skip_reason, sorted(literal_values(DiscoverySkipReason)))
+_SITEMAP_REQUEUES = one_of(
+    urls.c.skip_reason,
+    [*sorted(literal_values(DiscoverySkipReason)), "max_depth", "external_not_checked"],
+)
+_INSERT_LISTED = _INSERT.on_conflict_do_update(
+    index_elements=[urls.c.url],
+    set_={
+        "fetch_state": case((_SITEMAP_REQUEUES, "queued"), else_=urls.c.fetch_state),
+        "skip_reason": case((_SITEMAP_REQUEUES, null()), else_=urls.c.skip_reason),
+        "crawl_depth": 0,
+        "discovered_via": "xml_sitemap",
+        "found_on_url_id": null(),
+    },
+    where=~one_of(urls.c.discovered_via, ("sitemap_input", "sitemap_index", "xml_sitemap")),
+).returning(urls.c.url, urls.c.fetch_state, urls.c.id)
+_LAST_POSITION = select(func.max(seeds.c.position))
+_INSERT_SEED = insert(seeds)
 # A row that dispatch decides again when a better Link reaches it.
 _DECIDED_AGAIN = (urls.c.fetch_state == literal_column("'queued'")) | (
     urls.c.skip_reason == literal_column("'max_depth'")
@@ -67,7 +99,12 @@ _DECIDED_AGAIN = (urls.c.fetch_state == literal_column("'queued'")) | (
 _RESOURCE_TYPES = sorted(RESOURCE_LINK_TYPES)
 
 
-def _discovered_upsert(statement: SQLiteInsert, raises_priority: ColumnElement[bool]) -> Insert:
+def _discovered_upsert(
+    statement: SQLiteInsert,
+    raises_priority: ColumnElement[bool],
+    *,
+    requeues: ColumnElement[bool] = _LINK_REQUEUES,
+) -> Insert:
     """Requeue unfollowed discoveries and let dispatch decide a shorter or raised path again."""
     incoming = statement.excluded
     return statement.on_conflict_do_update(
@@ -80,7 +117,7 @@ def _discovered_upsert(statement: SQLiteInsert, raises_priority: ColumnElement[b
             "found_on_url_id": incoming.found_on_url_id,
         },
         where=or_(
-            one_of(urls.c.skip_reason, sorted(literal_values(DiscoverySkipReason))),
+            requeues,
             _DECIDED_AGAIN & (urls.c.crawl_depth > incoming.crawl_depth),
             _DECIDED_AGAIN
             & raises_priority
@@ -94,6 +131,8 @@ def _discovered_upsert(statement: SQLiteInsert, raises_priority: ColumnElement[b
 _INSERT_DISCOVERED_RETURNING = _discovered_upsert(
     _INSERT, one_of(_INSERT.excluded.discovered_via, _RESOURCE_TYPES)
 )
+# A Page's depth limit and external Link policy do not apply to a child file.
+_INSERT_CHILD_RETURNING = _discovered_upsert(_INSERT, false(), requeues=_SITEMAP_REQUEUES)
 # A Resource's redirect raises a target first reached by another Link. Keep the provenance
 # and hop count for a target already reached by a Redirect Chain at the same depth.
 _INSERT_RESOURCE_REDIRECT_RETURNING = _discovered_upsert(
@@ -215,15 +254,47 @@ _CONTINUE_REQUEUED = (
 # A literal, as the partial index urls_crawl_depth_id is declared, so the frontier reads use it
 # without the plan depending on a bound value (020-add-crawl-core D1).
 _IS_QUEUED = urls.c.fetch_state == literal_column("'queued'")
+_LISTED = urls.c.discovered_via == "xml_sitemap"
+_FRONTIER = select(
+    urls.c.id, urls.c.url, urls.c.crawl_depth, urls.c.discovered_via, urls.c.found_on_url_id
+)
 _QUEUED = (
-    select(urls.c.id, urls.c.url, urls.c.crawl_depth, urls.c.discovered_via, urls.c.found_on_url_id)
-    .where(
+    _FRONTIER.where(
         _IS_QUEUED,
         urls.c.crawl_depth == bindparam("depth"),
         urls.c.id > bindparam("after"),
     )
     .order_by(urls.c.id)
     .limit(bindparam("size"))
+)
+_SCHEDULED = _QUEUED.add_columns(redirect_waits.c.deadline).outerjoin(
+    redirect_waits, redirect_waits.c.target_id == urls.c.id
+)
+_PENDING_FILES = (
+    _FRONTIER.add_columns(redirect_waits.c.deadline)
+    .outerjoin(redirect_waits, redirect_waits.c.target_id == urls.c.id)
+    .where(
+        _IS_QUEUED,
+        urls.c.crawl_depth == bindparam("depth"),
+        urls.c.id > bindparam("after"),
+        urls.c.discovered_via.in_(("sitemap_input", "sitemap_index", "redirect")),
+    )
+    .order_by(urls.c.id)
+)
+_FIRST_WAIT = select(func.min(redirect_waits.c.deadline))
+_DUE_IDS = (
+    select(redirect_waits.c.target_id)
+    .where(redirect_waits.c.deadline <= bindparam("now"))
+    .order_by(redirect_waits.c.deadline, redirect_waits.c.target_id)
+    .limit(bindparam("size"))
+)
+_RELEASE = (
+    delete(redirect_waits)
+    .where(redirect_waits.c.target_id.in_(_DUE_IDS))
+    .returning(redirect_waits.c.target_id)
+)
+_DUE_URLS = _FRONTIER.where(_IS_QUEUED, urls.c.id.in_(bindparam("ids", expanding=True))).order_by(
+    urls.c.id
 )
 _COUNTS = select(
     func.count().label("discovered"),
@@ -252,21 +323,20 @@ def record_seed(
     url: NormalizedUrl, *, is_internal: bool, in_scope: bool
 ) -> Callable[[Connection], int]:
     """A unit that records the Seed as queued, once, and returns its id."""
-    row = {
-        "url": url,
-        "host": url_host(url),
-        "origin": url_origin(url),
-        "is_internal": is_internal,
-        "in_scope": in_scope,
-        "crawl_depth": 0,
-        "discovered_via": "seed",
-        "fetch_state": "queued",
-        "parsed": False,
-    }
+    seed = NewUrl(url=url, is_internal=is_internal, in_scope=in_scope, discovered_via="seed")
+    return record_seeds((seed,))
+
+
+def record_seeds(inputs: Sequence[NewUrl]) -> Callable[[Connection], int]:
+    """Queue missing Seeds or input files in order on admission. Return the first ID."""
+    if not inputs:
+        raise RuntimeError("Admission requires a Seed or a sitemap file.")
 
     def unit(connection: Connection) -> int:
-        insert_urls(connection, _INSERT_URL, [row])
-        url_id: int = connection.execute(_URL_ID, {"url": url}).scalar_one()
+        for batch in batched(inputs, _READ_CHUNK):
+            rows = [_new_row(seed, None) | {"crawl_depth": 0} for seed in batch]
+            insert_urls(connection, _INSERT_URL, rows)
+        url_id: int = connection.execute(_URL_ID, {"url": inputs[0].url}).scalar_one()
         return url_id
 
     return unit
@@ -282,28 +352,122 @@ def insert_urls(
 
 
 def queued_batch(
-    depth: int, after: int, size: int, max_redirects: int
+    depth: int, after: int, size: int, max_redirects: int, *, include_waits: bool = False
 ) -> Callable[[Connection], tuple[QueuedUrl, ...]]:
     """A unit that only reads: the next queued URLs at `depth` whose id is above `after`."""
+    statement = _SCHEDULED if include_waits else _QUEUED
 
     def unit(connection: Connection) -> tuple[QueuedUrl, ...]:
-        rows = connection.execute(_QUEUED, {"depth": depth, "after": after, "size": size})
-        # The one place the frontier reads urls.url back.
-        return tuple(
-            QueuedUrl(
-                id=row.id,
-                url=NormalizedUrl(row.url),
-                crawl_depth=row.crawl_depth,
-                discovered_via=row.discovered_via,
-                found_on_url_id=row.found_on_url_id,
-                chain_via=chain_via(
-                    connection, row.discovered_via, row.found_on_url_id, max_redirects
-                ),
-            )
-            for row in rows
-        )
+        rows = connection.execute(statement, {"depth": depth, "after": after, "size": size})
+        return tuple(_queued_urls(connection, rows, max_redirects, include_waits))
 
     return unit
+
+
+_LISTED_KEYS = select(urls.c.url).where(_LISTED)
+_LISTED_FILES = select(sitemap_overlaps.c.url_id).where(sitemap_overlaps.c.listed)
+_BLOCKED = (
+    select(urls.c.url).where(urls.c.skip_reason == "blocked_by_robots_txt").order_by(urls.c.id)
+)
+_SCOPE_ROWS = (
+    select(urls.c.id, urls.c.url, urls.c.is_internal, urls.c.in_scope)
+    .where(urls.c.id > bindparam("after"))
+    .order_by(urls.c.id)
+    .limit(bindparam("size"))
+)
+_LISTED_ROWS = _SCOPE_ROWS.where(_LISTED)
+
+
+def seed_spellings(connection: Connection) -> tuple[str, ...]:
+    return tuple(connection.scalars(select(seeds.c.url).order_by(seeds.c.position)))
+
+
+def blocked_sitemap_seeds(connection: Connection) -> tuple[NormalizedUrl, ...]:
+    """A file or Link can be skipped before a sitemap names it as a Seed."""
+    listed = _LISTED
+    if inspect(connection).has_table(sitemap_overlaps.name):
+        listed = listed | urls.c.id.in_(_LISTED_FILES)
+    keys: Iterable[str] = connection.scalars(_BLOCKED.where(listed))
+    return tuple(NormalizedUrl(key) for key in keys)
+
+
+def sitemap_seeds(connection: Connection) -> tuple[tuple[str, ...], dict[str, NormalizedUrl]]:
+    """Seed position is independent of when a Link or redirect first found the URL."""
+    spellings = seed_spellings(connection)
+    listed: Iterable[str] = connection.scalars(_LISTED_KEYS)
+    return spellings, {key: NormalizedUrl(key) for key in listed}
+
+
+type Reclassify = Callable[[int, NormalizedUrl], Reclassified]
+
+
+def reclassify_sitemap_urls(
+    connection: Connection, decide: Reclassify, *, changed_hosts: bool
+) -> None:
+    """A recovered sitemap can change Scope for Links found in an earlier run.
+
+    Otherwise only the listed Seeds have provisional flags. Read in bounded batches
+    so a large frontier never has to fit in memory to update the affected URLs.
+    """
+    statement = _SCOPE_ROWS if changed_hosts else _LISTED_ROWS
+    after = 0
+    while rows := connection.execute(statement, {"after": after, "size": _READ_CHUNK}).all():
+        changes = []
+        for row in rows:
+            final = decide(row.id, NormalizedUrl(row.url))
+            if final.is_internal != row.is_internal or final.in_scope != row.in_scope:
+                changes.append(final)
+        if changes:
+            reclassify_urls(changes)(connection)
+        after = rows[-1].id
+
+
+def pending_file(
+    depth: int, after: int, max_redirects: int
+) -> Callable[[Connection], QueuedUrl | None]:
+    """Read one file. Its response can change the next file's depth or provenance."""
+
+    def unit(connection: Connection) -> QueuedUrl | None:
+        with connection.execute(_PENDING_FILES, {"depth": depth, "after": after}) as rows:
+            for queued in _queued_urls(connection, rows, max_redirects, True):
+                if queued.sitemap_file:
+                    return queued
+        return None
+
+    return unit
+
+
+def release_redirects(
+    now: float, size: int, max_redirects: int
+) -> Callable[[Connection], tuple[tuple[QueuedUrl, ...], float | None]]:
+    """Re-read due targets by ID. A shorter path may have changed their depth or provenance."""
+
+    def unit(connection: Connection) -> tuple[tuple[QueuedUrl, ...], float | None]:
+        ids: Sequence[int] = (
+            connection.execute(_RELEASE, {"now": now, "size": size}).scalars().all()
+        )
+        batch: tuple[QueuedUrl, ...] = ()
+        if ids:
+            rows = connection.execute(_DUE_URLS, {"ids": ids})
+            batch = tuple(_queued_urls(connection, rows, max_redirects, False))
+        return batch, connection.execute(_FIRST_WAIT).scalar()
+
+    return unit
+
+
+def _queued_urls(
+    connection: Connection, rows: Iterable[Any], max_redirects: int, include_waits: bool
+) -> Iterator[QueuedUrl]:
+    for row in rows:
+        yield QueuedUrl(
+            id=row.id,
+            url=NormalizedUrl(row.url),
+            crawl_depth=row.crawl_depth,
+            discovered_via=row.discovered_via,
+            found_on_url_id=row.found_on_url_id,
+            redirect_at=row.deadline if include_waits else None,
+            chain_via=chain_via(connection, row.discovered_via, row.found_on_url_id, max_redirects),
+        )
 
 
 def seed_chain_urls(
@@ -356,6 +520,20 @@ def seed_answered(seed: NormalizedUrl) -> Callable[[Connection], bool]:
         return answered
 
     return unit
+
+
+def answered_input(connection: Connection) -> NormalizedUrl | None:
+    """Choose a previously fetched input for probing when Resume skips completed Seeds."""
+    url: str | None = connection.execute(
+        select(urls.c.url)
+        .where(
+            urls.c.discovered_via.in_(("list", "xml_sitemap")),
+            urls.c.status_code.is_not(None),
+        )
+        .order_by(urls.c.id)
+        .limit(1)
+    ).scalar_one_or_none()
+    return NormalizedUrl(url) if url is not None else None
 
 
 def requeue_for_a_continue(connection: Connection) -> None:
@@ -426,7 +604,52 @@ _RESPONSE_CLASSES = {
 _OTHER_RESPONSE = UrlTally(status_other=1)
 
 
-def record_fetched(fetched: FetchedUrl) -> UrlUnit:
+def _append_seeds(connection: Connection, listed: Sequence[Seed], max_redirects: int) -> UrlTally:
+    """Keep the original spellings of URLs first listed as Seeds in this file."""
+    position: int = connection.execute(_LAST_POSITION).scalar() or 0
+    tally = UrlTally()
+    for batch in batched(listed, _READ_CHUNK):
+        given: dict[NormalizedUrl, str] = {}
+        for seed in batch:
+            given.setdefault(seed.url, seed.given)
+        before = _states(connection, [seed.url for seed in batch])
+        files = list_files(connection, before.keys(), max_redirects)
+        rows = [
+            _new_row(
+                NewUrl(url=url, is_internal=True, in_scope=True, discovered_via="xml_sitemap"),
+                None,
+            )
+            | {"crawl_depth": 0}
+            for url in given
+            if url not in files
+        ]
+        # RETURNING identifies frontier changes. Listing a file changes only the Seeds.
+        admitted: dict[str, FetchState] = {}
+        fetched = []
+        if rows:
+            for row in insert_urls(connection, _INSERT_LISTED, rows):
+                admitted[row.url] = row.fetch_state
+                if row.fetch_state == "fetched":
+                    fetched.append(row.id)
+        if admitted:
+            promote_seed_pages(connection, fetched)
+            if before:
+                tally += _discovered_tally(before, admitted.items())
+            else:
+                tally += UrlTally(discovered=len(admitted), queued=len(admitted))
+        fresh = [text for url, text in given.items() if url in admitted or files.get(url)]
+        if fresh:
+            connection.execute(
+                _INSERT_SEED,
+                [{"position": i, "url": text} for i, text in enumerate(fresh, position + 1)],
+            )
+            position += len(fresh)
+    return tally
+
+
+def record_fetched(
+    fetched: FetchedUrl, *, sitemap_seeds: tuple[Seed, ...] = (), sitemap_max_redirects: int = 0
+) -> UrlUnit:
     """A unit that records the URL's response, the URLs discovered from it and its rows."""
     url_id, redirect = fetched.url_id, fetched.redirect
     values = {
@@ -460,31 +683,48 @@ def record_fetched(fetched: FetchedUrl) -> UrlUnit:
         tally = fetched_tally + _record_outcome(
             connection, values, first=_FIRST_FETCHED, later=_FETCHED
         )
+        if sitemap_seeds:
+            tally += _append_seeds(connection, sitemap_seeds, sitemap_max_redirects)
         if not new_rows and redirect_row is None:
             write_rows(connection, fetched.rows)
-            return Recording(True, tally)
+            return Recording(recorded=True, tally=tally)
         # The stored depth, which a Checked URL answering late may have lowered while the URL
         # was in flight, so what it links to stays one deeper than it.
         depth: int = connection.execute(_DEPTH, {"url_id": url_id}).scalar_one()
         # The unique index urls_url is the only dedup: no URL map in memory (020-add-crawl-core D1).
+        unavailable: tuple[NormalizedUrl, ...] = ()
         if new_rows:
-            tally += _discovered(
-                connection, [{**row, "crawl_depth": depth + 1} for row in new_rows]
+            change, unavailable = _discovered(
+                connection,
+                [{**row, "crawl_depth": depth + 1} for row in new_rows],
+                sitemap_max_redirects=sitemap_max_redirects,
             )
+            tally += change
+        failure: RedirectFailure | None = None
         if redirect_row is not None:
             # A redirect is no Link: its target keeps the depth.
             row = {**redirect_row, "crawl_depth": depth}
             statement = _INSERT_DISCOVERED_RETURNING
             hops, via = redirect_chain(connection, url_id, max_redirects)
             if hops >= max_redirects:
+                failure = "max_redirects"
                 row |= {"fetch_state": "skipped", "skip_reason": "max_redirects"}
+            elif via in ("sitemap_input", "sitemap_index"):
+                remember_index(connection, row["url"], depth)
             elif via in RESOURCE_LINK_TYPES:
                 statement = _INSERT_RESOURCE_REDIRECT_RETURNING
-            tally += _discovered(connection, [row], statement=statement)
+            change, _ = _discovered(connection, [row], statement=statement)
+            tally += change
             target_id: int = connection.execute(_URL_ID, {"url": row["url"]}).scalar_one()
-            link_redirect(connection, url_id, target_id)
+            # A Resource can change the provenance of an already queued target.
+            if change.queued and redirect is not None and redirect.redirect_at is not None:
+                set_redirect_wait(connection, target_id, redirect.redirect_at)
+            if link_redirect(connection, url_id, target_id):
+                failure = "redirect_loop"
         write_rows(connection, fetched.rows)
-        return Recording(True, tally)
+        return Recording(
+            recorded=True, tally=tally, redirect_failure=failure, unavailable_sitemaps=unavailable
+        )
 
     return unit
 
@@ -494,15 +734,22 @@ def _discovered(
     rows: list[dict[str, Any]],
     *,
     statement: Insert = _INSERT_DISCOVERED_RETURNING,
-) -> UrlTally:
-    """Inserts discovered URLs' rows, and how they changed the counts."""
+    sitemap_max_redirects: int = 0,
+) -> tuple[UrlTally, tuple[NormalizedUrl, ...]]:
+    """Return count changes and any child files whose bodies are unavailable."""
     # What the rows were before: the upsert returns what it wrote, never what it found.
     before = _states(connection, [row["url"] for row in rows])
+    unavailable: list[NormalizedUrl] = []
+    if before and rows[0]["discovered_via"] == "sitemap_index":
+        statement = _INSERT_CHILD_RETURNING
+        for batch in batched((r for r in rows if r["url"] in before), _READ_CHUNK):
+            missed = admit_children(connection, batch, sitemap_max_redirects)
+            unavailable.extend(NormalizedUrl(key) for key in missed)
     written = [(row.url, row.fetch_state) for row in insert_urls(connection, statement, rows)]
-    return _discovered_tally(before, written)
+    return _discovered_tally(before, written), tuple(unavailable)
 
 
-def _new_row(new: NewUrl, found_on: int) -> dict[str, Any]:
+def _new_row(new: NewUrl, found_on: int | None) -> dict[str, Any]:
     return {
         "url": new.url,
         "host": url_host(new.url),
@@ -518,7 +765,7 @@ def _new_row(new: NewUrl, found_on: int) -> dict[str, Any]:
 
 
 def reclassify_urls(decisions: Sequence[Reclassified]) -> Callable[[Connection], None]:
-    """Settle the Seed's Redirect Chain URL and origin flags together.
+    """Settle URL and origin flags together.
 
     An origin's URLs share its host decision. Their in_scope flags may differ.
     """
@@ -545,9 +792,9 @@ def record_skipped(skipped: SkippedUrl) -> UrlUnit:
 
     def unit(connection: Connection) -> Recording:
         if not connection.execute(_SKIPPED, values).rowcount:
-            return Recording(False, UrlTally())
+            return Recording(recorded=False, tally=UrlTally())
         write_rows(connection, skipped.rows)
-        return Recording(True, _FROM_QUEUED["skipped"])
+        return Recording(recorded=True, tally=_FROM_QUEUED["skipped"])
 
     return unit
 
@@ -569,7 +816,7 @@ def record_error(errored: ErroredUrl) -> UrlUnit:
             connection, values, first=_FIRST_ERRORED, later=_ERRORED
         )
         write_rows(connection, errored.rows)
-        return Recording(True, tally)
+        return Recording(recorded=True, tally=tally)
 
     return unit
 
@@ -596,7 +843,7 @@ def record_unwritten(
         tally = _FROM_QUEUED["error"] + _record_outcome(
             connection, values, first=_FIRST_UNWRITTEN, later=_UNWRITTEN
         )
-        return Recording(True, tally)
+        return Recording(recorded=True, tally=tally)
 
     return unit
 

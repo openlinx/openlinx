@@ -11,7 +11,7 @@ CSV files are written with the CSV serialiser of `050-add-query-and-segments`, w
 
 The **Report Service** (`src/openlinx/services/report.py`) builds a ReportModel once per invocation. The HTML renderer and the Section Brief builder both read that model, so the Report and its briefs cannot disagree.
 
-`080-add-agent-skill`'s Full audit workflow (deferred to v0.2) is drafted against three things: `report brief --section <id>` with its accepted values listed by `linx commands`, one subagent per Report Section, and `report --notes <dir>`. `090-add-mcp-server`'s `report` tool (v0.2, together with this change) stores inline notes under the Crawl's reports folder, and `060-add-crawl-control`'s `crawls rm` deletes that folder.
+`080-add-agent-skill`'s Full audit workflow (deferred to v0.2) is drafted against three things: `report brief --section <id>` with its accepted values listed by `linx commands`, one subagent per Report Section, and `report --notes <dir>`. The `report` tool planned as a follow-up to [the deferred MCP server](../../../ROADMAP.md#priorities-after-rc1) (`090-add-mcp-server`) stores inline notes under the Crawl's reports folder, and `060-add-crawl-control`'s `crawls rm` deletes that folder.
 
 ## Goals / Non-Goals
 

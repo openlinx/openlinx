@@ -5,10 +5,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TypeGuard
 
+from pydantic import ValidationError
 from yarl import URL
 
 from openlinx.crawl.setting_rules import as_headers, as_robots_token, as_user_agent
+from openlinx.extract.settings import ContentAreaSettings
 from openlinx.naming import CRAWLER_PAGE_URL, PRODUCT_NAME
+from openlinx.store.crawls import recorded_scope
 
 type Strings = tuple[str, ...]
 type Filters = tuple[Strings, Strings]
@@ -47,7 +50,11 @@ def _decode(value: object) -> Mapping[str, object]:
     if not isinstance(value, str):
         return {}
     try:
-        return _mapping(json.loads(value, object_pairs_hook=_unique))
+        # No method field takes an integer. A wide Rule threshold must not invalidate
+        # the entire configuration when this Python has a lower decimal digit limit.
+        return _mapping(
+            json.loads(value, object_pairs_hook=_unique, parse_int=lambda _: _AMBIGUOUS)
+        )
     except (ValueError, RecursionError):
         return {}
 
@@ -56,24 +63,23 @@ def _strings(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def _filters(data: Mapping[str, object]) -> Filters | None:
-    include = data.get("include")
-    exclude = data.get("exclude")
-    if _strings(include) and _strings(exclude):
-        return tuple(include), tuple(exclude)
-    return None
+def _content_area(data: Mapping[str, object]) -> Filters | None:
+    # Pass both fields explicitly. Missing evidence cannot inherit today's defaults.
+    inputs = {key: data.get(key) for key in ("include", "exclude")}
+    try:
+        area = ContentAreaSettings.model_validate(inputs, strict=True).content_area()
+    except ValidationError:
+        return None
+    return area.include, area.exclude
 
 
 def _scope(data: Mapping[str, object]) -> Scope | None:
-    mode = data.get("mode")
-    hosts = data.get("hosts")
-    folder = data.get("folder", _AMBIGUOUS)
-    filters = _filters(data)
-    if not isinstance(mode, str) or mode not in ("host", "subfolder", "subdomains"):
+    try:
+        scope = recorded_scope(data)
+    except ValueError:
         return None
-    if not _strings(hosts) or filters is None or not isinstance(folder, str | None):
-        return None
-    return mode, tuple(hosts), folder, filters
+    filters = tuple(scope["include"]), tuple(scope["exclude"])
+    return scope["mode"], tuple(scope["hosts"]), scope["folder"], filters
 
 
 def _robots(value: object) -> str | None:
@@ -141,7 +147,7 @@ def method(metadata: Mapping[str, object], *, single_run: bool) -> Method:
         languages=None
         if headers is None
         else tuple(v for k, v in headers if k.lower() == "accept-language"),
-        content_area=_filters(_mapping(config.get("content_area"))),
+        content_area=_content_area(_mapping(config.get("content_area"))),
     )
 
 

@@ -8,26 +8,33 @@ from typing import Literal
 from openlinx.aio import first_of
 from openlinx.crawl.engine.blocking import BlockingRuns
 from openlinx.crawl.engine.context import CrawlContext
-from openlinx.crawl.engine.crawl_warnings import url_limit_reached
+from openlinx.crawl.engine.crawl_warnings import blocked_seed, url_limit_reached
 from openlinx.crawl.engine.http_versions import HttpVersions
 from openlinx.crawl.engine.outcomes import Outcomes
 from openlinx.crawl.engine.pause import CountedUrl, NetworkPause, PauseEnd, Redispatch
 from openlinx.crawl.engine.progress import RunActivity, UrlCounters, report_progress
-from openlinx.crawl.engine.seed_chain import SeedChain, end_seed_chain
+from openlinx.crawl.engine.seed_chain import SeedChain, end_seed_chain, start_pages
+from openlinx.crawl.engine.sitemaps import settle_sitemaps
 from openlinx.crawl.engine.stop import StopGrace
 from openlinx.crawl.engine.tasks import Run, TaskFailure
-from openlinx.crawl.engine.units import unit_of, via_resource
+from openlinx.crawl.engine.units import needs_request, unit_of, via_resource
 from openlinx.crawl.fetch.fetcher import ProbesHttpVersion
 from openlinx.crawl.fetch.politeness import RateGate, global_cap
 from openlinx.crawl.fetch.requester import Requester, RequestRate, watchdog_seconds
 from openlinx.crawl.robots.loader import RobotsLoader
 from openlinx.crawl.scope import ScopeDecision
+from openlinx.crawl.sitemap_input import INDEX_LEVELS
 from openlinx.crawl.urls import NormalizedUrl
 from openlinx.store.origins import init_http_version_claims
 from openlinx.store.records import QueuedUrl
+from openlinx.store.redirects import init_redirect_waits
 from openlinx.store.urls import (
+    answered_input,
+    blocked_sitemap_seeds,
     next_depth,
+    pending_file,
     queued_batch,
+    release_redirects,
     requeue,
     seed_answered,
 )
@@ -43,15 +50,31 @@ STOP_GRACE_SECONDS = 10
 type _Started = Literal["go_on", "stopped", "limit", "host_full"]
 
 
+class _Sweep:
+    """Checked URLs can outlive their depth, including while waiting for a redirect."""
+
+    def __init__(self) -> None:
+        self.last_check: float | None = None
+        self.in_flight: set[int] = set()
+
+    def defer(self, due: float) -> None:
+        if self.last_check is None or due > self.last_check:
+            self.last_check = due
+
+
 async def run_crawl(
     context: CrawlContext,
-    seed: NormalizedUrl,
+    seeds: Sequence[NormalizedUrl],
     counters: UrlCounters,
     request_rate: RequestRate,
     started: float,
     activity: RunActivity,
-) -> None:
-    seed_chain = SeedChain(context.planned_scope, seed)
+) -> NormalizedUrl | None:
+    """Return the first eligible Seed for failure reporting, including one learned this run."""
+    seed = next(iter(seeds), None)
+    seed_chain = SeedChain(context.planned_scope, seed if context.crawl_mode == "links" else None)
+    if context.crawl_mode == "list":
+        await start_pages(context, seed_chain.scope)
     concurrency = context.settings.concurrency
     cap = global_cap(concurrency)
     limits = activity.limits
@@ -61,6 +84,7 @@ async def run_crawl(
     measure = fetcher.probe_http_version if isinstance(fetcher, ProbesHttpVersion) else None
     http_versions = HttpVersions(context.writer, context.fetch_policy, context.clock, measure)
     await context.writer.run_async(init_http_version_claims)
+    await context.writer.run_async(init_redirect_waits)
 
     requester = Requester(
         context.fetcher,
@@ -100,13 +124,20 @@ async def run_crawl(
         ids = [counted.queued.id for counted in requeued]
         counters.add(await context.writer.run_async(requeue(ids)))
 
+    answered = None
+    if len(seeds) > 1 and counters.tally.fetched:
+        candidate = await context.writer.run_async(answered_input)
+        if candidate in seeds:
+            answered = candidate
+    elif seed is not None and await context.writer.run_async(seed_answered(seed)):
+        answered = seed
     pause = NetworkPause(
         concurrency=concurrency,
         network_wait=context.settings.network_wait,
-        seed=seed,
+        seeds=seeds,
         is_internal=lambda url: seed_chain.scope.decide(url).is_internal,
         crawl_id=context.crawl_file.id,
-        seed_answered=await context.writer.run_async(seed_answered(seed)),
+        answered_seed=answered,
         stop=context.stop,
         requester=requester,
         redispatch=redispatch,
@@ -150,9 +181,17 @@ async def run_crawl(
         task_failure.track(side_tasks, measurements)
         context.stop.on_first_set(lambda _: measurements.cancel())
     depth: int | None = 0
+    sweep = _Sweep()
     try:
-        while depth is not None:
-            await _crawl_depth(run, depth)
+        if context.crawl_mode == "sitemap":
+            await _read_sitemaps(run)
+            # A listed file or a promoted Link that was already blocked won't be dispatched again.
+            for url in await context.writer.run_async(blocked_sitemap_seeds):
+                context.warnings.warn(blocked_seed(url, context.settings.robots_user_agent))
+            if not _stopping(run):
+                seed = await settle_sitemaps(run, answered)
+        while depth is not None and not _stopping(run):
+            await _crawl_depth(run, depth, sweep)
             if run.seed_chain.is_open and not _stopping(run):
                 # The pause may re-queue the Seed, and its redispatch may record a
                 # redirect target after the last frontier read of depth 0.
@@ -174,6 +213,10 @@ async def run_crawl(
             # Read after every unit submitted so far, so it sees the URLs they discovered.
             depth = await context.writer.run_async(next_depth(depth))
             if depth is None:
+                if sweep.last_check is not None:
+                    await _start_due(
+                        run, run.task_failure.checked_urls, sweep.in_flight, sweep.last_check
+                    )
                 # A checked URL that was in-Scope HTML may have found URLs, or a shorter path
                 # to them, at a depth the frontier has passed: once every checked URL has ended,
                 # and every outcome, so that no URL whose unit failed is still queued, the queue
@@ -184,6 +227,7 @@ async def run_crawl(
                 if _stopping(run):
                     break
                 await run.outcomes.settled()
+                sweep = _Sweep()
                 depth = await context.writer.run_async(next_depth(_ABOVE_NO_DEPTH))
                 while depth is None and run.pause.paused:
                     # Nothing is left to request, but a pause may end in an outage, which
@@ -212,9 +256,99 @@ async def run_crawl(
     # Only once every outcome is in: a failure among them outranks the stop.
     if limit is not None and context.stop.reason == "max_urls":
         context.warnings.warn(url_limit_reached(context.crawl_file, limit))
+    return seed
 
 
-async def _crawl_depth(run: Run, depth: int) -> None:
+def _redirect_wait(run: Run, queued: QueuedUrl) -> tuple[float, bool] | None:
+    """The earliest request time and whether that wait can cross the depth barrier."""
+    due = queued.redirect_at
+    if due is None or due <= run.context.clock.monotonic():
+        return None
+    in_chain = run.seed_chain.holds(queued)
+    decision = run.seed_chain.decide(queued.url, in_chain=in_chain)
+    if not needs_request(run, queued, decision, in_chain):
+        return None
+    return due, not in_chain and _is_checked_url(queued, decision)
+
+
+async def _read_sitemaps(run: Run) -> None:
+    """Finish each index level, including its redirects, before expanding the next."""
+    context = run.context
+    depth = 0
+    after = 0
+    earliest: float | None = None
+    progressed = False
+    running: set[asyncio.Task[None]] = set()
+    try:
+        while depth <= INDEX_LEVELS and not _stopping(run):
+            queued = await context.writer.run_async(
+                pending_file(depth, after, context.settings.max_redirects)
+            )
+            if queued is None:
+                # A redirect can bring an earlier id back at this depth. Settle
+                # shorter paths before the nesting limit can discard a child.
+                if not progressed:
+                    if earliest is None:
+                        depth += 1
+                    elif (left := earliest - context.clock.monotonic()) > 0:
+                        await first_of(context.clock.sleep(left), context.stop.wait())
+                earliest = None
+                progressed = False
+                after = 0
+                continue
+            after = queued.id
+            wait = _redirect_wait(run, queued)
+            if wait is not None:
+                if run.limits.refuse_if_full():
+                    await _stop_at_url_limit(run, running)
+                    return
+                # Retry-After belongs to this target. Other files at the same
+                # level may be ready, including ones on the destination host.
+                earliest = wait[0] if earliest is None else min(earliest, wait[0])
+                continue
+            if _stopping(run):
+                return
+            await _start_batch(run, (queued,), running, set())
+            if not await _ended_or_refused(run, running):
+                await _stop_at_url_limit(run, running)
+            await _wait_out(run, running)
+            await run.outcomes.settled()
+            progressed = True
+    finally:
+        await _cancel_all(running)
+
+
+async def _start_due(
+    run: Run, running: set[asyncio.Task[None]], in_flight: set[int], through: float
+) -> None:
+    """Keep spare slots available while waiting for the last URL that holds this barrier."""
+    context = run.context
+    while not _stopping(run) and run.limits.limit_reached() is None:
+        if run.outcomes.discoveries.is_set():
+            return
+        batch, due = await context.writer.run_async(
+            release_redirects(
+                context.clock.monotonic(), _FRONTIER_BATCH, context.settings.max_redirects
+            )
+        )
+        if batch:
+            started, _ = await _start_batch(run, batch, running, in_flight)
+            if started != "go_on":
+                return
+        if due is None or due > through or run.limits.refuse_if_full():
+            return
+        left = due - context.clock.monotonic()
+        if left > 0:
+            await first_of(
+                context.clock.sleep(left),
+                context.stop.wait(),
+                run.limits.refused(),
+                run.outcomes.discoveries.wait(),
+                wake_on=running | run.task_failure.checked_urls,
+            )
+
+
+async def _crawl_depth(run: Run, depth: int, sweep: _Sweep) -> None:
     """Returns once every followed URL's task of the depth has ended, so the next depth sees
     their URLs, or after a stop's grace; the depth's checked URLs join the run's and run on."""
     running: set[asyncio.Task[None]] = set()
@@ -224,9 +358,8 @@ async def _crawl_depth(run: Run, depth: int) -> None:
         # reads. Across passes the task cap bounds in-flight Checked URLs, and the writer's
         # submission window bounds units awaiting commit. The pending-outcome check also keeps
         # a URL whose unit failed from being dispatched while its fallback is pending.
-        checked_in_flight: set[int] = set()
         while True:
-            dispatched = await _start_depth(run, depth, running, checked_in_flight)
+            dispatched = await _start_depth(run, depth, running, sweep)
             if run.limits.limit_reached() is not None:
                 await _stop_at_url_limit(run, running)
                 if run.limits.limit_reached() is None:
@@ -242,13 +375,21 @@ async def _crawl_depth(run: Run, depth: int) -> None:
 
 
 async def _start_depth(
-    run: Run, depth: int, running: set[asyncio.Task[None]], checked_in_flight: set[int]
+    run: Run,
+    depth: int,
+    running: set[asyncio.Task[None]],
+    sweep: _Sweep,
 ) -> bool:
     """Dispatches this depth's queued URLs, checks included, until the frontier runs out, the
     URL limit refuses a request or the Crawl stops. Reports whether it attempted a dispatch
     from the frontier in this pass."""
     context, limits = run.context, run.limits
+    checked_in_flight = sweep.in_flight
     dispatched = False
+    last_followed: float | None = None
+    # A Checked URL can submit a fresh redirect after this pass has read
+    # its batch. Revisit the frontier before sleeping on an older deadline.
+    run.outcomes.discoveries.clear()
     # The cursor of this pass: a URL in flight is never read twice.
     after = 0
     while limits.limit_reached() is None:
@@ -257,14 +398,34 @@ async def _start_depth(
         if started in {"stopped", "limit"}:
             return dispatched
         batch = await context.writer.run_async(
-            queued_batch(depth, after, _FRONTIER_BATCH, context.settings.max_redirects)
+            queued_batch(
+                depth, after, _FRONTIER_BATCH, context.settings.max_redirects, include_waits=True
+            )
         )
         if not batch:
             if started == "host_full" and await _wait_for_task_end(run, task_ended):
                 continue
+            if not dispatched and last_followed is not None:
+                await _start_due(run, running, checked_in_flight, last_followed)
+                return True
             return dispatched
         after = batch[-1].id
-        started, attempted = await _start_batch(run, batch, running, checked_in_flight)
+        ready: list[QueuedUrl] = []
+        for queued in batch:
+            wait = _redirect_wait(run, queued)
+            if wait is not None:
+                due, checked = wait
+                if limits.refuse_if_full():
+                    return dispatched
+                # Like a running Checked URL, a waiting one can cross the depth
+                # barrier. The sweep after the last depth will pick it up.
+                if checked:
+                    sweep.defer(due)
+                elif last_followed is None or due > last_followed:
+                    last_followed = due
+            else:
+                ready.append(queued)
+        started, attempted = await _start_batch(run, ready, running, checked_in_flight)
         dispatched |= attempted
         if started != "go_on":
             return dispatched
@@ -457,7 +618,7 @@ def _closes_the_seed_chain(run: Run) -> bool:
 
 
 def _is_checked_url(queued: QueuedUrl, decision: ScopeDecision) -> bool:
-    return not decision.in_scope or via_resource(queued)
+    return not queued.sitemap_file and (not decision.in_scope or via_resource(queued))
 
 
 def _discard(ids: set[int], url_id: int, _: object) -> None:

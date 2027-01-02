@@ -9,10 +9,13 @@ from pathlib import Path
 import pytest
 
 from openlinx.clock import SystemClock
+from openlinx.crawl.engine.hooks import Hooks
 from openlinx.crawl.pages.preparation import InProcessExecutor
 from openlinx.output.reporter import Collected
 from openlinx.services.crawling import CrawlOverrides, continue_crawl
+from openlinx.services.hooks import default_hooks, recorded_hooks
 from openlinx.services.query import QueryRequest, issue_detail, issue_list, page
+from openlinx.store.crawls import read_recorded
 from openlinx.store.records import CrawlFile, RunLaunch
 from tests.fixture_site.plugin import StartSite
 from tests.fixture_site.routes import Page, Site, Status
@@ -42,13 +45,18 @@ def _pending(file: Path, site: ServerHandle) -> CrawlFile:
     return CrawlFile(id=crawl_row(file)["id"], path=file)
 
 
-def _resume(selected: CrawlFile) -> None:
+@pytest.fixture(params=[False, True], ids=["implicit", "explicit-default"])
+def resume_hooks(request: pytest.FixtureRequest) -> Hooks | None:
+    return default_hooks() if request.param else None
+
+
+def _resume(selected: CrawlFile, hooks: Hooks | None = None) -> None:
     result = continue_crawl(
         selected,
         CrawlOverrides(max_urls=6),
         SystemClock(),
         Collected(),
-        None,
+        hooks,
         pages=InProcessExecutor,
         resume=RunLaunch(),
     )
@@ -104,14 +112,16 @@ def test_previous_live_queries_survive_continue(
 
 
 @pytest.fixture
-def resumed_rc1(temp_workspace: TempWorkspace, fixture_site: StartSite) -> Path:
+def resumed_rc1(
+    temp_workspace: TempWorkspace, fixture_site: StartSite, resume_hooks: Hooks | None
+) -> Path:
     site = fixture_site(
         Site({"/c-cached": Status(304, content_type="text/html", headers=[("Location", "/wrong")])})
     )
     selected = _pending(temp_workspace.root / "rc1.sqlite", site)
     rows = "SELECT * FROM rules ORDER BY id"
     before = query(selected.path, rows)
-    _resume(selected)
+    _resume(selected, resume_hooks)
     assert [r.path for r in site.requests if r.path != "/robots.txt"] == ["/c-cached"]
     assert query(selected.path, rows) == before
     return selected.path
@@ -181,8 +191,9 @@ def test_a_disabled_query_participates_in_recognition(
     ) == [(304, redirect)]
 
 
+@pytest.mark.parametrize("reuse_hooks", [False, True], ids=["implicit", "from-rc1"])
 def test_current_classification_survives_continue_with_a_disabled_rule(
-    temp_workspace: TempWorkspace, fixture_site: StartSite
+    temp_workspace: TempWorkspace, fixture_site: StartSite, reuse_hooks: bool
 ) -> None:
     (temp_workspace.root / "openlinx.toml").write_text(
         "[rules.internal-3xx]\nenabled = false\n", encoding="utf-8"
@@ -198,7 +209,12 @@ def test_current_classification_survives_continue_with_a_disabled_rule(
         (site.url("/c-cached"),)
     ]
     before = len(site.requests)
-    _resume(CrawlFile(id=stopped.crawl_id, path=file))
+    hooks = None
+    if reuse_hooks:
+        archive = temp_workspace.root / "other.sqlite"
+        copy_rc1(archive, "pending")
+        hooks = recorded_hooks(read_recorded(archive), archive)
+    _resume(CrawlFile(id=stopped.crawl_id, path=file), hooks)
     assert [r.path for r in site.requests[before:] if r.path != "/robots.txt"] == ["/c-cached"]
     assert query(
         file,
