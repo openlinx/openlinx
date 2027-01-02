@@ -1,5 +1,6 @@
 """Exercise file recovery after the Crawl has already processed Pages."""
 
+import re
 from pathlib import Path
 
 from tests.fixture_site.plugin import StartSite
@@ -263,4 +264,4 @@ def test_a_recovered_index_names_a_url_already_fetched_outside_the_file_queue(
     assert "body" in reason
     assert any(word in reason for word in ("not saved", "not stored"))
     assert child in failure["message"]
-    assert "new crawl" in failure["hint"].lower()
+    assert re.match(r"(?:start|run|begin|create) a (?:new|fresh) Crawl\b", failure["hint"], re.I)
