@@ -11,6 +11,18 @@ def test_a_plain_text_sitemap_is_read() -> None:
     assert result == Sitemap("urlset", ("http://site.test/a", "http://site.test/b"))
 
 
+def test_mixed_text_sitemap_line_endings_can_cross_gzip_members() -> None:
+    first = b"http://site.test/a\rhttp://site.test/b\r"
+    second = b"\nhttp://site.test/c\nhttp://site.test/d"
+
+    result = read_sitemap(gzip.compress(first) + gzip.compress(second))
+
+    assert result == Sitemap(
+        "urlset",
+        ("http://site.test/a", "http://site.test/b", "http://site.test/c", "http://site.test/d"),
+    )
+
+
 def test_only_direct_locations_in_the_sitemap_namespace_supply_seeds() -> None:
     result = read_sitemap(
         b'<?xml version="1.0" encoding="UTF-8"?>'

@@ -1,5 +1,7 @@
 """Verify which Seeds a byte stream supplies to List mode."""
 
+import pytest
+
 from openlinx.crawl.list_input import read_list
 
 
@@ -34,6 +36,28 @@ def test_a_utf16_list_written_by_windows_powershell_is_read() -> None:
     result = read_list(data)
 
     assert [seed.given for seed in result.seeds] == ["http://site.test/a"]
+    assert result.warnings == ()
+
+
+@pytest.mark.parametrize(
+    ("marker", "encoding"),
+    [(b"", "utf-8"), (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")],
+)
+def test_mixed_line_endings_separate_seeds_at_character_boundaries(
+    marker: bytes, encoding: str
+) -> None:
+    # In either UTF-16 byte order the fragment contains unaligned CR and LF byte pairs.
+    first = "http://site.test/a#\u0100\u0d05\u0100\u0a05\u0100"
+    text = f"{first}\rhttp://site.test/b\r\nhttp://site.test/c\nhttp://site.test/d"
+
+    result = read_list(marker + text.encode(encoding))
+
+    assert [seed.given for seed in result.seeds] == [
+        first,
+        "http://site.test/b",
+        "http://site.test/c",
+        "http://site.test/d",
+    ]
     assert result.warnings == ()
 
 

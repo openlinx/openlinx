@@ -67,16 +67,21 @@ def _lines(data: bytes) -> Iterator[str | None]:
         encoding, start = "utf-16-be", 2
     else:
         encoding, start = "utf-8", len(BOM_UTF8) if data.startswith(BOM_UTF8) else 0
-    lf = "\n".encode(encoding)
-    while start < len(data):
-        end = data.find(lf, start)
-        # A match between two UTF-16 code units is part of the text.
-        while end != -1 and end % len(lf):
-            end = data.find(lf, end + 1)
-        if end == -1:
-            end = len(data)
+    for line in _raw_lines(data, encoding, start):
         try:
-            yield data[start:end].decode(encoding).strip()
+            yield line.decode(encoding).strip()
         except UnicodeDecodeError:
             yield None
-        start = end + len(lf)
+
+
+def _raw_lines(data: bytes, encoding: str, start: int) -> Iterator[bytes]:
+    cr, lf = "\r".encode(encoding), "\n".encode(encoding)
+    # Scan once for both separators. CRLF adds a blank line, which List mode ignores.
+    for match in re.compile(cr + b"|" + lf).finditer(data, start):
+        # A match between two UTF-16 code units is part of the text.
+        if match.start() % len(lf):
+            continue
+        yield data[start : match.start()]
+        start = match.end()
+    if start < len(data):
+        yield data[start:]

@@ -84,7 +84,8 @@ def _text(blocks: Iterator[bytes]) -> Iterator[str]:
     # Split before decoding so a read boundary may fall inside a UTF-8 character.
     pending = bytearray()
     for block in blocks:
-        lines = block.split(b"\n")
+        # A CRLF split across blocks adds an empty line, which is ignored below.
+        lines = block.replace(b"\r", b"\n").split(b"\n")
         tail = lines.pop()
         for line in lines:
             pending.extend(line)
